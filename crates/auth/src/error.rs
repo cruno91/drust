@@ -24,6 +24,8 @@ pub enum Error {
     EmptyName,
     #[error("use at least {0} characters for the password")]
     ShortPassword(usize),
+    #[error("Too many attempts. Try again in a while.")]
+    TooManyAttempts,
     #[error("could not process the password")]
     Password(#[from] argon2::password_hash::Error),
     #[error("password task failed")]

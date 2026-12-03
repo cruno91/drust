@@ -1,12 +1,15 @@
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    net::{IpAddr, SocketAddr},
+};
 
 use axum::{
     Extension, Json,
-    extract::State,
+    extract::{ConnectInfo, State},
     http::{HeaderMap, header},
     response::{IntoResponse, Redirect, Response},
 };
-use rustpal_auth::User;
+use rustpal_auth::{Error as AuthError, User};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -44,24 +47,45 @@ pub(crate) async fn form(Extension(visitor): Extension<Visitor>) -> Response {
     visitor.page("Login", json!({}))
 }
 
+/// Where the visitor is connecting from.
+fn client_address(app: &App, headers: &HeaderMap, peer: SocketAddr) -> IpAddr {
+    let forwarded = || {
+        // Only the last address was added by our own proxy.
+        let addresses = headers
+            .get_all("x-forwarded-for")
+            .iter()
+            .next_back()?
+            .to_str()
+            .ok()?;
+        addresses.rsplit(',').next()?.trim().parse().ok()
+    };
+    app.behind_proxy
+        .then(forwarded)
+        .flatten()
+        .unwrap_or(peer.ip())
+}
+
 pub(crate) async fn log_in(
     State(app): State<App>,
     Extension(visitor): Extension<Visitor>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     Json(form): Json<Credentials>,
 ) -> Result<Response> {
-    Ok(
-        match User::log_in(&app.db, &form.name, &form.password).await? {
-            Some(token) => (set_cookie(&app, &token, TWO_WEEKS), Redirect::to("/")).into_response(),
-            None => {
-                let error = "The name or password is incorrect.".to_owned();
-                visitor.invalid(
-                    "Login",
-                    json!({}),
-                    &BTreeMap::from([("name".to_owned(), error)]),
-                )
-            }
-        },
-    )
+    let address = client_address(&app, &headers, peer);
+    let error = match User::log_in(&app.db, &form.name, &form.password, address).await {
+        Ok(Some(token)) => {
+            return Ok((set_cookie(&app, &token, TWO_WEEKS), Redirect::to("/")).into_response());
+        }
+        Ok(None) => "The name or password is incorrect.".to_owned(),
+        Err(error @ AuthError::TooManyAttempts) => error.to_string(),
+        Err(error) => return Err(error.into()),
+    };
+    Ok(visitor.invalid(
+        "Login",
+        json!({}),
+        &BTreeMap::from([("name".to_owned(), error)]),
+    ))
 }
 
 pub(crate) async fn log_out(State(app): State<App>, headers: HeaderMap) -> Result<Response> {

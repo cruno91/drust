@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
 use std::{
+    net::SocketAddr,
     path::Path,
     sync::{
         Arc,
@@ -11,6 +12,7 @@ use std::{
 use axum::{
     Router,
     body::{Body, to_bytes},
+    extract::connect_info::MockConnectInfo,
     http::{Method, Request, StatusCode, header},
 };
 use rustpal_auth::User;
@@ -20,6 +22,11 @@ use sqlx::PgPool;
 use tower::ServiceExt;
 
 const PASSWORD: &str = "correct horse";
+
+fn router(app: App) -> Router {
+    let peer = SocketAddr::from(([192, 0, 2, 1], 1000));
+    app.router(Path::new("none")).layer(MockConnectInfo(peer))
+}
 
 struct Client {
     router: Router,
@@ -44,7 +51,7 @@ impl Client {
         setup(db, "admin", PASSWORD).await.unwrap();
         let app = App::new(db.clone(), Assets::default(), true).unwrap();
         Self {
-            router: app.router(Path::new("none")),
+            router: router(app),
             cookie: None,
         }
     }
@@ -340,9 +347,7 @@ async fn anonymous_pages_are_rendered_once(db: PgPool) {
 
     let mut visitor = Client::site(&db).await;
     let app = App::new(db, Assets::default(), true).unwrap();
-    visitor.router = app
-        .with_renderer(Renderer::new(&url).unwrap())
-        .router(Path::new("none"));
+    visitor.router = router(app.with_renderer(Renderer::new(&url).unwrap()));
     for _ in 0..2 {
         let page = html(&visitor, "/").await;
         assert!(page.body.contains("<p>Rendered</p>") && page.body.contains("<title>Hi</title>"));
@@ -358,8 +363,35 @@ async fn pages_work_while_the_renderer_is_down(db: PgPool) {
     let mut visitor = Client::site(&db).await;
     let app = App::new(db, Assets::default(), true).unwrap();
     let renderer = Renderer::new("http://127.0.0.1:1").unwrap();
-    visitor.router = app.with_renderer(renderer).router(Path::new("none"));
+    visitor.router = router(app.with_renderer(renderer));
     let page = html(&visitor, "/").await;
     assert_eq!(page.status, StatusCode::OK);
     assert!(page.body.contains("data-page"));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn only_a_trusted_proxy_can_say_where_visitors_are(db: PgPool) {
+    let mut visitor = Client::site(&db).await;
+    let guess = |from: &str| {
+        Request::post("/user/login")
+            .header("x-inertia", "true")
+            .header("x-forwarded-for", format!("198.51.100.9, {from}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(r#"{"name":"admin","password":"wrong"}"#))
+            .unwrap()
+    };
+    let message = |reply: Reply| reply.props()["errors"]["name"].to_string();
+    for n in 0..5 {
+        assert!(
+            message(visitor.send(guess(&format!("203.0.113.{n}"))).await).contains("incorrect")
+        );
+    }
+    // Claiming a new address each time did not help.
+    assert!(message(visitor.send(guess("203.0.113.9")).await).contains("Too many"));
+
+    let app = App::new(db, Assets::default(), true)
+        .unwrap()
+        .behind_proxy();
+    visitor.router = router(app);
+    assert!(message(visitor.send(guess("203.0.113.9")).await).contains("incorrect"));
 }

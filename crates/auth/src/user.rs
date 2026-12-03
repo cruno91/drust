@@ -1,3 +1,5 @@
+use std::net::IpAddr;
+
 use argon2::{
     Argon2,
     password_hash::{PasswordHasher, PasswordVerifier},
@@ -5,7 +7,7 @@ use argon2::{
 use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool};
 
-use crate::{Account, Error, Result, RoleId, UserId};
+use crate::{Account, Error, Result, RoleId, UserId, login_limit};
 
 const MIN_PASSWORD_LENGTH: usize = 8;
 
@@ -60,10 +62,17 @@ impl User {
 
     /// Starts a session and returns its token, or `None` if the name or
     /// password is wrong or the user is blocked.
-    pub async fn log_in(db: &PgPool, name: &str, password: &str) -> Result<Option<String>> {
+    pub async fn log_in(
+        db: &PgPool,
+        name: &str,
+        password: &str,
+        address: IpAddr,
+    ) -> Result<Option<String>> {
+        let name = name.trim();
+        login_limit::start(db, name, address).await?;
         let user = sqlx::query!(
             "SELECT id, password_hash FROM users WHERE lower(name) = lower($1) AND active",
-            name.trim()
+            name
         )
         .fetch_optional(db)
         .await?;
@@ -78,6 +87,7 @@ impl User {
             return Ok(None);
         }
 
+        login_limit::clear(db, name, address).await?;
         let token = new_token();
         sqlx::query!("DELETE FROM sessions WHERE expires_at < now()")
             .execute(db)

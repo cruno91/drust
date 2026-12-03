@@ -1,4 +1,4 @@
-use std::{env, io::stdin, path::PathBuf};
+use std::{env, io::stdin, net::SocketAddr, path::PathBuf};
 
 use anyhow::{Context, bail};
 use rustpal_web::{App, Assets, Renderer, setup};
@@ -38,7 +38,12 @@ async fn serve(db: sqlx::PgPool) -> anyhow::Result<()> {
     if let Ok(url) = env::var("SSR_URL") {
         app = app.with_renderer(Renderer::new(&url)?);
     }
-    let router = app.router(&dist);
+    if env::var("BEHIND_PROXY").is_ok() {
+        app = app.behind_proxy();
+    }
+    let router = app
+        .router(&dist)
+        .into_make_service_with_connect_info::<SocketAddr>();
 
     let listener = TcpListener::bind(&address)
         .await

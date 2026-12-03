@@ -2,6 +2,7 @@
 
 mod account;
 mod error;
+mod login_limit;
 mod permission;
 mod role;
 mod role_store;

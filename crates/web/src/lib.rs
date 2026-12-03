@@ -37,6 +37,7 @@ pub struct App {
     assets: Arc<Assets>,
     secure_cookies: bool,
     renderer: Option<Renderer>,
+    behind_proxy: bool,
 }
 
 impl App {
@@ -49,7 +50,16 @@ impl App {
             db,
             secure_cookies,
             renderer: None,
+            behind_proxy: false,
         })
+    }
+
+    /// Trusts the proxy in front of the site to say where visitors are. Without
+    /// a proxy, visitors could use this to pretend to be somewhere else.
+    #[must_use]
+    pub fn behind_proxy(mut self) -> Self {
+        self.behind_proxy = true;
+        self
     }
 
     /// Renders pages to HTML before sending them.
