@@ -30,7 +30,7 @@ pub async fn setup(db: &PgPool, name: &str, password: &str) -> Result<()> {
             let body = FieldDefinition {
                 name: "body".into(),
                 label: "Body".into(),
-                field_type: "long_text".into(),
+                field_type: "rich_text".into(),
                 required: false,
                 multiple: false,
             };

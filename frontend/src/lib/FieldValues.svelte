@@ -9,6 +9,9 @@
     {#each String(value).split(/\n\s*\n/) as paragraph}
       <p class="paragraph">{paragraph}</p>
     {/each}
+  {:else if formatter === 'Html'}
+    <!-- The server only sends HTML that it has cleaned. -->
+    <div class="prose">{@html value}</div>
   {:else if formatter === 'YesNo'}
     <p>{value ? 'Yes' : 'No'}</p>
   {:else}

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { emptyValue } from './fields';
+  import RichText from './RichText.svelte';
   import type { FieldValue, FormField } from './types';
 
   let {
@@ -6,12 +8,6 @@
     values = $bindable(),
     error,
   }: { field: FormField; values: FieldValue[]; error?: string } = $props();
-
-  function empty(): FieldValue {
-    if (field.widget === 'NumberInput') return { type: 'int', value: null };
-    if (field.widget === 'Checkbox') return { type: 'bool', value: false };
-    return { type: 'text', value: '' };
-  }
 </script>
 
 <fieldset class="field">
@@ -20,6 +16,8 @@
     <div class="row">
       {#if item.type === 'bool'}
         <input type="checkbox" aria-label={field.label} bind:checked={item.value} />
+      {:else if item.type === 'html'}
+        <RichText label={field.label} bind:value={item.value} />
       {:else if item.type === 'text' && field.widget === 'TextArea'}
         <textarea rows="10" aria-label={field.label} bind:value={item.value}></textarea>
       {:else if item.type === 'text'}
@@ -33,7 +31,7 @@
     </div>
   {/each}
   {#if field.multiple || values.length === 0}
-    <button type="button" class="secondary" onclick={() => values.push(empty())}>
+    <button type="button" class="secondary" onclick={() => values.push(emptyValue(field))}>
       Add {field.label.toLowerCase()}
     </button>
   {/if}

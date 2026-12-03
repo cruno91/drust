@@ -1,6 +1,6 @@
 use rustpal_auth::UserId;
 use rustpal_cache::invalidate;
-use rustpal_core::{Dispatcher, Entity, EntityId, FieldType, FieldValue, PluginRegistry};
+use rustpal_core::{Dispatcher, Entity, EntityId, FieldType, PluginRegistry};
 use sqlx::{PgPool, types::Json};
 
 use crate::{ContentType, Error, NODE_LIST_TAG, Node, Result, field_types, node::Fields};
@@ -236,8 +236,7 @@ impl Content {
         node.title = node.title.trim().to_owned();
         for values in node.fields.values_mut() {
             // Blank text does not count as a value.
-            values
-                .retain(|value| !matches!(value, FieldValue::Text(text) if text.trim().is_empty()));
+            values.retain(|value| !value.is_blank());
         }
         self.content_type(&node.content_type)
             .await?

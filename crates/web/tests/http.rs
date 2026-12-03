@@ -120,7 +120,7 @@ fn article(title: &str, revision: Option<i64>) -> Value {
         "title": title,
         "published": true,
         "alias": "/hello",
-        "fields": { "body": [{ "type": "text", "value": "Hi </script>" }] },
+        "fields": { "body": [{ "type": "html", "value": "<p>Hi<script>alert(1)</script></p>" }] },
         "revision": revision,
     })
 }
@@ -168,7 +168,7 @@ async fn content_cannot_break_out_of_the_page_data(db: PgPool) {
     visitor
         .log_in("admin")
         .await
-        .post("/node/add/article", article("First", None))
+        .post("/node/add/article", article("Hi </script>", None))
         .await;
     let page = visitor
         .send(Request::get("/hello").body(Body::empty()).unwrap())
@@ -471,4 +471,16 @@ async fn earlier_versions_can_be_seen_and_restored(db: PgPool) {
         visitor.get("/hello").await.props()["node"]["title"],
         "Secret draft"
     );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn formatted_text_is_cleaned(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    admin
+        .post("/node/add/article", article("First", None))
+        .await;
+    let field = visitor.get("/hello").await.props()["fields"][0].take();
+    assert_eq!(field["formatter"], "Html");
+    assert_eq!(field["values"][0]["value"], "<p>Hi</p>");
 }

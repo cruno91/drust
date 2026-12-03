@@ -1,0 +1,15 @@
+import type { FieldValue, FormField } from './types';
+
+/** What a field starts with before anything is entered. */
+export function emptyValue(field: FormField): FieldValue {
+  switch (field.widget) {
+    case 'NumberInput':
+      return { type: 'int', value: null };
+    case 'Checkbox':
+      return { type: 'bool', value: false };
+    case 'RichText':
+      return { type: 'html', value: '' };
+    default:
+      return { type: 'text', value: '' };
+  }
+}

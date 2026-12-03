@@ -7,7 +7,7 @@
 
 {#each fields as field}
   <section>
-    {#if field.formatter !== 'Paragraphs'}<h2 class="label">{field.label}</h2>{/if}
+    {#if !['Paragraphs', 'Html'].includes(field.formatter)}<h2 class="label">{field.label}</h2>{/if}
     <FieldValues formatter={field.formatter} values={field.values} />
   </section>
 {/each}

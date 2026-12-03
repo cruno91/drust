@@ -1,5 +1,5 @@
 export type FieldValue =
-  | { type: 'text'; value: string }
+  | { type: 'text' | 'html'; value: string }
   | { type: 'int' | 'float' | 'ref'; value: number | null }
   | { type: 'bool'; value: boolean };
 

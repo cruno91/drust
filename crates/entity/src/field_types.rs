@@ -49,6 +49,13 @@ pub(crate) fn built_in() -> Result<PluginRegistry<dyn FieldType>> {
             accepts: |value| matches!(value, FieldValue::Text(text) if !text.contains('\n')),
         },
         BuiltIn {
+            id: "rich_text",
+            label: "Formatted text",
+            widget: "RichText",
+            formatter: "Html",
+            accepts: |value| matches!(value, FieldValue::Html(_)),
+        },
+        BuiltIn {
             id: "long_text",
             label: "Long text",
             widget: "TextArea",

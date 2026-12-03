@@ -3,6 +3,7 @@
   import { untrack } from 'svelte';
   import Field from '../lib/Field.svelte';
   import FieldInput from '../lib/FieldInput.svelte';
+  import { emptyValue } from '../lib/fields';
   import type { Errors, FieldValue, FormField } from '../lib/types';
 
   interface Props {
@@ -20,12 +21,7 @@
   }
   let { action, type, node, errors }: Props = $props();
 
-  const empty = (field: FormField): FieldValue[] => {
-    if (field.multiple) return [];
-    if (field.widget === 'NumberInput') return [{ type: 'int', value: null }];
-    if (field.widget === 'Checkbox') return [{ type: 'bool', value: false }];
-    return [{ type: 'text', value: '' }];
-  };
+  const empty = (field: FormField) => (field.multiple ? [] : [emptyValue(field)]);
   // The form keeps what the person typed, so it only reads the props once.
   let form = $state(
     untrack(() => ({
