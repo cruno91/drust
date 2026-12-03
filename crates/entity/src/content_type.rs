@@ -26,6 +26,33 @@ pub struct FieldDefinition {
 }
 
 impl ContentType {
+    /// The tag to invalidate when this content type changes.
+    pub fn cache_tag(&self) -> String {
+        format!("content_type:{}", self.id)
+    }
+
+    /// Stored values depend on a field's type, so that has to stay the same.
+    pub(crate) fn validate_change(&self, changed: &Self) -> Result<()> {
+        let mut errors = BTreeMap::new();
+        if changed.id != self.id {
+            errors.insert("id".into(), "The ID cannot be changed.".into());
+        }
+        for (index, field) in changed.fields.iter().enumerate() {
+            let saved = self.fields.iter().find(|saved| saved.name == field.name);
+            if saved.is_some_and(|saved| saved.field_type != field.field_type) {
+                errors.insert(
+                    format!("fields.{index}.field_type"),
+                    "The type of an existing field cannot be changed.".into(),
+                );
+            }
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(Error::Invalid(errors))
+        }
+    }
+
     pub(crate) fn validate(&self, field_types: &PluginRegistry<dyn FieldType>) -> Result<()> {
         const ID_HELP: &str = "Use lowercase letters, digits and underscores.";
         let mut errors = BTreeMap::new();

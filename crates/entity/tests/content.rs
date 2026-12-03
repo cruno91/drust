@@ -217,3 +217,55 @@ fn creating_requires_permission_for_the_type() {
             .is_allowed()
     );
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn content_types_can_change_without_breaking_their_content(db: PgPool) {
+    let content = content(&db).await;
+    let mut node = draft("First");
+    node.fields
+        .insert("rating".into(), vec![FieldValue::Int(5)]);
+    let id = content.save(node, None).await.unwrap();
+
+    let mut without_rating = article();
+    without_rating.label = "News".into();
+    without_rating.fields.pop();
+    content
+        .update_type(&article(), &without_rating)
+        .await
+        .unwrap();
+    assert_eq!(
+        content.content_type("article").await.unwrap(),
+        without_rating
+    );
+
+    // The same name now means something else.
+    let mut text_rating = article();
+    text_rating.fields[1].field_type = "text".into();
+    content
+        .update_type(&without_rating, &text_rating)
+        .await
+        .unwrap();
+    let mut fields = content.load(id).await.unwrap().unwrap().fields;
+    content.fit(&text_rating, &mut fields);
+    assert_eq!(fields["body"], [FieldValue::Text("Hello".into())]);
+    assert!(fields["rating"].is_empty());
+    content.fit(&without_rating, &mut fields);
+    assert!(!fields.contains_key("rating"));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn unsafe_changes_to_content_types_are_refused(db: PgPool) {
+    let content = content(&db).await;
+    let mut other_type = article();
+    other_type.fields[0].field_type = "integer".into();
+    let Err(Error::Invalid(errors)) = content.update_type(&article(), &other_type).await else {
+        panic!()
+    };
+    assert!(errors.contains_key("fields.0.field_type"));
+
+    let mut renamed = article();
+    renamed.label = "News".into();
+    content.update_type(&article(), &renamed).await.unwrap();
+    let outdated = content.update_type(&article(), &article()).await;
+    assert!(matches!(outdated, Err(Error::Conflict)));
+}

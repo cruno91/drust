@@ -185,6 +185,7 @@ async fn pages_are_closed_without_permission(db: PgPool) {
     for client in [&visitor, &member] {
         for url in [
             "/admin/types",
+            "/admin/types/page",
             "/admin/permissions",
             "/admin/people",
             "/node/add/article",
@@ -394,4 +395,38 @@ async fn only_a_trusted_proxy_can_say_where_visitors_are(db: PgPool) {
         .behind_proxy();
     visitor.router = router(app);
     assert!(message(visitor.send(guess("203.0.113.9")).await).contains("incorrect"));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn changing_a_content_type_updates_cached_pages(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    admin
+        .post("/node/add/article", article("First", None))
+        .await;
+    assert_eq!(
+        visitor.get("/hello").await.props()["fields"][0]["label"],
+        "Body"
+    );
+
+    let url = "/admin/types/article";
+    let original = admin.get(url).await.props()["type"].take();
+    let mut changed = original.clone();
+    changed["fields"][0]["label"] = json!("Story");
+    let body = json!({ "original": original, "changed": changed });
+    assert_eq!(
+        visitor.post(url, body.clone()).await.status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        admin.post(url, body.clone()).await.status,
+        StatusCode::SEE_OTHER
+    );
+    assert_eq!(
+        visitor.get("/hello").await.props()["fields"][0]["label"],
+        "Story"
+    );
+    // The same form again is now out of date.
+    let outdated = admin.post(url, body).await;
+    assert!(outdated.props()["errors"]["form"].is_string());
 }

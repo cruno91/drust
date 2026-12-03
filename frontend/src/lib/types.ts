@@ -20,6 +20,20 @@ export interface FormField {
   widget: string;
 }
 
+export interface FieldDefinition {
+  name: string;
+  label: string;
+  field_type: string;
+  required: boolean;
+  multiple: boolean;
+}
+
+export interface ContentType {
+  id: string;
+  label: string;
+  fields: FieldDefinition[];
+}
+
 export interface Role {
   id: string;
   label: string;

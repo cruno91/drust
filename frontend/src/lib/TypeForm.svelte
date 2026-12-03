@@ -1,0 +1,90 @@
+<script lang="ts">
+  import { untrack } from 'svelte';
+  import Field from './Field.svelte';
+  import type { ContentType, Errors } from './types';
+
+  interface Props {
+    /** The content type to edit, or nothing to create one. */
+    type?: ContentType;
+    fieldTypes: { id: string; label: string }[];
+    errors: Errors;
+    onsave: (type: ContentType) => void;
+  }
+  let { type, fieldTypes, errors, onsave }: Props = $props();
+
+  // `saved` fields hold content, so their ID and type cannot change.
+  let form = $state(
+    untrack(() => ({
+      id: type?.id ?? '',
+      label: type?.label ?? '',
+      fields: (type?.fields ?? []).map((field) => ({ ...field, saved: true })),
+    })),
+  );
+
+  function addField() {
+    form.fields.push({
+      name: '',
+      label: '',
+      field_type: 'text',
+      required: false,
+      multiple: false,
+      saved: false,
+    });
+  }
+
+  function moveUp(index: number) {
+    const [field] = form.fields.splice(index, 1);
+    form.fields.splice(index - 1, 0, field);
+  }
+
+  function save(event: SubmitEvent) {
+    event.preventDefault();
+    const { id, label, fields } = $state.snapshot(form);
+    onsave({ id, label, fields: fields.map(({ saved, ...field }) => field) });
+  }
+</script>
+
+<form onsubmit={save}>
+  {#if errors.form}<p class="error" role="alert">{errors.form}</p>{/if}
+  <Field label="Name" error={errors.label}><input type="text" bind:value={form.label} /></Field>
+  <Field label="ID" error={errors.id}>
+    <input type="text" placeholder="event" disabled={!!type} bind:value={form.id} />
+  </Field>
+  {#each form.fields as field, index (field)}
+    <fieldset class="card">
+      <legend>Field {index + 1}</legend>
+      <Field label="Label" error={errors[`fields.${index}.label`]}>
+        <input type="text" bind:value={field.label} />
+      </Field>
+      <Field label="Field ID" error={errors[`fields.${index}.name`]}>
+        <input type="text" disabled={field.saved} bind:value={field.name} />
+      </Field>
+      <Field label="Type" error={errors[`fields.${index}.field_type`]}>
+        <select disabled={field.saved} bind:value={field.field_type}>
+          {#each fieldTypes as option (option.id)}
+            <option value={option.id}>{option.label}</option>
+          {/each}
+        </select>
+      </Field>
+      <div class="row">
+        <label class="check"><input type="checkbox" bind:checked={field.required} /> Required</label>
+        <label class="check">
+          <input type="checkbox" bind:checked={field.multiple} /> Several values
+        </label>
+        {#if index > 0}
+          <button type="button" class="plain" onclick={() => moveUp(index)}>Move up</button>
+        {/if}
+        <button type="button" class="plain" onclick={() => form.fields.splice(index, 1)}>
+          Remove
+        </button>
+      </div>
+    </fieldset>
+  {/each}
+  {#if type && form.fields.filter((field) => field.saved).length < type.fields.length}
+    <p class="error">Existing content will lose the fields you removed.</p>
+  {/if}
+  <div class="row">
+    <button type="button" class="secondary" onclick={addField}>Add field</button>
+    <button>{type ? 'Save' : 'Create content type'}</button>
+  </div>
+</form>

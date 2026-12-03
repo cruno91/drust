@@ -70,6 +70,54 @@ pub(crate) async fn create_type(
     }
 }
 
+async fn edit_type_props(app: &App, id: &str) -> Result<Value> {
+    let mut props = type_props(app).await?;
+    props["type"] = json!(app.content.content_type(id).await?);
+    Ok(props)
+}
+
+pub(crate) async fn edit_type(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+    Path(id): Path<String>,
+) -> Result<Response> {
+    visitor.require(&ADMINISTER_CONTENT_TYPES)?;
+    Ok(visitor.page("AdminType", edit_type_props(&app, &id).await?))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct TypeChange {
+    /// The content type as it was when the form was opened.
+    original: ContentType,
+    changed: ContentType,
+}
+
+pub(crate) async fn update_type(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+    Path(id): Path<String>,
+    Json(change): Json<TypeChange>,
+) -> Result<Response> {
+    visitor.require(&ADMINISTER_CONTENT_TYPES)?;
+    if change.original.id != id {
+        return Err(Error::NotFound);
+    }
+    let errors = match app
+        .content
+        .update_type(&change.original, &change.changed)
+        .await
+    {
+        Ok(()) => return Ok(Redirect::to("/admin/types").into_response()),
+        Err(EntityError::Invalid(errors)) => errors,
+        Err(EntityError::Conflict) => {
+            let message = "Someone else has changed this content type since you opened it.";
+            BTreeMap::from([("form".to_owned(), message.to_owned())])
+        }
+        Err(error) => return Err(error.into()),
+    };
+    Ok(visitor.invalid("AdminType", edit_type_props(&app, &id).await?, &errors))
+}
+
 async fn defined_permissions(app: &App) -> Result<PermissionRegistry> {
     let types = app.content.types().await?;
     let mut defined = PermissionRegistry::default();

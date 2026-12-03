@@ -86,6 +86,10 @@ impl App {
                 "/admin/permissions",
                 get(admin::permissions).post(admin::set_permission),
             )
+            .route(
+                "/admin/types/{id}",
+                get(admin::edit_type).post(admin::update_type),
+            )
             .route("/admin/roles", post(admin::create_role))
             .route("/admin/roles/{id}/delete", post(admin::delete_role))
             .route("/admin/people", get(admin::people).post(admin::create_user))

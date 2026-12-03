@@ -67,6 +67,7 @@ pub(crate) async fn home(
 
 struct NodePage {
     node: Node,
+    type_tag: String,
     fields: Vec<Value>,
     view: Access,
     update: Access,
@@ -88,11 +89,13 @@ impl Renderable for NodePage {
     fn cache_metadata(&self) -> CacheMetadata {
         let [view, update, delete] =
             [&self.view, &self.update, &self.delete].map(|access| access.cache.clone());
-        view.merge(update).merge(delete)
+        view.merge(update)
+            .merge(delete)
+            .with_tag(self.type_tag.as_str())
     }
 }
 
-async fn show_node(app: &App, visitor: &Visitor, node: Node) -> Result<Response> {
+async fn show_node(app: &App, visitor: &Visitor, mut node: Node) -> Result<Response> {
     let access = |operation| node.access(operation, &visitor.account, &visitor.permissions);
     let [view, update, delete] =
         [Operation::View, Operation::Update, Operation::Delete].map(access);
@@ -100,6 +103,7 @@ async fn show_node(app: &App, visitor: &Visitor, node: Node) -> Result<Response>
         return Err(Error::Denied);
     }
     let content_type = app.content.content_type(&node.content_type).await?;
+    app.content.fit(&content_type, &mut node.fields);
     let fields = content_type
         .fields
         .iter()
@@ -114,6 +118,7 @@ async fn show_node(app: &App, visitor: &Visitor, node: Node) -> Result<Response>
         .collect();
     visitor.show(&NodePage {
         node,
+        type_tag: content_type.cache_tag(),
         fields,
         view,
         update,
@@ -295,8 +300,9 @@ pub(crate) async fn edit(
     Extension(visitor): Extension<Visitor>,
     Path(id): Path<i64>,
 ) -> Result<Response> {
-    let node = load_for(&app, &visitor, id, Operation::Update).await?;
+    let mut node = load_for(&app, &visitor, id, Operation::Update).await?;
     let content_type = app.content.content_type(&node.content_type).await?;
+    app.content.fit(&content_type, &mut node.fields);
     Ok(visitor.page("NodeForm", form_props(&app, &content_type, &node)))
 }
 

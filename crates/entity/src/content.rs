@@ -72,6 +72,49 @@ impl Content {
         Ok(())
     }
 
+    /// Changes a content type. `original` is the version that was edited.
+    pub async fn update_type(&self, original: &ContentType, changed: &ContentType) -> Result<()> {
+        changed.validate(&self.field_types)?;
+        original.validate_change(changed)?;
+        let name = format!("{TYPE_PREFIX}{}", original.id);
+
+        let mut tx = self.db.begin().await?;
+        let Json(current) = sqlx::query_scalar!(
+            r#"SELECT data AS "data: Json<ContentType>" FROM config WHERE name = $1 FOR UPDATE"#,
+            name
+        )
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| Error::UnknownType(original.id.clone()))?;
+        if current != *original {
+            return Err(Error::Conflict);
+        }
+        sqlx::query!(
+            "UPDATE config SET data = $2 WHERE name = $1",
+            name,
+            Json(changed) as _
+        )
+        .execute(&mut *tx)
+        .await?;
+        invalidate(&mut tx, &[changed.cache_tag()]).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Drops values that no longer fit the content type, such as those of
+    /// fields that were removed from it.
+    pub fn fit(&self, content_type: &ContentType, fields: &mut Fields) {
+        fields.retain(|name, values| {
+            let field = content_type.fields.iter().find(|field| field.name == *name);
+            let Some(field_type) = field.and_then(|field| self.field_types.get(&field.field_type))
+            else {
+                return false;
+            };
+            values.retain(|value| field_type.validate(value).is_ok());
+            true
+        });
+    }
+
     pub async fn load(&self, id: EntityId) -> Result<Option<Node>> {
         Ok(self.load_many(&[id.0]).await?.pop())
     }

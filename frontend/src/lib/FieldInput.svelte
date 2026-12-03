@@ -27,7 +27,7 @@
       {:else}
         <input type="number" step="1" aria-label={field.label} bind:value={item.value} />
       {/if}
-      {#if field.multiple}
+      {#if field.multiple || values.length > 1}
         <button type="button" class="plain" onclick={() => values.splice(index, 1)}>Remove</button>
       {/if}
     </div>
