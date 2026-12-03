@@ -2,7 +2,7 @@ use crate::{PermissionId, RoleId};
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
-#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("permission `{0}` is already defined")]
     DuplicatePermission(PermissionId),
@@ -18,4 +18,6 @@ pub enum Error {
     BuiltInRole(RoleId),
     #[error("role `{0}` is an administrator and always has every permission")]
     AdministratorRole(RoleId),
+    #[error("database query failed")]
+    Database(#[from] sqlx::Error),
 }

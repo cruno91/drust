@@ -1,0 +1,17 @@
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: rustpal
+      POSTGRES_PASSWORD: rustpal
+    ports:
+      - "127.0.0.1:55433:5432"
+    volumes:
+      - db:/var/lib/postgresql
+    healthcheck:
+      test: pg_isready -U rustpal
+      interval: 1s
+      retries: 30
+
+volumes:
+  db:

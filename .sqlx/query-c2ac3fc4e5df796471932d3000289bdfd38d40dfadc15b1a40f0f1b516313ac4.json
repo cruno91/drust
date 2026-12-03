@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO roles (id, label, is_admin)\n            SELECT * FROM unnest($1::text[], $2::text[], $3::boolean[])\n            ON CONFLICT (id) DO UPDATE\n                SET label = excluded.label, is_admin = excluded.is_admin",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "TextArray",
+        "BoolArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c2ac3fc4e5df796471932d3000289bdfd38d40dfadc15b1a40f0f1b516313ac4"
+}

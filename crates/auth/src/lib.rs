@@ -4,6 +4,7 @@ mod account;
 mod error;
 mod permission;
 mod role;
+mod role_store;
 
 pub use account::{Account, AccountPermissions, UserId};
 pub use error::{Error, Result};
