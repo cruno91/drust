@@ -13,5 +13,13 @@ services:
       interval: 1s
       retries: 30
 
+  # Runs npm commands: docker compose run --rm frontend npm run build
+  frontend:
+    image: node:24
+    profiles: [tools]
+    working_dir: /app
+    volumes:
+      - ./frontend:/app
+
 volumes:
   db:

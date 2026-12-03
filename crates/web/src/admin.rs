@@ -102,8 +102,11 @@ async fn role_props(app: &App) -> Result<Vec<Value>> {
 
 async fn permission_props(app: &App) -> Result<Value> {
     let defined = defined_permissions(app).await?;
+    let mut defined: Vec<_> = defined.iter().collect();
+    // Keeps the permissions for each content type together.
+    defined.sort_by_key(|permission| (!permission.restricted, &permission.title));
     let permissions: Vec<_> = defined
-        .iter()
+        .into_iter()
         .map(|permission| {
             json!({
                 "id": permission.id.as_str(),
