@@ -1,0 +1,322 @@
+use std::collections::BTreeMap;
+
+use axum::{
+    Extension, Json,
+    extract::{Path, State},
+    http::{Method, Uri},
+    response::{IntoResponse, Redirect, Response},
+};
+use rustpal_core::{Access, CacheMetadata, EntityId, Renderable};
+use rustpal_entity::{
+    ACCESS_CONTENT, ContentType, Error as EntityError, Fields, NODE_LIST_TAG, Node, Operation,
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::{App, Error, Result, visitor::Visitor};
+
+pub(crate) fn url(node: &Node) -> String {
+    match (&node.alias, node.id) {
+        (Some(alias), _) => alias.clone(),
+        (None, Some(id)) => format!("/node/{id}"),
+        (None, None) => "/".to_owned(),
+    }
+}
+
+pub(crate) fn summary(node: &Node) -> Value {
+    json!({
+        "id": node.id,
+        "title": node.title,
+        "url": url(node),
+        "type": node.content_type,
+        "published": node.published,
+        "created": node.created,
+    })
+}
+
+struct Home {
+    nodes: Vec<Node>,
+    access: Access,
+}
+
+impl Renderable for Home {
+    fn component(&self) -> &str {
+        "Home"
+    }
+    fn props(&self) -> rustpal_core::Result<Value> {
+        Ok(json!({ "nodes": self.nodes.iter().map(summary).collect::<Vec<_>>() }))
+    }
+    fn cache_metadata(&self) -> CacheMetadata {
+        self.access.cache.clone().with_tag(NODE_LIST_TAG)
+    }
+}
+
+pub(crate) async fn home(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+) -> Result<Response> {
+    let access = visitor.permissions.check(&ACCESS_CONTENT);
+    if !access.is_allowed() {
+        return Err(Error::Denied);
+    }
+    visitor.show(&Home {
+        nodes: app.content.recent(true, 20).await?,
+        access,
+    })
+}
+
+struct NodePage {
+    node: Node,
+    fields: Vec<Value>,
+    view: Access,
+    update: Access,
+    delete: Access,
+}
+
+impl Renderable for NodePage {
+    fn component(&self) -> &str {
+        "Node"
+    }
+    fn props(&self) -> rustpal_core::Result<Value> {
+        Ok(json!({
+            "node": summary(&self.node),
+            "fields": self.fields,
+            "canEdit": self.update.is_allowed(),
+            "canDelete": self.delete.is_allowed(),
+        }))
+    }
+    fn cache_metadata(&self) -> CacheMetadata {
+        let [view, update, delete] =
+            [&self.view, &self.update, &self.delete].map(|access| access.cache.clone());
+        view.merge(update).merge(delete)
+    }
+}
+
+async fn show_node(app: &App, visitor: &Visitor, node: Node) -> Result<Response> {
+    let access = |operation| node.access(operation, &visitor.account, &visitor.permissions);
+    let [view, update, delete] =
+        [Operation::View, Operation::Update, Operation::Delete].map(access);
+    if !view.is_allowed() {
+        return Err(Error::Denied);
+    }
+    let content_type = app.content.content_type(&node.content_type).await?;
+    let fields = content_type
+        .fields
+        .iter()
+        .filter_map(|field| {
+            let values = node
+                .fields
+                .get(&field.name)
+                .filter(|values| !values.is_empty())?;
+            let formatter = app.content.field_types.get(&field.field_type)?.formatter();
+            Some(json!({ "label": field.label, "formatter": formatter, "values": values }))
+        })
+        .collect();
+    visitor.show(&NodePage {
+        node,
+        fields,
+        view,
+        update,
+        delete,
+    })
+}
+
+pub(crate) async fn show(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+    Path(id): Path<i64>,
+) -> Result<Response> {
+    let node = app
+        .content
+        .load(EntityId(id))
+        .await?
+        .ok_or(Error::NotFound)?;
+    show_node(&app, &visitor, node).await
+}
+
+/// Handles every path that is not one of the site's own pages.
+pub(crate) async fn show_alias(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+    method: Method,
+    uri: Uri,
+) -> Result<Response> {
+    if method != Method::GET && method != Method::HEAD {
+        return Err(Error::NotFound);
+    }
+    let node = app
+        .content
+        .load_by_alias(uri.path())
+        .await?
+        .ok_or(Error::NotFound)?;
+    show_node(&app, &visitor, node).await
+}
+
+#[derive(Deserialize)]
+pub(crate) struct NodeForm {
+    title: String,
+    published: bool,
+    alias: String,
+    fields: Fields,
+    /// The revision that was being edited.
+    revision: Option<i64>,
+}
+
+impl NodeForm {
+    fn apply(self, node: &mut Node) {
+        let alias = self.alias.trim();
+        node.alias = (!alias.is_empty()).then(|| alias.to_owned());
+        node.title = self.title;
+        node.published = self.published;
+        node.fields = self.fields;
+        node.revision = self.revision;
+    }
+}
+
+fn form_props(app: &App, content_type: &ContentType, node: &Node) -> Value {
+    let fields: Vec<_> = content_type
+        .fields
+        .iter()
+        .filter_map(|field| {
+            let widget = app.content.field_types.get(&field.field_type)?.widget();
+            Some(json!({
+                "name": field.name,
+                "label": field.label,
+                "required": field.required,
+                "multiple": field.multiple,
+                "widget": widget,
+            }))
+        })
+        .collect();
+    json!({
+        "type": { "label": content_type.label, "fields": fields },
+        "node": {
+            "id": node.id,
+            "title": node.title,
+            "published": node.published,
+            "alias": node.alias.as_deref().unwrap_or_default(),
+            "fields": node.fields,
+            "revision": node.revision,
+        },
+    })
+}
+
+async fn save(app: &App, visitor: &Visitor, node: Node) -> Result<Response> {
+    let errors = match app.content.save(node.clone(), visitor.account.id()).await {
+        Ok(id) => {
+            let saved = app.content.load(id).await?.ok_or(Error::NotFound)?;
+            return Ok(Redirect::to(&url(&saved)).into_response());
+        }
+        Err(EntityError::Invalid(errors)) => errors,
+        Err(error @ EntityError::Conflict) => {
+            BTreeMap::from([("form".to_owned(), error.to_string())])
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let content_type = app.content.content_type(&node.content_type).await?;
+    Ok(visitor.invalid("NodeForm", form_props(app, &content_type, &node), &errors))
+}
+
+pub(crate) async fn choose_type(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+) -> Result<Response> {
+    let types: Vec<_> = app
+        .content
+        .types()
+        .await?
+        .into_iter()
+        .filter(|content_type| {
+            content_type
+                .create_access(&visitor.permissions)
+                .is_allowed()
+        })
+        .map(|content_type| json!({ "id": content_type.id, "label": content_type.label }))
+        .collect();
+    if types.is_empty() {
+        return Err(Error::Denied);
+    }
+    Ok(visitor.page("NodeAdd", json!({ "types": types })))
+}
+
+async fn creatable(app: &App, visitor: &Visitor, id: &str) -> Result<ContentType> {
+    let content_type = app.content.content_type(id).await?;
+    if content_type
+        .create_access(&visitor.permissions)
+        .is_allowed()
+    {
+        Ok(content_type)
+    } else {
+        Err(Error::Denied)
+    }
+}
+
+pub(crate) async fn new(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+    Path(type_id): Path<String>,
+) -> Result<Response> {
+    let content_type = creatable(&app, &visitor, &type_id).await?;
+    let mut node = Node::new(type_id, visitor.account.id());
+    node.published = true;
+    Ok(visitor.page("NodeForm", form_props(&app, &content_type, &node)))
+}
+
+pub(crate) async fn create(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+    Path(type_id): Path<String>,
+    Json(form): Json<NodeForm>,
+) -> Result<Response> {
+    creatable(&app, &visitor, &type_id).await?;
+    let mut node = Node::new(type_id, visitor.account.id());
+    form.apply(&mut node);
+    save(&app, &visitor, node).await
+}
+
+async fn load_for(app: &App, visitor: &Visitor, id: i64, operation: Operation) -> Result<Node> {
+    let node = app
+        .content
+        .load(EntityId(id))
+        .await?
+        .ok_or(Error::NotFound)?;
+    if node
+        .access(operation, &visitor.account, &visitor.permissions)
+        .is_allowed()
+    {
+        Ok(node)
+    } else {
+        Err(Error::Denied)
+    }
+}
+
+pub(crate) async fn edit(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+    Path(id): Path<i64>,
+) -> Result<Response> {
+    let node = load_for(&app, &visitor, id, Operation::Update).await?;
+    let content_type = app.content.content_type(&node.content_type).await?;
+    Ok(visitor.page("NodeForm", form_props(&app, &content_type, &node)))
+}
+
+pub(crate) async fn update(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+    Path(id): Path<i64>,
+    Json(form): Json<NodeForm>,
+) -> Result<Response> {
+    let mut node = load_for(&app, &visitor, id, Operation::Update).await?;
+    form.apply(&mut node);
+    save(&app, &visitor, node).await
+}
+
+pub(crate) async fn delete(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+    Path(id): Path<i64>,
+) -> Result<Redirect> {
+    let node = load_for(&app, &visitor, id, Operation::Delete).await?;
+    app.content.delete(&node).await?;
+    Ok(Redirect::to("/"))
+}

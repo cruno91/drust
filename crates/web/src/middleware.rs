@@ -1,0 +1,142 @@
+use std::collections::BTreeMap;
+
+use axum::{
+    body::{Body, Bytes, to_bytes},
+    extract::{Request, State},
+    http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header},
+    middleware::Next,
+    response::{IntoResponse, Response},
+};
+use rustpal_auth::{Account, Roles, User};
+use rustpal_cache::Snapshot;
+use rustpal_core::CacheMetadata;
+use serde_json::json;
+
+use crate::{
+    App, Result,
+    error::Failure,
+    session::session_token,
+    visitor::{INERTIA, Visitor},
+};
+
+const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; \
+    img-src 'self' data:; base-uri 'self'; frame-ancestors 'none'";
+
+#[derive(Clone)]
+pub(crate) struct CachedPage {
+    headers: HeaderMap,
+    body: Bytes,
+}
+
+/// Refuses changes requested by other websites, and reloads outdated pages.
+pub(crate) async fn guard(State(app): State<App>, request: Request, next: Next) -> Response {
+    let headers = request.headers();
+    if !request.method().is_safe() && is_cross_site(headers) {
+        return (StatusCode::FORBIDDEN, "Cross-site request refused.").into_response();
+    }
+    let outdated = request.method() == Method::GET
+        && headers.contains_key(INERTIA)
+        && text(headers, "x-inertia-version") != Some(app.assets.version());
+    if outdated {
+        let location = HeaderName::from_static("x-inertia-location");
+        return (
+            StatusCode::CONFLICT,
+            [(location, request.uri().to_string())],
+        )
+            .into_response();
+    }
+
+    let mut response = next.run(request).await;
+    response.headers_mut().insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(CONTENT_SECURITY_POLICY),
+    );
+    response
+}
+
+fn is_cross_site(headers: &HeaderMap) -> bool {
+    if let Some(site) = text(headers, "sec-fetch-site") {
+        return !matches!(site, "same-origin" | "none");
+    }
+    // Older browsers only send the origin. Other clients send neither, and do
+    // not attach anyone's cookies by themselves.
+    text(headers, "origin").is_some_and(|origin| {
+        origin.split_once("://").map(|(_, host)| host) != text(headers, "host")
+    })
+}
+
+fn text<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers.get(name)?.to_str().ok()
+}
+
+/// Reuses pages for visitors who are not logged in. They all see the same.
+pub(crate) async fn cache_pages(
+    State(app): State<App>,
+    request: Request,
+    next: Next,
+) -> Result<Response> {
+    if request.method() != Method::GET || session_token(request.headers()).is_some() {
+        return Ok(next.run(request).await);
+    }
+    let key = format!(
+        "{} {}",
+        request.headers().contains_key(INERTIA),
+        request.uri()
+    );
+    if let Some(page) = app.pages.get(&key).await? {
+        return Ok((page.headers, page.body).into_response());
+    }
+
+    let snapshot = Snapshot::take(&app.db).await?;
+    let response = next.run(request).await;
+    let Some(metadata) = response.extensions().get::<CacheMetadata>().cloned() else {
+        return Ok(response);
+    };
+    let (parts, body) = response.into_parts();
+    let body = match to_bytes(body, usize::MAX).await {
+        Ok(body) => body,
+        Err(error) => {
+            tracing::error!(?error, "could not read the page");
+            return Ok(StatusCode::INTERNAL_SERVER_ERROR.into_response());
+        }
+    };
+    let page = CachedPage {
+        headers: parts.headers.clone(),
+        body: body.clone(),
+    };
+    app.pages.set(key, page, &metadata, snapshot);
+    Ok(Response::from_parts(parts, Body::from(body)))
+}
+
+/// Works out who the visitor is, and shows them any error as a page.
+pub(crate) async fn identify(
+    State(app): State<App>,
+    mut request: Request,
+    next: Next,
+) -> Result<Response> {
+    let user = match session_token(request.headers()) {
+        Some(token) => User::from_session(&app.db, token).await?,
+        None => None,
+    };
+    let account = user
+        .as_ref()
+        .map_or_else(Account::anonymous, |user| user.account.clone());
+    let roles = Roles::load(&mut *app.db.acquire().await?).await?;
+    let visitor = Visitor {
+        permissions: roles.permissions_for(&account),
+        user,
+        account,
+        assets: app.assets.clone(),
+        url: request.uri().to_string(),
+        inertia: request.headers().contains_key(INERTIA),
+    };
+    request.extensions_mut().insert(visitor.clone());
+
+    let response = next.run(request).await;
+    let Some(Failure(message)) = response.extensions().get() else {
+        return Ok(response);
+    };
+    let status = response.status();
+    let props = json!({ "status": status.as_u16(), "message": message });
+    Ok(visitor.respond(status, "Error", props, &BTreeMap::new()))
+}

@@ -1,0 +1,314 @@
+#![allow(clippy::unwrap_used)]
+
+use std::path::Path;
+
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    http::{Method, Request, StatusCode, header},
+};
+use rustpal_auth::User;
+use rustpal_web::{App, Assets, setup};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tower::ServiceExt;
+
+const PASSWORD: &str = "correct horse";
+
+struct Client {
+    router: Router,
+    cookie: Option<String>,
+}
+
+struct Reply {
+    status: StatusCode,
+    location: Option<String>,
+    cookie: Option<String>,
+    body: String,
+}
+
+impl Reply {
+    fn props(&self) -> Value {
+        serde_json::from_str::<Value>(&self.body).unwrap()["props"].take()
+    }
+}
+
+impl Client {
+    async fn site(db: &PgPool) -> Self {
+        setup(db, "admin", PASSWORD).await.unwrap();
+        let app = App::new(db.clone(), Assets::default(), true).unwrap();
+        Self {
+            router: app.router(Path::new("none")),
+            cookie: None,
+        }
+    }
+
+    async fn log_in(&self, name: &str) -> Self {
+        let reply = self
+            .post("/user/login", json!({ "name": name, "password": PASSWORD }))
+            .await;
+        assert_eq!(reply.status, StatusCode::SEE_OTHER);
+        let cookie = reply.cookie.unwrap();
+        assert!(cookie.contains("HttpOnly") && cookie.contains("Secure"));
+        let cookie = cookie.split(';').next().unwrap().to_owned();
+        Self {
+            router: self.router.clone(),
+            cookie: Some(cookie),
+        }
+    }
+
+    async fn send(&self, mut request: Request<Body>) -> Reply {
+        if let Some(cookie) = &self.cookie {
+            request
+                .headers_mut()
+                .insert(header::COOKIE, cookie.parse().unwrap());
+        }
+        let response = self.router.clone().oneshot(request).await.unwrap();
+        let text = |name| {
+            response
+                .headers()
+                .get(name)
+                .map(|value| value.to_str().unwrap().to_owned())
+        };
+        Reply {
+            status: response.status(),
+            location: text(header::LOCATION),
+            cookie: text(header::SET_COOKIE),
+            body: String::from_utf8(
+                to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap()
+                    .to_vec(),
+            )
+            .unwrap(),
+        }
+    }
+
+    async fn get(&self, url: &str) -> Reply {
+        let request = Request::get(url)
+            .header("x-inertia", "true")
+            .header("x-inertia-version", "");
+        self.send(request.body(Body::empty()).unwrap()).await
+    }
+
+    async fn post(&self, url: &str, body: Value) -> Reply {
+        let request = Request::builder()
+            .method(Method::POST)
+            .uri(url)
+            .header("x-inertia", "true")
+            .header(header::CONTENT_TYPE, "application/json");
+        self.send(request.body(Body::from(body.to_string())).unwrap())
+            .await
+    }
+}
+
+fn article(title: &str, revision: Option<i64>) -> Value {
+    json!({
+        "title": title,
+        "published": true,
+        "alias": "/hello",
+        "fields": { "body": [{ "type": "text", "value": "Hi </script>" }] },
+        "revision": revision,
+    })
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn an_article_can_be_written_read_edited_and_deleted(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    assert_eq!(visitor.get("/").await.props()["nodes"], json!([]));
+
+    let reply = admin
+        .post("/node/add/article", article("First", None))
+        .await;
+    assert_eq!(reply.location.as_deref(), Some("/hello"));
+    // Cached pages change as soon as the content does.
+    assert_eq!(visitor.get("/").await.props()["nodes"][0]["title"], "First");
+    let page = visitor.get("/hello").await.props();
+    assert_eq!(page["node"]["title"], "First");
+    assert_eq!(page["canEdit"], false);
+
+    let id = &page["node"]["id"];
+    let form = admin.get(&format!("/node/{id}/edit")).await.props();
+    let revision = form["node"]["revision"].as_i64();
+    let edit = format!("/node/{id}/edit");
+    assert_eq!(
+        admin.post(&edit, article("Second", revision)).await.status,
+        StatusCode::SEE_OTHER
+    );
+    assert_eq!(
+        visitor.get("/hello").await.props()["node"]["title"],
+        "Second"
+    );
+    let stale = admin.post(&edit, article("Third", revision)).await;
+    assert_eq!(stale.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(stale.props()["errors"]["form"].is_string());
+
+    admin.post(&format!("/node/{id}/delete"), json!({})).await;
+    assert_eq!(visitor.get("/hello").await.status, StatusCode::NOT_FOUND);
+    assert_eq!(visitor.get("/").await.props()["nodes"], json!([]));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn content_cannot_break_out_of_the_page_data(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    visitor
+        .log_in("admin")
+        .await
+        .post("/node/add/article", article("First", None))
+        .await;
+    let page = visitor
+        .send(Request::get("/hello").body(Body::empty()).unwrap())
+        .await;
+    assert!(page.body.contains("Hi \\u003c/script>"));
+    assert!(!page.body.contains("Hi </script>"));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn pages_are_closed_without_permission(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    User::create(&db, "member", PASSWORD, &[]).await.unwrap();
+    let member = visitor.log_in("member").await;
+    for client in [&visitor, &member] {
+        for url in [
+            "/admin/types",
+            "/admin/permissions",
+            "/admin/people",
+            "/node/add/article",
+        ] {
+            assert_eq!(client.get(url).await.status, StatusCode::FORBIDDEN, "{url}");
+        }
+        for (url, body) in [
+            ("/node/add/article", article("No", None)),
+            (
+                "/admin/types",
+                json!({ "id": "x", "label": "X", "fields": [] }),
+            ),
+            ("/admin/roles", json!({ "id": "x", "label": "X" })),
+            ("/admin/roles/administrator/delete", json!({})),
+            (
+                "/admin/permissions",
+                json!({ "role": "anonymous", "permission": "bypass node access", "granted": true }),
+            ),
+            (
+                "/admin/people",
+                json!({ "name": "x", "password": PASSWORD }),
+            ),
+            ("/admin/people/1", json!({ "active": false })),
+        ] {
+            assert_eq!(
+                client.post(url, body).await.status,
+                StatusCode::FORBIDDEN,
+                "{url}"
+            );
+        }
+    }
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn roles_open_pages_for_the_people_who_have_them(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    admin
+        .post(
+            "/admin/people",
+            json!({ "name": "ada", "password": PASSWORD }),
+        )
+        .await;
+    admin
+        .post("/admin/roles", json!({ "id": "writer", "label": "Writer" }))
+        .await;
+    let change = |granted| json!({ "role": "writer", "permission": "create article content", "granted": granted });
+    admin.post("/admin/permissions", change(true)).await;
+    let people = admin.get("/admin/people").await.props();
+    let ada = people["users"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|user| user["name"] == "ada");
+    let ada_url = format!("/admin/people/{}", ada.unwrap()["id"]);
+    admin.post(&ada_url, json!({ "roles": ["writer"] })).await;
+
+    let ada = visitor.log_in("ada").await;
+    assert_eq!(ada.get("/node/add/article").await.status, StatusCode::OK);
+    assert_eq!(
+        ada.get("/node/add/page").await.status,
+        StatusCode::FORBIDDEN
+    );
+    admin.post("/admin/permissions", change(false)).await;
+    assert_eq!(
+        ada.get("/node/add/article").await.status,
+        StatusCode::FORBIDDEN
+    );
+
+    admin.post(&ada_url, json!({ "active": false })).await;
+    assert_eq!(ada.get("/").await.props()["user"], Value::Null);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn managing_users_does_not_allow_handing_out_roles(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    admin
+        .post(
+            "/admin/roles",
+            json!({ "id": "support", "label": "Support" }),
+        )
+        .await;
+    let grant = json!({ "role": "support", "permission": "administer users", "granted": true });
+    admin.post("/admin/permissions", grant).await;
+    let support = rustpal_auth::RoleId::new("support").unwrap();
+    User::create(&db, "helper", PASSWORD, &[support])
+        .await
+        .unwrap();
+    let friend = User::create(&db, "friend", PASSWORD, &[]).await.unwrap();
+
+    let helper = visitor.log_in("helper").await;
+    let url = format!("/admin/people/{}", friend.0);
+    let reply = helper
+        .post(&url, json!({ "roles": ["administrator"] }))
+        .await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        helper.post(&url, json!({ "active": false })).await.status,
+        StatusCode::SEE_OTHER
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn closing_the_site_to_visitors_applies_to_cached_pages(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    assert_eq!(visitor.get("/").await.status, StatusCode::OK);
+    let revoke = json!({ "role": "anonymous", "permission": "access content", "granted": false });
+    admin.post("/admin/permissions", revoke).await;
+    assert_eq!(visitor.get("/").await.status, StatusCode::FORBIDDEN);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn other_websites_cannot_make_changes(db: PgPool) {
+    let admin = Client::site(&db).await.log_in("admin").await;
+    for (name, value, status) in [
+        ("sec-fetch-site", "cross-site", StatusCode::FORBIDDEN),
+        ("sec-fetch-site", "same-site", StatusCode::FORBIDDEN),
+        ("origin", "https://evil.example", StatusCode::FORBIDDEN),
+        ("origin", "null", StatusCode::FORBIDDEN),
+        ("origin", "https://site.example", StatusCode::SEE_OTHER),
+    ] {
+        let request = Request::post("/user/logout").header("host", "site.example");
+        let reply = admin
+            .send(request.header(name, value).body(Body::empty()).unwrap())
+            .await;
+        assert_eq!(reply.status, status, "{name}: {value}");
+    }
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn an_outdated_frontend_is_reloaded(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let request = Request::get("/?a=b")
+        .header("x-inertia", "true")
+        .header("x-inertia-version", "old");
+    let reply = visitor.send(request.body(Body::empty()).unwrap()).await;
+    assert_eq!(reply.status, StatusCode::CONFLICT);
+}

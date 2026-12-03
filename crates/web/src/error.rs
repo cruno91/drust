@@ -1,0 +1,66 @@
+use axum::{
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
+
+pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("You do not have access to this page.")]
+    Denied,
+    #[error("This page does not exist.")]
+    NotFound,
+    #[error(transparent)]
+    Auth(#[from] rustpal_auth::Error),
+    #[error(transparent)]
+    Entity(#[from] rustpal_entity::Error),
+    #[error(transparent)]
+    Core(#[from] rustpal_core::Error),
+    #[error("database query failed")]
+    Database(#[from] sqlx::Error),
+    #[error("could not process JSON")]
+    Json(#[from] serde_json::Error),
+    #[error("could not load the built frontend")]
+    Frontend(#[source] std::io::Error),
+}
+
+/// Attached to a failed response, so that it can be shown as a page.
+#[derive(Clone)]
+pub(crate) struct Failure(pub String);
+
+impl Error {
+    fn status(&self) -> StatusCode {
+        use rustpal_auth::Error as Auth;
+        use rustpal_entity::Error as Entity;
+        match self {
+            Self::Denied => StatusCode::FORBIDDEN,
+            Self::NotFound | Self::Entity(Entity::NotFound | Entity::UnknownType(_)) => {
+                StatusCode::NOT_FOUND
+            }
+            Self::Entity(Entity::Conflict) => StatusCode::CONFLICT,
+            Self::Entity(Entity::Invalid(_)) => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::Auth(Auth::Password(_) | Auth::Task(_) | Auth::Database(_)) => {
+                StatusCode::INTERNAL_SERVER_ERROR
+            }
+            Self::Auth(_) => StatusCode::UNPROCESSABLE_ENTITY,
+            _ => StatusCode::INTERNAL_SERVER_ERROR,
+        }
+    }
+}
+
+impl IntoResponse for Error {
+    fn into_response(self) -> Response {
+        let status = self.status();
+        let message = if status.is_server_error() {
+            // The details are for the log, not for visitors.
+            tracing::error!(error = ?self, "request failed");
+            "Something went wrong.".to_owned()
+        } else {
+            self.to_string()
+        };
+        let mut response = (status, message.clone()).into_response();
+        response.extensions_mut().insert(Failure(message));
+        response
+    }
+}

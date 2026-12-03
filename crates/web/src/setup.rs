@@ -1,0 +1,48 @@
+use rustpal_auth::{PermissionRegistry, Role, RoleId, Roles, User};
+use rustpal_entity::{ACCESS_CONTENT, Content, ContentType, FieldDefinition, permissions};
+use sqlx::PgPool;
+
+use crate::Result;
+
+/// Creates an administrator. The first time, it also creates the administrator
+/// role and some content types, and lets everyone view published content.
+pub async fn setup(db: &PgPool, name: &str, password: &str) -> Result<()> {
+    let admin = RoleId::new("administrator")?;
+    let mut defined = PermissionRegistry::default();
+    for permission in permissions(&[]) {
+        defined.register(permission)?;
+    }
+    let first_time = Roles::update(db, |roles| {
+        if roles.get(&admin).is_some() {
+            return Ok(false);
+        }
+        roles.add(Role::administrator(admin.clone(), "Administrator")?)?;
+        for role in [RoleId::anonymous(), RoleId::authenticated()] {
+            roles.grant(&role, &ACCESS_CONTENT, &defined)?;
+        }
+        Ok(true)
+    })
+    .await?;
+
+    if first_time {
+        let content = Content::new(db.clone())?;
+        for (id, label) in [("article", "Article"), ("page", "Basic page")] {
+            let body = FieldDefinition {
+                name: "body".into(),
+                label: "Body".into(),
+                field_type: "long_text".into(),
+                required: false,
+                multiple: false,
+            };
+            content
+                .create_type(&ContentType {
+                    id: id.into(),
+                    label: label.into(),
+                    fields: vec![body],
+                })
+                .await?;
+        }
+    }
+    User::create(db, name, password, &[admin]).await?;
+    Ok(())
+}

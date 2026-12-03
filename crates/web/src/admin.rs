@@ -1,0 +1,283 @@
+use std::collections::BTreeMap;
+
+use axum::{
+    Extension, Json,
+    extract::{Path, State},
+    response::{IntoResponse, Redirect, Response},
+};
+use rustpal_auth::{
+    ADMINISTER_PERMISSIONS, ADMINISTER_USERS, Error as AuthError, Grants, PermissionId,
+    PermissionRegistry, Role, RoleId, Roles, User, UserId,
+};
+use rustpal_entity::{ADMINISTER_CONTENT_TYPES, ContentType, Error as EntityError, Operation};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::{App, Error, Result, node::summary, visitor::Visitor};
+
+/// Content the visitor can change.
+pub(crate) async fn content(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+) -> Result<Response> {
+    if visitor.user.is_none() {
+        return Err(Error::Denied);
+    }
+    let nodes: Vec<_> = app
+        .content
+        .recent(false, 100)
+        .await?
+        .iter()
+        .filter(|node| {
+            node.access(Operation::Update, &visitor.account, &visitor.permissions)
+                .is_allowed()
+        })
+        .map(summary)
+        .collect();
+    Ok(visitor.page("AdminContent", json!({ "nodes": nodes })))
+}
+
+async fn type_props(app: &App) -> Result<Value> {
+    let field_types: Vec<_> = app
+        .content
+        .field_types
+        .iter()
+        .map(|field_type| json!({ "id": field_type.id(), "label": field_type.label() }))
+        .collect();
+    Ok(json!({ "types": app.content.types().await?, "fieldTypes": field_types }))
+}
+
+pub(crate) async fn types(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+) -> Result<Response> {
+    visitor.require(&ADMINISTER_CONTENT_TYPES)?;
+    Ok(visitor.page("AdminTypes", type_props(&app).await?))
+}
+
+pub(crate) async fn create_type(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+    Json(content_type): Json<ContentType>,
+) -> Result<Response> {
+    visitor.require(&ADMINISTER_CONTENT_TYPES)?;
+    match app.content.create_type(&content_type).await {
+        Ok(()) => Ok(Redirect::to("/admin/types").into_response()),
+        Err(EntityError::Invalid(errors)) => {
+            Ok(visitor.invalid("AdminTypes", type_props(&app).await?, &errors))
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+async fn defined_permissions(app: &App) -> Result<PermissionRegistry> {
+    let types = app.content.types().await?;
+    let mut defined = PermissionRegistry::default();
+    for permission in rustpal_auth::permissions()
+        .into_iter()
+        .chain(rustpal_entity::permissions(&types))
+    {
+        defined.register(permission)?;
+    }
+    Ok(defined)
+}
+
+async fn role_props(app: &App) -> Result<Vec<Value>> {
+    let roles = Roles::load(&mut *app.db.acquire().await?).await?;
+    let roles = roles.iter().map(|role| {
+        let granted: Vec<_> = match role.grants() {
+            Grants::All => vec![],
+            Grants::Only(permissions) => permissions.iter().map(PermissionId::as_str).collect(),
+        };
+        json!({
+            "id": role.id().as_str(),
+            "label": role.label(),
+            "isAdmin": *role.grants() == Grants::All,
+            "isBuiltIn": role.id().is_built_in(),
+            "permissions": granted,
+        })
+    });
+    Ok(roles.collect())
+}
+
+async fn permission_props(app: &App) -> Result<Value> {
+    let defined = defined_permissions(app).await?;
+    let permissions: Vec<_> = defined
+        .iter()
+        .map(|permission| {
+            json!({
+                "id": permission.id.as_str(),
+                "title": permission.title,
+                "restricted": permission.restricted,
+            })
+        })
+        .collect();
+    Ok(json!({ "permissions": permissions, "roles": role_props(app).await? }))
+}
+
+pub(crate) async fn permissions(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+) -> Result<Response> {
+    visitor.require(&ADMINISTER_PERMISSIONS)?;
+    Ok(visitor.page("AdminPermissions", permission_props(&app).await?))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct PermissionChange {
+    role: String,
+    permission: String,
+    granted: bool,
+}
+
+/// Changes one permission at a time, so that two people editing permissions do
+/// not undo each other's work.
+pub(crate) async fn set_permission(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+    Json(change): Json<PermissionChange>,
+) -> Result<Redirect> {
+    visitor.require(&ADMINISTER_PERMISSIONS)?;
+    let defined = defined_permissions(&app).await?;
+    let role = RoleId::new(change.role)?;
+    let permission = PermissionId::from(change.permission);
+    Roles::update(&app.db, |roles| {
+        if change.granted {
+            roles.grant(&role, &permission, &defined)
+        } else {
+            roles.revoke(&role, &permission)
+        }
+    })
+    .await?;
+    Ok(Redirect::to("/admin/permissions"))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct NewRole {
+    id: String,
+    label: String,
+}
+
+pub(crate) async fn create_role(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+    Json(form): Json<NewRole>,
+) -> Result<Response> {
+    visitor.require(&ADMINISTER_PERMISSIONS)?;
+    let label = form.label.trim().to_owned();
+    let result = match RoleId::new(form.id) {
+        Ok(_) if label.is_empty() => Err(("label", "Enter a name.".to_owned())),
+        Ok(id) => match Roles::update(&app.db, |roles| roles.add(Role::new(id, label))).await {
+            Err(error @ AuthError::DuplicateRole(_)) => Err(("id", error.to_string())),
+            result => Ok(result?),
+        },
+        Err(error) => Err(("id", error.to_string())),
+    };
+    Ok(match result {
+        Ok(()) => Redirect::to("/admin/permissions").into_response(),
+        Err((field, message)) => visitor.invalid(
+            "AdminPermissions",
+            permission_props(&app).await?,
+            &BTreeMap::from([(field.to_owned(), message)]),
+        ),
+    })
+}
+
+pub(crate) async fn delete_role(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+    Path(id): Path<String>,
+) -> Result<Redirect> {
+    visitor.require(&ADMINISTER_PERMISSIONS)?;
+    let id = RoleId::new(id)?;
+    if visitor.account.roles().contains(&id) {
+        // Otherwise administrators could lock themselves out.
+        return Err(Error::Denied);
+    }
+    Roles::update(&app.db, |roles| roles.remove(&id)).await?;
+    Ok(Redirect::to("/admin/permissions"))
+}
+
+async fn people_props(app: &App, visitor: &Visitor) -> Result<Value> {
+    let users: Vec<_> = User::list(&app.db)
+        .await?
+        .into_iter()
+        .map(|user| {
+            json!({
+                "id": user.id.0,
+                "name": user.name,
+                "active": user.active,
+                "roles": user.roles.iter().map(RoleId::as_str).collect::<Vec<_>>(),
+                "isSelf": visitor.account.id() == Some(user.id),
+            })
+        })
+        .collect();
+    Ok(json!({
+        "users": users,
+        "roles": role_props(app).await?,
+        "canAssignRoles": visitor.permissions.has(&ADMINISTER_PERMISSIONS),
+    }))
+}
+
+pub(crate) async fn people(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+) -> Result<Response> {
+    visitor.require(&ADMINISTER_USERS)?;
+    Ok(visitor.page("AdminPeople", people_props(&app, &visitor).await?))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct NewUser {
+    name: String,
+    password: String,
+}
+
+pub(crate) async fn create_user(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+    Json(form): Json<NewUser>,
+) -> Result<Response> {
+    visitor.require(&ADMINISTER_USERS)?;
+    let (field, error) = match User::create(&app.db, &form.name, &form.password, &[]).await {
+        Ok(_) => return Ok(Redirect::to("/admin/people").into_response()),
+        Err(error @ (AuthError::NameTaken(_) | AuthError::EmptyName)) => ("name", error),
+        Err(error @ AuthError::ShortPassword(_)) => ("password", error),
+        Err(error) => return Err(error.into()),
+    };
+    let errors = BTreeMap::from([(field.to_owned(), error.to_string())]);
+    Ok(visitor.invalid("AdminPeople", people_props(&app, &visitor).await?, &errors))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct UserChange {
+    active: Option<bool>,
+    roles: Option<Vec<String>>,
+}
+
+pub(crate) async fn update_user(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+    Path(id): Path<i64>,
+    Json(change): Json<UserChange>,
+) -> Result<Redirect> {
+    visitor.require(&ADMINISTER_USERS)?;
+    let id = UserId(id);
+    if visitor.account.id() == Some(id) {
+        // Otherwise administrators could lock themselves out.
+        return Err(Error::Denied);
+    }
+    if let Some(roles) = change.roles {
+        // Assigning a role hands out its permissions.
+        visitor.require(&ADMINISTER_PERMISSIONS)?;
+        let roles = roles
+            .into_iter()
+            .map(RoleId::new)
+            .collect::<Result<Vec<_>, _>>()?;
+        User::set_roles(&app.db, id, &roles).await?;
+    }
+    if let Some(active) = change.active {
+        User::set_active(&app.db, id, active).await?;
+    }
+    Ok(Redirect::to("/admin/people"))
+}

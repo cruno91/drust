@@ -79,6 +79,8 @@ async fn every_mistake_is_reported_and_nothing_is_saved(db: PgPool) {
     let mut node = Node::new("article", None);
     node.alias = Some("no slash".into());
     node.fields
+        .insert("body".into(), vec![FieldValue::Text("  ".into())]);
+    node.fields
         .insert("rating".into(), vec![FieldValue::Text("five".into())]);
     node.fields.insert("typo".into(), vec![]);
     let Err(Error::Invalid(errors)) = content.save(node, None).await else {

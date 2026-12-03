@@ -1,0 +1,80 @@
+//! The website: HTTP routes, and the data behind each Svelte page.
+
+mod admin;
+mod assets;
+mod error;
+mod middleware;
+mod node;
+mod session;
+mod setup;
+mod visitor;
+
+use std::{path::Path, sync::Arc};
+
+use axum::{
+    Router,
+    middleware::from_fn_with_state,
+    routing::{get, post},
+};
+use rustpal_cache::Cache;
+use rustpal_entity::Content;
+use sqlx::PgPool;
+use tower_http::{services::ServeDir, trace::TraceLayer};
+
+pub use assets::Assets;
+pub use error::{Error, Result};
+pub use setup::setup;
+
+const CACHED_PAGES: u64 = 10_000;
+
+#[derive(Clone)]
+pub struct App {
+    db: PgPool,
+    content: Arc<Content>,
+    pages: Cache<middleware::CachedPage>,
+    assets: Arc<Assets>,
+    secure_cookies: bool,
+}
+
+impl App {
+    /// `secure_cookies` should only be off for local development over HTTP.
+    pub fn new(db: PgPool, assets: Assets, secure_cookies: bool) -> Result<Self> {
+        Ok(Self {
+            content: Arc::new(Content::new(db.clone())?),
+            pages: Cache::new(db.clone(), CACHED_PAGES),
+            assets: Arc::new(assets),
+            db,
+            secure_cookies,
+        })
+    }
+
+    /// `dist` is the folder with the built frontend.
+    pub fn router(self, dist: &Path) -> Router {
+        Router::new()
+            .route("/", get(node::home))
+            .route("/user/login", get(session::form).post(session::log_in))
+            .route("/user/logout", post(session::log_out))
+            .route("/node/add", get(node::choose_type))
+            .route("/node/add/{type}", get(node::new).post(node::create))
+            .route("/node/{id}", get(node::show))
+            .route("/node/{id}/edit", get(node::edit).post(node::update))
+            .route("/node/{id}/delete", post(node::delete))
+            .route("/admin/content", get(admin::content))
+            .route("/admin/types", get(admin::types).post(admin::create_type))
+            .route(
+                "/admin/permissions",
+                get(admin::permissions).post(admin::set_permission),
+            )
+            .route("/admin/roles", post(admin::create_role))
+            .route("/admin/roles/{id}/delete", post(admin::delete_role))
+            .route("/admin/people", get(admin::people).post(admin::create_user))
+            .route("/admin/people/{id}", post(admin::update_user))
+            .fallback(node::show_alias)
+            .layer(from_fn_with_state(self.clone(), middleware::identify))
+            .layer(from_fn_with_state(self.clone(), middleware::cache_pages))
+            .layer(from_fn_with_state(self.clone(), middleware::guard))
+            .nest_service("/assets", ServeDir::new(dist.join("assets")))
+            .layer(TraceLayer::new_for_http())
+            .with_state(self)
+    }
+}
