@@ -7,9 +7,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, types::Json};
 
 use crate::{
-    Content, ContentType, Error, Fields, Result,
-    content::LANGCODE,
-    content_type::{ID_HELP, is_machine_name},
+    Content, ContentType, Error, Fields, Result, content::LANGCODE, content_type::id_error,
 };
 
 pub const ADMINISTER_TAXONOMY: PermissionId = PermissionId::new("administer taxonomy");
@@ -104,8 +102,8 @@ impl Content {
 
     pub async fn create_vocabulary(&self, vocabulary: &Vocabulary) -> Result<()> {
         let mut errors = BTreeMap::new();
-        if !is_machine_name(&vocabulary.id) {
-            errors.insert("id".into(), ID_HELP.into());
+        if let Some(error) = id_error(&vocabulary.id) {
+            errors.insert("id".into(), error.into());
         }
         if vocabulary.label.trim().is_empty() {
             errors.insert("label".into(), "Enter a name.".into());

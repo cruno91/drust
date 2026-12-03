@@ -14,7 +14,7 @@ use rustpal_entity::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{App, Error, Result, taxonomy, visitor::Visitor};
+use crate::{App, Error, Result, taxonomy, views, visitor::Visitor};
 
 pub(crate) fn url(node: &Node) -> String {
     match (&node.alias, node.id) {
@@ -185,12 +185,10 @@ pub(crate) async fn show_alias(
     if method != Method::GET && method != Method::HEAD {
         return Err(Error::NotFound);
     }
-    let node = app
-        .content
-        .load_by_alias(uri.path())
-        .await?
-        .ok_or(Error::NotFound)?;
-    show_node(&app, &visitor, node).await
+    match app.content.load_by_alias(uri.path()).await? {
+        Some(node) => show_node(&app, &visitor, node).await,
+        None => views::show(&app, &visitor, app.views.at_path(uri.path()).await?, &uri).await,
+    }
 }
 
 #[derive(Deserialize)]

@@ -20,7 +20,8 @@ pub enum Error {
 }
 
 impl Error {
-    pub(crate) fn invalid(field: &str, message: impl Into<String>) -> Self {
+    /// One thing that is wrong.
+    pub fn invalid(field: &str, message: impl Into<String>) -> Self {
         Self::Invalid(BTreeMap::from([(field.to_owned(), message.into())]))
     }
 }

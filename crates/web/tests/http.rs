@@ -186,6 +186,8 @@ async fn pages_are_closed_without_permission(db: PgPool) {
         for url in [
             "/admin/types",
             "/admin/types/page",
+            "/admin/views",
+            "/admin/add-view",
             "/admin/permissions",
             "/admin/people",
             "/node/add/article",
@@ -509,7 +511,7 @@ async fn terms_link_content_together(db: PgPool) {
     let manage = format!("/admin/terms/{}", term["id"]);
     admin.post(&manage, json!({ "name": "Ferris" })).await;
     assert_eq!(link(visitor.get("/hello").await.props())["name"], "Ferris");
-    assert_eq!(visitor.get(url).await.props()["name"], "Ferris");
+    assert_eq!(visitor.get(url).await.props()["label"], "Ferris");
     admin.post(&format!("{manage}/delete"), json!({})).await;
     assert_eq!(
         visitor.get("/hello").await.props()["fields"]
@@ -559,4 +561,92 @@ async fn terms_are_managed_per_vocabulary(db: PgPool) {
         ada.post("/admin/taxonomy", vocabulary).await.status,
         StatusCode::FORBIDDEN
     );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn views_list_content_at_their_path(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    for title in ["One", "Two", "Three"] {
+        let mut node = article(title, None);
+        node["alias"] = json!("");
+        admin.post("/node/add/article", node).await;
+    }
+    let view = json!({
+        "id": "news",
+        "label": "News",
+        "path": "/news",
+        "permission": null,
+        "content_type": "article",
+        "filters": [],
+        "sort": { "by": "created", "descending": true },
+        "page_size": 2,
+    });
+    let preview = admin.post("/admin/view-preview", view.clone()).await;
+    assert_eq!(
+        serde_json::from_str::<Value>(&preview.body).unwrap()["total"],
+        3
+    );
+    let save =
+        |original: Value, changed: &Value| json!({ "original": original, "changed": changed });
+    for url in ["/admin/view-preview", "/admin/views/news/delete"] {
+        assert_eq!(
+            visitor.post(url, view.clone()).await.status,
+            StatusCode::FORBIDDEN,
+            "{url}"
+        );
+    }
+    let create = save(Value::Null, &view);
+    assert_eq!(
+        visitor.post("/admin/views", create.clone()).await.status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        admin.post("/admin/views", create).await.status,
+        StatusCode::SEE_OTHER
+    );
+
+    let page = visitor.get("/news").await.props();
+    assert_eq!(
+        (&page["nodes"][0]["title"], &page["pages"]),
+        (&json!("Three"), &json!(2))
+    );
+    assert_eq!(
+        visitor.get("/news?page=2").await.props()["nodes"][0]["title"],
+        "One"
+    );
+    assert_eq!(
+        visitor.get("/news?page=3").await.status,
+        StatusCode::NOT_FOUND
+    );
+
+    // New content, and changes to the view, show up on cached pages.
+    let mut node = article("Four", None);
+    node["alias"] = json!("");
+    admin.post("/node/add/article", node).await;
+    assert_eq!(
+        visitor.get("/news").await.props()["nodes"][0]["title"],
+        "Four"
+    );
+    let mut closed = view.clone();
+    closed["permission"] = json!("view all revisions");
+    admin.post("/admin/views", save(view, &closed)).await;
+    assert_eq!(visitor.get("/news").await.status, StatusCode::FORBIDDEN);
+    assert_eq!(admin.get("/news").await.status, StatusCode::OK);
+    admin.post("/admin/views/news/delete", json!({})).await;
+    assert_eq!(admin.get("/news").await.status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn every_missing_page_says_the_same(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    for url in ["/missing", "/node/999", "/taxonomy/999"] {
+        let reply = visitor.get(url).await;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "{url}");
+        assert_eq!(
+            reply.props()["message"],
+            "This page does not exist.",
+            "{url}"
+        );
+    }
 }

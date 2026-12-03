@@ -5,8 +5,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Error, Node, Result, field_types::TERM};
 
-pub(crate) const ID_HELP: &str = "Use lowercase letters, digits and underscores.";
-
 /// A kind of node, and the fields it has.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContentType {
@@ -70,8 +68,8 @@ impl ContentType {
 
     pub(crate) fn validate(&self, field_types: &PluginRegistry<dyn FieldType>) -> Result<()> {
         let mut errors = BTreeMap::new();
-        if !is_machine_name(&self.id) {
-            errors.insert("id".into(), ID_HELP.into());
+        if let Some(error) = id_error(&self.id) {
+            errors.insert("id".into(), error.into());
         }
         if self.label.trim().is_empty() {
             errors.insert("label".into(), "Enter a name.".into());
@@ -81,8 +79,8 @@ impl ContentType {
             let mut error = |key: &str, message: &str| {
                 errors.insert(format!("fields.{index}.{key}"), message.into());
             };
-            if !is_machine_name(&field.name) {
-                error("name", ID_HELP);
+            if let Some(message) = id_error(&field.name) {
+                error("name", message);
             } else if !names.insert(&field.name) {
                 error("name", "Another field already has this name.");
             }
@@ -109,19 +107,8 @@ impl ContentType {
         if node.title.trim().is_empty() {
             errors.insert("title".into(), "Enter a title.".into());
         }
-        if let Some(alias) = &node.alias {
-            if !is_alias(alias) {
-                errors.insert(
-                    "alias".into(),
-                    "Start with / and use lowercase letters, digits, hyphens and underscores."
-                        .into(),
-                );
-            } else if is_reserved(alias) {
-                errors.insert(
-                    "alias".into(),
-                    "This path is used by the site itself.".into(),
-                );
-            }
+        if let Some(error) = node.alias.as_deref().and_then(path_error) {
+            errors.insert("alias".into(), error.into());
         }
         for field in &self.fields {
             let values = node
@@ -164,11 +151,22 @@ impl ContentType {
     }
 }
 
-pub(crate) fn is_machine_name(name: &str) -> bool {
-    !name.is_empty()
-        && name
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+/// What is wrong with an ID, if anything.
+pub fn id_error(id: &str) -> Option<&'static str> {
+    let valid = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_';
+    let wrong = id.is_empty() || !id.chars().all(valid);
+    wrong.then_some("Use lowercase letters, digits and underscores.")
+}
+
+/// What is wrong with a path for content or a view, if anything.
+pub fn path_error(path: &str) -> Option<&'static str> {
+    if !is_alias(path) {
+        Some("Start with / and use lowercase letters, digits, hyphens and underscores.")
+    } else if is_reserved(path) {
+        Some("This path is used by the site itself.")
+    } else {
+        None
+    }
 }
 
 /// Whether the path belongs to one of the site's own pages.

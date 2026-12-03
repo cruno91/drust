@@ -58,6 +58,8 @@ impl IntoResponse for Error {
             // The details are for the log, not for visitors.
             tracing::error!(error = ?self, "request failed");
             "Something went wrong.".to_owned()
+        } else if status == StatusCode::NOT_FOUND {
+            Self::NotFound.to_string()
         } else {
             self.to_string()
         };

@@ -1384,6 +1384,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustpal-views"
+version = "0.1.0"
+dependencies = [
+ "rustpal-auth",
+ "rustpal-cache",
+ "rustpal-core",
+ "rustpal-db",
+ "rustpal-entity",
+ "serde",
+ "sqlx",
+]
+
+[[package]]
 name = "rustpal-web"
 version = "0.1.0"
 dependencies = [
@@ -1396,6 +1409,7 @@ dependencies = [
  "rustpal-core",
  "rustpal-db",
  "rustpal-entity",
+ "rustpal-views",
  "serde",
  "serde_json",
  "sqlx",

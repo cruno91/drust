@@ -14,6 +14,7 @@
       <Link href="/admin/content">Content</Link>
       {#if user.canManageTypes}<Link href="/admin/types">Content types</Link>{/if}
       {#if user.canManageTerms}<Link href="/admin/taxonomy">Taxonomy</Link>{/if}
+      {#if user.canManageViews}<Link href="/admin/views">Views</Link>{/if}
       {#if user.canManagePeople}<Link href="/admin/people">People</Link>{/if}
       {#if user.canManagePermissions}<Link href="/admin/permissions">Permissions</Link>{/if}
     {/if}

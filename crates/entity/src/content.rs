@@ -9,7 +9,7 @@ use crate::{
 };
 
 /// Content is stored per language, but only this one can be edited so far.
-pub(crate) const LANGCODE: &str = "en";
+pub const LANGCODE: &str = "en";
 
 const TYPE_PREFIX: &str = "content_type.";
 
@@ -163,7 +163,7 @@ impl Content {
         let id = sqlx::query_scalar!("SELECT entity_id FROM path_alias WHERE alias = $1", alias)
             .fetch_optional(&self.db)
             .await?;
-        match id {
+        match id.flatten() {
             Some(id) => self.load(EntityId(id)).await,
             None => Ok(None),
         }
@@ -185,25 +185,8 @@ impl Content {
         self.load_many(&ids).await
     }
 
-    /// The newest published nodes that have the term.
-    pub async fn tagged(&self, term: &Term, limit: i64) -> Result<Vec<Node>> {
-        let ids = sqlx::query_scalar!(
-            "SELECT entity.id FROM entity
-            JOIN revision_translation ON revision_id = current_revision AND langcode = $1
-            WHERE entity_type = 'node' AND published
-                AND EXISTS (SELECT FROM entity_ref WHERE entity_id = entity.id AND target_id = $2)
-            ORDER BY created_at DESC, entity.id DESC LIMIT $3",
-            LANGCODE,
-            term.id.0,
-            limit
-        )
-        .fetch_all(&self.db)
-        .await?;
-        self.load_many(&ids).await
-    }
-
     /// Loads nodes in the order given, skipping any that do not exist.
-    async fn load_many(&self, ids: &[i64]) -> Result<Vec<Node>> {
+    pub async fn load_many(&self, ids: &[i64]) -> Result<Vec<Node>> {
         let rows = sqlx::query!(
             r#"SELECT entity.id, bundle, owner_id, current_revision, title, published,
                 fields AS "fields: Json<Fields>",

@@ -70,6 +70,7 @@ export interface CurrentUser {
   name: string;
   canManageTypes: boolean;
   canManageTerms: boolean;
+  canManageViews: boolean;
   canManagePermissions: boolean;
   canManagePeople: boolean;
 }

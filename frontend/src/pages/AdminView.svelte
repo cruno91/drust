@@ -1,0 +1,209 @@
+<script lang="ts">
+  import { router } from '@inertiajs/svelte';
+  import { untrack } from 'svelte';
+  import Field from '../lib/Field.svelte';
+  import type { ContentType, Errors, NodeSummary } from '../lib/types';
+  import { filterKinds, isComplete, toRow, type FilterRow, type View } from '../lib/views';
+
+  interface Props {
+    view: View | null;
+    types: ContentType[];
+    terms: { id: number; name: string }[];
+    permissions: { id: string; title: string }[];
+    errors: Errors;
+  }
+  let { view, types, terms, permissions, errors }: Props = $props();
+
+  // Kept as it was when the form opened, so that the server can tell whether
+  // someone else has changed it since.
+  const original = untrack(() => $state.snapshot(view));
+  const by = original?.sort.by ?? 'created';
+  let form = $state({
+    id: original?.id ?? '',
+    label: original?.label ?? '',
+    path: original?.path ?? '',
+    permission: original?.permission ?? null,
+    content_type: original?.content_type ?? null,
+    page_size: original?.page_size ?? 10,
+    descending: original?.sort.descending ?? true,
+    sortBy: typeof by === 'string' ? by : `field:${by.field}`,
+  });
+  let rows = $state<FilterRow[]>((original?.filters ?? []).map(toRow));
+  let checked = $state(false);
+
+  const type = $derived(types.find(({ id }) => id === form.content_type));
+  const kinds = $derived(filterKinds(type));
+  const sortable = $derived(
+    (type?.fields ?? []).filter(({ field_type }) =>
+      ['text', 'integer', 'boolean'].includes(field_type),
+    ),
+  );
+  const complete = $derived(rows.every(isComplete));
+  const result = $derived<View>({
+    id: form.id,
+    label: form.label,
+    path: form.path,
+    permission: form.permission,
+    content_type: form.content_type,
+    page_size: form.page_size,
+    sort: {
+      by: form.sortBy.startsWith('field:')
+        ? { field: form.sortBy.slice('field:'.length) }
+        : (form.sortBy as 'created' | 'title'),
+      descending: form.descending,
+    },
+    filters: rows.flatMap((row) => {
+      const kind = kinds.find(({ id }) => id === row.kind);
+      return kind && isComplete(row) ? [kind.make(row.value)] : [];
+    }),
+  });
+
+  /** Fields belong to one content type, so their filters go when it changes. */
+  function changeType() {
+    rows = rows.filter((row) => kinds.some(({ id }) => id === row.kind));
+    if (form.sortBy.startsWith('field:')) form.sortBy = 'created';
+  }
+
+  const inputOf = (row: FilterRow) => kinds.find(({ id }) => id === row.kind)?.input;
+
+  let preview = $state<{ nodes: NodeSummary[]; total: number }>();
+  $effect(() => {
+    const body = JSON.stringify(result);
+    if (!complete) {
+      preview = undefined;
+      return;
+    }
+    const request = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const response = await fetch('/admin/view-preview', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body,
+          signal: request.signal,
+        });
+        preview = response.ok ? await response.json() : undefined;
+      } catch {
+        if (!request.signal.aborted) preview = undefined;
+      }
+    }, 250);
+    return () => {
+      clearTimeout(timer);
+      request.abort();
+    };
+  });
+
+  function save(event: SubmitEvent) {
+    event.preventDefault();
+    checked = true;
+    if (complete) {
+      router.post('/admin/views', { original, changed: $state.snapshot(result) } as any);
+    }
+  }
+
+  function remove() {
+    if (original && confirm(`Delete the view “${original.label}”? Its content stays.`)) {
+      router.post(`/admin/views/${original.id}/delete`);
+    }
+  }
+</script>
+
+<svelte:head><title>{original ? 'Edit' : 'Add'} view | Rustpal</title></svelte:head>
+
+<h1>{original ? 'Edit' : 'Add'} view</h1>
+<form onsubmit={save}>
+  {#if errors.form}<p class="error" role="alert">{errors.form}</p>{/if}
+  <Field label="Name" error={errors.label}><input type="text" bind:value={form.label} /></Field>
+  <Field label="ID" error={errors.id}>
+    <input type="text" placeholder="news" disabled={!!original} bind:value={form.id} />
+  </Field>
+  <Field label="Path" error={errors.path}>
+    <input type="text" placeholder="/news" bind:value={form.path} />
+  </Field>
+  <Field label="Who can see it" error={errors.permission}>
+    <select bind:value={form.permission}>
+      <option value={null}>Everyone who can view content</option>
+      {#each permissions as permission (permission.id)}
+        <option value={permission.id}>Only with: {permission.title}</option>
+      {/each}
+    </select>
+  </Field>
+  <Field label="Content type" error={errors.content_type}>
+    <select bind:value={form.content_type} onchange={changeType}>
+      <option value={null}>All</option>
+      {#each types as option (option.id)}<option value={option.id}>{option.label}</option>{/each}
+    </select>
+  </Field>
+
+  <fieldset class="card">
+    <legend>Filters</legend>
+    {#each rows as row, index (row)}
+      {@const error =
+        errors[`filters.${index}`] ?? (checked && !isComplete(row) ? 'Enter a value.' : undefined)}
+      <div class="filter">
+        <select
+          aria-label={`Filter ${index + 1}`}
+          bind:value={row.kind}
+          onchange={() => (row.value = inputOf(row) === 'yes_no' ? true : null)}
+        >
+          {#each kinds as kind (kind.id)}<option value={kind.id}>{kind.label}</option>{/each}
+        </select>
+        {#if inputOf(row) === 'term'}
+          <select aria-label={`Value ${index + 1}`} bind:value={row.value}>
+            {#each terms as term (term.id)}<option value={term.id}>{term.name}</option>{/each}
+          </select>
+        {:else if inputOf(row) === 'yes_no'}
+          <select aria-label={`Value ${index + 1}`} bind:value={row.value}>
+            <option value={true}>Yes</option>
+            <option value={false}>No</option>
+          </select>
+        {:else if inputOf(row) === 'number'}
+          <input type="number" aria-label={`Value ${index + 1}`} bind:value={row.value} />
+        {:else}
+          <input type="text" aria-label={`Value ${index + 1}`} bind:value={row.value} />
+        {/if}
+        <button type="button" class="plain" onclick={() => rows.splice(index, 1)}>Remove</button>
+      </div>
+      {#if error}<span class="error" role="alert">{error}</span>{/if}
+    {/each}
+    <button
+      type="button"
+      class="secondary"
+      onclick={() => rows.push({ kind: 'title_contains', value: null })}
+    >
+      Add filter
+    </button>
+  </fieldset>
+
+  <Field label="Sort by" error={errors.sort}>
+    <select bind:value={form.sortBy}>
+      <option value="created">Date created</option>
+      <option value="title">Title</option>
+      {#each sortable as field (field.name)}
+        <option value={`field:${field.name}`}>{field.label}</option>
+      {/each}
+    </select>
+  </Field>
+  <label class="check">
+    <input type="checkbox" bind:checked={form.descending} /> Newest, last or largest first
+  </label>
+  <Field label="Results per page" error={errors.page_size}>
+    <input type="number" min="1" max="100" required bind:value={form.page_size} />
+  </Field>
+  <div class="row">
+    <button>Save</button>
+    {#if original}<button type="button" class="danger" onclick={remove}>Delete</button>{/if}
+  </div>
+</form>
+
+<section aria-live="polite">
+  <h2>Preview</h2>
+  {#if preview}
+    <p class="muted">{preview.total === 1 ? '1 result' : `${preview.total} results`}</p>
+    <ul>
+      {#each preview.nodes as node (node.id)}<li>{node.title}</li>{/each}
+    </ul>
+  {:else}
+    <p class="muted">Finish the filters to see results.</p>
+  {/if}
+</section>

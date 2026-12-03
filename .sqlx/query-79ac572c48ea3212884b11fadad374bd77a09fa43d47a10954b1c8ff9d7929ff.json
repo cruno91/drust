@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT view FROM path_alias WHERE alias = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "view",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "path_alias",
+            "name": "view"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "79ac572c48ea3212884b11fadad374bd77a09fa43d47a10954b1c8ff9d7929ff"
+}

@@ -10,6 +10,7 @@ use rustpal_auth::{
 };
 use rustpal_core::Renderable;
 use rustpal_entity::{ADMINISTER_CONTENT_TYPES, can_manage_terms};
+use rustpal_views::ADMINISTER_VIEWS;
 use serde_json::{Value, json};
 
 use crate::{Assets, Error, Result, renderer::Rendered};
@@ -74,6 +75,7 @@ impl Visitor {
             "name": user.name,
             "canManageTypes": self.permissions.has(&ADMINISTER_CONTENT_TYPES),
             "canManageTerms": can_manage_terms(&self.permissions),
+            "canManageViews": self.permissions.has(&ADMINISTER_VIEWS),
             "canManagePermissions": self.permissions.has(&ADMINISTER_PERMISSIONS),
             "canManagePeople": self.permissions.has(&ADMINISTER_USERS),
         })));

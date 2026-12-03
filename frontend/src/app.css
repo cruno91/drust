@@ -293,3 +293,21 @@ tbody th {
   border-left: 3px solid var(--line);
   color: var(--muted);
 }
+
+.pager {
+  margin: 2.5rem 0 0;
+  padding: 0;
+}
+
+.filter {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+
+@media (max-width: 32rem) {
+  .filter {
+    grid-template-columns: 1fr;
+  }
+}

@@ -3,43 +3,19 @@ use std::collections::BTreeMap;
 use axum::{
     Extension, Json,
     extract::{Path, State},
+    http::Uri,
     response::{IntoResponse, Redirect, Response},
 };
-use rustpal_core::{Access, CacheMetadata, EntityId, Renderable};
-use rustpal_entity::{
-    ACCESS_CONTENT, ADMINISTER_TAXONOMY, Error as EntityError, NODE_LIST_TAG, Node, Term,
-    Vocabulary,
-};
+use rustpal_core::EntityId;
+use rustpal_entity::{ADMINISTER_TAXONOMY, Error as EntityError, Term, Vocabulary};
+use rustpal_views::View;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{App, Error, Result, node::summary, visitor::Visitor};
+use crate::{App, Error, Result, views, visitor::Visitor};
 
 pub(crate) fn url(term: &Term) -> String {
     format!("/taxonomy/{}", term.id)
-}
-
-struct TermPage {
-    term: Term,
-    nodes: Vec<Node>,
-    access: Access,
-}
-
-impl Renderable for TermPage {
-    fn component(&self) -> &str {
-        "Term"
-    }
-    fn props(&self) -> rustpal_core::Result<Value> {
-        let nodes: Vec<_> = self.nodes.iter().map(summary).collect();
-        Ok(json!({ "name": self.term.name, "nodes": nodes }))
-    }
-    fn cache_metadata(&self) -> CacheMetadata {
-        self.access
-            .cache
-            .clone()
-            .with_tag(NODE_LIST_TAG)
-            .with_tag(self.term.cache_tag())
-    }
 }
 
 /// Content that has the term.
@@ -47,18 +23,10 @@ pub(crate) async fn show(
     State(app): State<App>,
     Extension(visitor): Extension<Visitor>,
     Path(id): Path<i64>,
+    uri: Uri,
 ) -> Result<Response> {
-    let access = visitor.permissions.check(&ACCESS_CONTENT);
-    if !access.is_allowed() {
-        return Err(Error::Denied);
-    }
     let term = app.content.term(EntityId(id)).await?;
-    let nodes = app.content.tagged(&term, 50).await?;
-    visitor.show(&TermPage {
-        term,
-        nodes,
-        access,
-    })
+    views::show(&app, &visitor, View::of_term(&term), &uri).await
 }
 
 async fn vocabularies_props(app: &App, visitor: &Visitor) -> Result<Value> {

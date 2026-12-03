@@ -9,6 +9,7 @@ mod renderer;
 mod session;
 mod setup;
 mod taxonomy;
+mod views;
 mod visitor;
 
 use std::{path::Path, sync::Arc};
@@ -20,6 +21,7 @@ use axum::{
 };
 use rustpal_cache::Cache;
 use rustpal_entity::Content;
+use rustpal_views::Views;
 use sqlx::PgPool;
 use tower_http::{services::ServeDir, trace::TraceLayer};
 
@@ -34,6 +36,7 @@ const CACHED_PAGES: u64 = 10_000;
 pub struct App {
     db: PgPool,
     content: Arc<Content>,
+    views: Views,
     pages: Cache<middleware::CachedPage>,
     assets: Arc<Assets>,
     secure_cookies: bool,
@@ -44,8 +47,10 @@ pub struct App {
 impl App {
     /// `secure_cookies` should only be off for local development over HTTP.
     pub fn new(db: PgPool, assets: Assets, secure_cookies: bool) -> Result<Self> {
+        let content = Arc::new(Content::new(db.clone())?);
         Ok(Self {
-            content: Arc::new(Content::new(db.clone())?),
+            views: Views::new(db.clone(), content.clone()),
+            content,
             pages: Cache::new(db.clone(), CACHED_PAGES),
             assets: Arc::new(assets),
             db,
@@ -95,6 +100,11 @@ impl App {
             )
             .route("/admin/terms/{id}", post(taxonomy::rename_term))
             .route("/admin/terms/{id}/delete", post(taxonomy::delete_term))
+            .route("/admin/views", get(views::list).post(views::save))
+            .route("/admin/add-view", get(views::new))
+            .route("/admin/view-preview", post(views::preview))
+            .route("/admin/views/{id}", get(views::edit))
+            .route("/admin/views/{id}/delete", post(views::delete))
             .route("/admin/content", get(admin::content))
             .route("/admin/types", get(admin::types).post(admin::create_type))
             .route(

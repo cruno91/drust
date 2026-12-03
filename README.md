@@ -42,5 +42,6 @@ cargo sqlx prepare --workspace -- --all-targets
 | `db` | Connection and migrations |
 | `cache` | In-memory cache, invalidated by tag |
 | `auth` | Users, sessions, roles, permissions |
-| `entity` | Content types and nodes |
+| `entity` | Content types, nodes and taxonomy |
+| `views` | Lists of content, built from filters and sorting |
 | `web` | HTTP routes, and the `rustpal` command |

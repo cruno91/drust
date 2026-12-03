@@ -1,0 +1,20 @@
+[package]
+name = "rustpal-views"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rustpal-auth.workspace = true
+rustpal-cache.workspace = true
+rustpal-core.workspace = true
+rustpal-entity.workspace = true
+serde.workspace = true
+sqlx.workspace = true
+
+[dev-dependencies]
+rustpal-db.workspace = true
+
+[lints]
+workspace = true

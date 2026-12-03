@@ -122,13 +122,14 @@ pub(crate) async fn update_type(
     Ok(visitor.invalid("AdminType", edit_type_props(&app, &id).await?, &errors))
 }
 
-async fn defined_permissions(app: &App) -> Result<PermissionRegistry> {
+pub(crate) async fn defined_permissions(app: &App) -> Result<PermissionRegistry> {
     let types = app.content.types().await?;
     let vocabularies = app.content.vocabularies().await?;
     let mut defined = PermissionRegistry::default();
     for permission in rustpal_auth::permissions()
         .into_iter()
         .chain(rustpal_entity::permissions(&types, &vocabularies))
+        .chain(rustpal_views::permissions())
     {
         defined.register(permission)?;
     }

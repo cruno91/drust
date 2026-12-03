@@ -52,58 +52,6 @@ fn tagged(title: &str, terms: &[EntityId]) -> Node {
 }
 
 #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
-async fn content_is_found_by_its_terms(db: PgPool) {
-    let content = content(&db).await;
-    let rust = content.add_term(&vocabulary("tags"), "Rust").await.unwrap();
-    let web = content.add_term(&vocabulary("tags"), "Web").await.unwrap();
-    let id = content
-        .save(tagged("Both", &[rust, web]), None)
-        .await
-        .unwrap();
-    content.save(tagged("One", &[web]), None).await.unwrap();
-    let mut draft = tagged("Draft", &[web]);
-    draft.published = false;
-    content.save(draft, None).await.unwrap();
-
-    let [rust, web] = [
-        content.term(rust).await.unwrap(),
-        content.term(web).await.unwrap(),
-    ];
-    let titles = async |term| {
-        let nodes = content.tagged(term, 10).await.unwrap();
-        nodes.into_iter().map(|node| node.title).collect::<Vec<_>>()
-    };
-    assert_eq!(titles(&web).await, ["One", "Both"]);
-    assert_eq!(titles(&rust).await, ["Both"]);
-
-    let mut node = content.load(id).await.unwrap().unwrap();
-    node.fields.remove("tags");
-    content.save(node, None).await.unwrap();
-    assert!(titles(&rust).await.is_empty());
-}
-
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
-async fn removing_and_restoring_a_field_updates_what_is_found(db: PgPool) {
-    let content = content(&db).await;
-    let id = content.add_term(&vocabulary("tags"), "Rust").await.unwrap();
-    let term = content.term(id).await.unwrap();
-    content.save(tagged("First", &[id]), None).await.unwrap();
-
-    let mut without_tags = article();
-    without_tags.fields.clear();
-    content
-        .update_type(&article(), &without_tags)
-        .await
-        .unwrap();
-    assert!(content.tagged(&term, 10).await.unwrap().is_empty());
-    content
-        .update_type(&without_tags, &article())
-        .await
-        .unwrap();
-    assert_eq!(content.tagged(&term, 10).await.unwrap().len(), 1);
-}
-
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
 async fn only_terms_of_the_right_vocabulary_are_accepted(db: PgPool) {
     let content = content(&db).await;
     let place = content
