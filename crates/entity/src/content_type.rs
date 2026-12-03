@@ -68,11 +68,19 @@ impl ContentType {
         if node.title.trim().is_empty() {
             errors.insert("title".into(), "Enter a title.".into());
         }
-        if node.alias.as_ref().is_some_and(|alias| !is_alias(alias)) {
-            errors.insert(
-                "alias".into(),
-                "Start with / and use lowercase letters, digits, hyphens and underscores.".into(),
-            );
+        if let Some(alias) = &node.alias {
+            if !is_alias(alias) {
+                errors.insert(
+                    "alias".into(),
+                    "Start with / and use lowercase letters, digits, hyphens and underscores."
+                        .into(),
+                );
+            } else if is_reserved(alias) {
+                errors.insert(
+                    "alias".into(),
+                    "This path is used by the site itself.".into(),
+                );
+            }
         }
         for field in &self.fields {
             let values = node
@@ -122,6 +130,14 @@ fn is_machine_name(name: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
 }
 
+/// Whether the path belongs to one of the site's own pages.
+fn is_reserved(alias: &str) -> bool {
+    matches!(
+        alias.split('/').nth(1),
+        Some("admin" | "assets" | "node" | "user")
+    )
+}
+
 fn is_alias(alias: &str) -> bool {
     let is_part = |part: &str| {
         !part.is_empty()
@@ -148,5 +164,7 @@ mod tests {
         ] {
             assert!(!is_alias(alias), "{alias}");
         }
+        assert!(is_reserved("/admin") && is_reserved("/node/1"));
+        assert!(!is_reserved("/administration") && !is_reserved("/news/admin"));
     }
 }

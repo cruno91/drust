@@ -75,3 +75,20 @@ async fn invalid_accounts_are_rejected(db: PgPool) {
         Err(Error::ShortPassword(_))
     ));
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn role_changes_apply_to_open_sessions(db: PgPool) {
+    let editor = RoleId::new("editor").unwrap();
+    Roles::update(&db, |roles| roles.add(Role::new(editor.clone(), "Editor")))
+        .await
+        .unwrap();
+    let id = User::create(&db, "ada", PASSWORD, &[]).await.unwrap();
+    let token = User::log_in(&db, "ada", PASSWORD).await.unwrap().unwrap();
+
+    for roles in [vec![editor], vec![]] {
+        User::set_roles(&db, id, &roles).await.unwrap();
+        assert_eq!(User::list(&db).await.unwrap()[0].roles, roles);
+        let user = User::from_session(&db, &token).await.unwrap().unwrap();
+        assert_eq!(user.account.roles().len(), roles.len() + 1);
+    }
+}

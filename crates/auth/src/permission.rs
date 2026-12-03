@@ -40,6 +40,24 @@ pub struct Permission {
     pub restricted: bool,
 }
 
+pub const ADMINISTER_PERMISSIONS: PermissionId = PermissionId::new("administer permissions");
+pub const ADMINISTER_USERS: PermissionId = PermissionId::new("administer users");
+
+/// Permissions for managing people and what they may do.
+pub fn permissions() -> Vec<Permission> {
+    [
+        (ADMINISTER_PERMISSIONS, "Manage roles and permissions"),
+        (ADMINISTER_USERS, "Manage users"),
+    ]
+    .map(|(id, title)| Permission {
+        id,
+        title: title.into(),
+        provider: "user".into(),
+        restricted: true,
+    })
+    .into()
+}
+
 /// Every permission defined by the installed modules.
 #[derive(Debug, Default)]
 pub struct PermissionRegistry {

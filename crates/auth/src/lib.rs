@@ -9,6 +9,9 @@ mod user;
 
 pub use account::{Account, AccountPermissions, UserId};
 pub use error::{Error, Result};
-pub use permission::{Permission, PermissionId, PermissionRegistry};
+pub use permission::{
+    ADMINISTER_PERMISSIONS, ADMINISTER_USERS, Permission, PermissionId, PermissionRegistry,
+    permissions,
+};
 pub use role::{Grants, Role, RoleId, Roles};
-pub use user::User;
+pub use user::{User, UserSummary};

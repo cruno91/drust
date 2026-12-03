@@ -3,7 +3,7 @@ use argon2::{
     password_hash::{PasswordHasher, PasswordVerifier},
 };
 use sha2::{Digest, Sha256};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 use crate::{Account, Error, Result, RoleId, UserId};
 
@@ -14,6 +14,15 @@ const MIN_PASSWORD_LENGTH: usize = 8;
 pub struct User {
     pub name: String,
     pub account: Account,
+}
+
+/// A user as shown to administrators.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserSummary {
+    pub id: UserId,
+    pub name: String,
+    pub active: bool,
+    pub roles: Vec<RoleId>,
 }
 
 impl User {
@@ -31,12 +40,6 @@ impl User {
             return Err(Error::EmptyName);
         }
         let hash = hash_password(password.to_owned()).await?;
-        // Every user has the authenticated role, so it is not stored.
-        let roles: Vec<_> = roles
-            .iter()
-            .filter(|id| !id.is_built_in())
-            .map(RoleId::to_string)
-            .collect();
 
         let mut tx = db.begin().await?;
         let id = sqlx::query_scalar!(
@@ -50,13 +53,7 @@ impl User {
             Some(cause) if cause.is_unique_violation() => Error::NameTaken(name.to_owned()),
             _ => error.into(),
         })?;
-        sqlx::query!(
-            "INSERT INTO user_roles (user_id, role_id) SELECT $1, unnest($2::text[])",
-            id,
-            &roles
-        )
-        .execute(&mut *tx)
-        .await?;
+        set_roles(&mut tx, id, roles).await?;
         tx.commit().await?;
         Ok(UserId(id))
     }
@@ -120,6 +117,45 @@ impl User {
         }))
     }
 
+    /// All users by name.
+    pub async fn list(db: &PgPool) -> Result<Vec<UserSummary>> {
+        let rows = sqlx::query!(
+            r#"SELECT id, name, active,
+                ARRAY(SELECT role_id FROM user_roles WHERE user_id = users.id) AS "roles!"
+            FROM users ORDER BY lower(name)"#
+        )
+        .fetch_all(db)
+        .await?;
+        rows.into_iter()
+            .map(|row| {
+                Ok(UserSummary {
+                    id: UserId(row.id),
+                    name: row.name,
+                    active: row.active,
+                    roles: row
+                        .roles
+                        .into_iter()
+                        .map(RoleId::new)
+                        .collect::<Result<_>>()?,
+                })
+            })
+            .collect()
+    }
+
+    pub async fn set_active(db: &PgPool, id: UserId, active: bool) -> Result<()> {
+        sqlx::query!("UPDATE users SET active = $2 WHERE id = $1", id.0, active)
+            .execute(db)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn set_roles(db: &PgPool, id: UserId, roles: &[RoleId]) -> Result<()> {
+        let mut tx = db.begin().await?;
+        set_roles(&mut tx, id.0, roles).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     pub async fn log_out(db: &PgPool, token: &str) -> Result<()> {
         sqlx::query!(
             "DELETE FROM sessions WHERE token_hash = $1",
@@ -129,6 +165,26 @@ impl User {
         .await?;
         Ok(())
     }
+}
+
+async fn set_roles(db: &mut PgConnection, user: i64, roles: &[RoleId]) -> Result<()> {
+    // Every user has the authenticated role, so it is not stored.
+    let roles: Vec<_> = roles
+        .iter()
+        .filter(|id| !id.is_built_in())
+        .map(RoleId::to_string)
+        .collect();
+    sqlx::query!("DELETE FROM user_roles WHERE user_id = $1", user)
+        .execute(&mut *db)
+        .await?;
+    sqlx::query!(
+        "INSERT INTO user_roles (user_id, role_id) SELECT $1, unnest($2::text[])",
+        user,
+        &roles
+    )
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 fn new_token() -> String {
