@@ -1,0 +1,65 @@
+use std::{borrow::Cow, collections::BTreeMap, fmt};
+
+use crate::{Error, Result};
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct PermissionId(Cow<'static, str>);
+
+impl PermissionId {
+    /// For permissions known at compile time.
+    pub const fn new(id: &'static str) -> Self {
+        Self(Cow::Borrowed(id))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// For permissions created at runtime, such as one per content type.
+impl From<String> for PermissionId {
+    fn from(id: String) -> Self {
+        Self(Cow::Owned(id))
+    }
+}
+
+impl fmt::Display for PermissionId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// A permission that can be granted to roles.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Permission {
+    pub id: PermissionId,
+    pub title: String,
+    /// The module that defines it.
+    pub provider: String,
+    /// Only safe to grant to trusted roles.
+    pub restricted: bool,
+}
+
+/// Every permission defined by the installed modules.
+#[derive(Debug, Default)]
+pub struct PermissionRegistry {
+    permissions: BTreeMap<PermissionId, Permission>,
+}
+
+impl PermissionRegistry {
+    pub fn register(&mut self, permission: Permission) -> Result<()> {
+        if self.contains(&permission.id) {
+            return Err(Error::DuplicatePermission(permission.id));
+        }
+        self.permissions.insert(permission.id.clone(), permission);
+        Ok(())
+    }
+
+    pub fn contains(&self, id: &PermissionId) -> bool {
+        self.permissions.contains_key(id)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &Permission> {
+        self.permissions.values()
+    }
+}

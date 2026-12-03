@@ -1,0 +1,21 @@
+use crate::{PermissionId, RoleId};
+
+pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum Error {
+    #[error("permission `{0}` is already defined")]
+    DuplicatePermission(PermissionId),
+    #[error("permission `{0}` does not exist")]
+    UnknownPermission(PermissionId),
+    #[error("role `{0}` already exists")]
+    DuplicateRole(RoleId),
+    #[error("role `{0}` does not exist")]
+    UnknownRole(RoleId),
+    #[error("`{0}` is not a valid role ID: use lowercase letters, digits and underscores")]
+    InvalidRoleId(String),
+    #[error("role `{0}` is built in, so it cannot be deleted or made an administrator")]
+    BuiltInRole(RoleId),
+    #[error("role `{0}` is an administrator and always has every permission")]
+    AdministratorRole(RoleId),
+}
