@@ -18,6 +18,16 @@ pub enum Error {
     BuiltInRole(RoleId),
     #[error("role `{0}` is an administrator and always has every permission")]
     AdministratorRole(RoleId),
+    #[error("the name `{0}` is already taken")]
+    NameTaken(String),
+    #[error("enter a name")]
+    EmptyName,
+    #[error("use at least {0} characters for the password")]
+    ShortPassword(usize),
+    #[error("could not process the password")]
+    Password(#[from] argon2::password_hash::Error),
+    #[error("password task failed")]
+    Task(#[from] tokio::task::JoinError),
     #[error("database query failed")]
     Database(#[from] sqlx::Error),
 }

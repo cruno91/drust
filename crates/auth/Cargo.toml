@@ -6,13 +6,16 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+argon2.workspace = true
+rand.workspace = true
 rustpal-core.workspace = true
+sha2.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
 
 [dev-dependencies]
 rustpal-db.workspace = true
-tokio.workspace = true
 
 [lints]
 workspace = true

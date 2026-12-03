@@ -1,0 +1,164 @@
+use argon2::{
+    Argon2,
+    password_hash::{PasswordHasher, PasswordVerifier},
+};
+use sha2::{Digest, Sha256};
+use sqlx::PgPool;
+
+use crate::{Account, Error, Result, RoleId, UserId};
+
+const MIN_PASSWORD_LENGTH: usize = 8;
+
+/// A logged-in user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct User {
+    pub name: String,
+    pub account: Account,
+}
+
+impl User {
+    pub async fn create(
+        db: &PgPool,
+        name: &str,
+        password: &str,
+        roles: &[RoleId],
+    ) -> Result<UserId> {
+        if password.chars().count() < MIN_PASSWORD_LENGTH {
+            return Err(Error::ShortPassword(MIN_PASSWORD_LENGTH));
+        }
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(Error::EmptyName);
+        }
+        let hash = hash_password(password.to_owned()).await?;
+        // Every user has the authenticated role, so it is not stored.
+        let roles: Vec<_> = roles
+            .iter()
+            .filter(|id| !id.is_built_in())
+            .map(RoleId::to_string)
+            .collect();
+
+        let mut tx = db.begin().await?;
+        let id = sqlx::query_scalar!(
+            "INSERT INTO users (name, password_hash) VALUES ($1, $2) RETURNING id",
+            name,
+            hash
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|error| match error.as_database_error() {
+            Some(cause) if cause.is_unique_violation() => Error::NameTaken(name.to_owned()),
+            _ => error.into(),
+        })?;
+        sqlx::query!(
+            "INSERT INTO user_roles (user_id, role_id) SELECT $1, unnest($2::text[])",
+            id,
+            &roles
+        )
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(UserId(id))
+    }
+
+    /// Starts a session and returns its token, or `None` if the name or
+    /// password is wrong or the user is blocked.
+    pub async fn log_in(db: &PgPool, name: &str, password: &str) -> Result<Option<String>> {
+        let user = sqlx::query!(
+            "SELECT id, password_hash FROM users WHERE lower(name) = lower($1) AND active",
+            name.trim()
+        )
+        .fetch_optional(db)
+        .await?;
+
+        let Some(user) = user else {
+            // Take as long as a wrong password would, so that response times do
+            // not reveal which names exist.
+            hash_password(password.to_owned()).await?;
+            return Ok(None);
+        };
+        if !verify_password(password.to_owned(), user.password_hash).await? {
+            return Ok(None);
+        }
+
+        let token = new_token();
+        sqlx::query!("DELETE FROM sessions WHERE expires_at < now()")
+            .execute(db)
+            .await?;
+        sqlx::query!(
+            "INSERT INTO sessions (token_hash, user_id, expires_at)
+            VALUES ($1, $2, now() + interval '14 days')",
+            hash_token(&token),
+            user.id
+        )
+        .execute(db)
+        .await?;
+        Ok(Some(token))
+    }
+
+    /// The user a session belongs to, or `None` if it is no longer valid.
+    pub async fn from_session(db: &PgPool, token: &str) -> Result<Option<Self>> {
+        let row = sqlx::query!(
+            r#"SELECT users.id, name,
+                ARRAY(SELECT role_id FROM user_roles WHERE user_id = users.id) AS "roles!"
+            FROM sessions JOIN users ON users.id = user_id
+            WHERE token_hash = $1 AND expires_at > now() AND active"#,
+            hash_token(token)
+        )
+        .fetch_optional(db)
+        .await?;
+
+        let Some(row) = row else { return Ok(None) };
+        let roles = row
+            .roles
+            .into_iter()
+            .map(RoleId::new)
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Some(Self {
+            name: row.name,
+            account: Account::user(UserId(row.id), roles),
+        }))
+    }
+
+    pub async fn log_out(db: &PgPool, token: &str) -> Result<()> {
+        sqlx::query!(
+            "DELETE FROM sessions WHERE token_hash = $1",
+            hash_token(token)
+        )
+        .execute(db)
+        .await?;
+        Ok(())
+    }
+}
+
+fn new_token() -> String {
+    let [a, b] = rand::random::<[u128; 2]>();
+    format!("{a:032x}{b:032x}")
+}
+
+/// Sessions are stored by hash, so a leaked database cannot be used to log in.
+fn hash_token(token: &str) -> Vec<u8> {
+    Sha256::digest(token).to_vec()
+}
+
+// Hashing is slow on purpose, so it runs off the async threads.
+
+async fn hash_password(password: String) -> Result<String> {
+    tokio::task::spawn_blocking(move || {
+        Ok(Argon2::default()
+            .hash_password(password.as_bytes())?
+            .to_string())
+    })
+    .await?
+}
+
+async fn verify_password(password: String, hash: String) -> Result<bool> {
+    tokio::task::spawn_blocking(move || {
+        match Argon2::default().verify_password(password.as_bytes(), hash.as_str()) {
+            Ok(()) => Ok(true),
+            Err(argon2::password_hash::Error::PasswordInvalid) => Ok(false),
+            Err(error) => Err(error.into()),
+        }
+    })
+    .await?
+}
