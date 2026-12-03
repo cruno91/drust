@@ -8,6 +8,7 @@ mod node;
 mod renderer;
 mod session;
 mod setup;
+mod taxonomy;
 mod visitor;
 
 use std::{path::Path, sync::Arc};
@@ -83,6 +84,17 @@ impl App {
             .route("/node/{id}/history", get(node::history))
             .route("/node/{id}/history/{revision}", get(node::show_revision))
             .route("/node/{id}/history/{revision}/restore", post(node::restore))
+            .route("/taxonomy/{id}", get(taxonomy::show))
+            .route(
+                "/admin/taxonomy",
+                get(taxonomy::vocabularies).post(taxonomy::create_vocabulary),
+            )
+            .route(
+                "/admin/taxonomy/{id}",
+                get(taxonomy::terms).post(taxonomy::add_term),
+            )
+            .route("/admin/terms/{id}", post(taxonomy::rename_term))
+            .route("/admin/terms/{id}/delete", post(taxonomy::delete_term))
             .route("/admin/content", get(admin::content))
             .route("/admin/types", get(admin::types).post(admin::create_type))
             .route(

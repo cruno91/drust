@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM entity_ref USING entity\n        WHERE entity_id = entity.id AND entity_type = 'node' AND bundle = $1\n            AND ($2::bigint IS NULL OR entity.id = $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f8803a76c1f1b7de8769867203e70c75d4d05fe995dc3c2917c9b898a9c4fa88"
+}

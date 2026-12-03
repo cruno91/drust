@@ -1,14 +1,15 @@
 <script lang="ts">
   import { Link, router } from '@inertiajs/svelte';
   import TypeForm from '../lib/TypeForm.svelte';
-  import type { ContentType, Errors } from '../lib/types';
+  import type { ContentType, Errors, Vocabulary } from '../lib/types';
 
   interface Props {
     types: ContentType[];
     fieldTypes: { id: string; label: string }[];
+    vocabularies: Vocabulary[];
     errors: Errors;
   }
-  let { types, fieldTypes, errors }: Props = $props();
+  let { types, fieldTypes, vocabularies, errors }: Props = $props();
 </script>
 
 <svelte:head><title>Content types | Rustpal</title></svelte:head>
@@ -27,6 +28,7 @@
 {#key types.length}
   <TypeForm
     {fieldTypes}
+    {vocabularies}
     {errors}
     onsave={(type) => router.post('/admin/types', type as any)}
   />

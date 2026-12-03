@@ -1,5 +1,7 @@
 use rustpal_auth::{PermissionRegistry, Role, RoleId, Roles, User};
-use rustpal_entity::{ACCESS_CONTENT, Content, ContentType, FieldDefinition, permissions};
+use rustpal_entity::{
+    ACCESS_CONTENT, Content, ContentType, FieldDefinition, Vocabulary, permissions,
+};
 use sqlx::PgPool;
 
 use crate::Result;
@@ -9,7 +11,7 @@ use crate::Result;
 pub async fn setup(db: &PgPool, name: &str, password: &str) -> Result<()> {
     let admin = RoleId::new("administrator")?;
     let mut defined = PermissionRegistry::default();
-    for permission in permissions(&[]) {
+    for permission in permissions(&[], &[]) {
         defined.register(permission)?;
     }
     let first_time = Roles::update(db, |roles| {
@@ -26,6 +28,11 @@ pub async fn setup(db: &PgPool, name: &str, password: &str) -> Result<()> {
 
     if first_time {
         let content = Content::new(db.clone())?;
+        let tags = Vocabulary {
+            id: "tags".into(),
+            label: "Tags".into(),
+        };
+        content.create_vocabulary(&tags).await?;
         for (id, label) in [("article", "Article"), ("page", "Basic page")] {
             let body = FieldDefinition {
                 name: "body".into(),
@@ -33,12 +40,26 @@ pub async fn setup(db: &PgPool, name: &str, password: &str) -> Result<()> {
                 field_type: "rich_text".into(),
                 required: false,
                 multiple: false,
+                vocabulary: None,
+            };
+            let tags = FieldDefinition {
+                name: "tags".into(),
+                label: "Tags".into(),
+                field_type: "term".into(),
+                required: false,
+                multiple: true,
+                vocabulary: Some(tags.id.clone()),
+            };
+            let fields = if id == "article" {
+                vec![body, tags]
+            } else {
+                vec![body]
             };
             content
                 .create_type(&ContentType {
                     id: id.into(),
                     label: label.into(),
-                    fields: vec![body],
+                    fields,
                 })
                 .await?;
         }

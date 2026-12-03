@@ -9,7 +9,7 @@ use rustpal_auth::{
     ADMINISTER_PERMISSIONS, ADMINISTER_USERS, Account, AccountPermissions, PermissionId, User,
 };
 use rustpal_core::Renderable;
-use rustpal_entity::ADMINISTER_CONTENT_TYPES;
+use rustpal_entity::{ADMINISTER_CONTENT_TYPES, can_manage_terms};
 use serde_json::{Value, json};
 
 use crate::{Assets, Error, Result, renderer::Rendered};
@@ -73,6 +73,7 @@ impl Visitor {
         props["user"] = json!(self.user.as_ref().map(|user| json!({
             "name": user.name,
             "canManageTypes": self.permissions.has(&ADMINISTER_CONTENT_TYPES),
+            "canManageTerms": can_manage_terms(&self.permissions),
             "canManagePermissions": self.permissions.has(&ADMINISTER_PERMISSIONS),
             "canManagePeople": self.permissions.has(&ADMINISTER_USERS),
         })));

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Link } from '@inertiajs/svelte';
   import FieldValues from './FieldValues.svelte';
   import type { ShownField } from './types';
 
@@ -8,6 +9,12 @@
 {#each fields as field}
   <section>
     {#if !['Paragraphs', 'Html'].includes(field.formatter)}<h2 class="label">{field.label}</h2>{/if}
-    <FieldValues formatter={field.formatter} values={field.values} />
+    {#if field.terms.length}
+      <p class="row">
+        {#each field.terms as term (term.url)}<Link href={term.url}>{term.name}</Link>{/each}
+      </p>
+    {:else}
+      <FieldValues formatter={field.formatter} values={field.values} />
+    {/if}
   </section>
 {/each}

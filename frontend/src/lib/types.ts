@@ -7,6 +7,7 @@ export interface ShownField {
   label: string;
   formatter: string;
   values: FieldValue[];
+  terms: { name: string; url: string }[];
 }
 
 export interface RevisionSummary {
@@ -33,6 +34,8 @@ export interface FormField {
   required: boolean;
   multiple: boolean;
   widget: string;
+  /** Terms to choose from. */
+  options: { id: number; name: string }[];
 }
 
 export interface FieldDefinition {
@@ -41,6 +44,12 @@ export interface FieldDefinition {
   field_type: string;
   required: boolean;
   multiple: boolean;
+  vocabulary: string | null;
+}
+
+export interface Vocabulary {
+  id: string;
+  label: string;
 }
 
 export interface ContentType {
@@ -60,6 +69,7 @@ export interface Role {
 export interface CurrentUser {
   name: string;
   canManageTypes: boolean;
+  canManageTerms: boolean;
   canManagePermissions: boolean;
   canManagePeople: boolean;
 }

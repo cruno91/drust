@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (\n            SELECT FROM entity\n            JOIN revision_translation ON revision_id = current_revision AND langcode = $1\n            WHERE entity_type = 'term' AND bundle = $2 AND lower(title) = lower($3)\n                AND entity.id IS DISTINCT FROM $4\n        ) AS \"taken!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "taken!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "22460d672cc30eeeeaac7faee804f97c8b25323fb8a0349f16e0356f2aac0513"
+}

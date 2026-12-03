@@ -62,6 +62,14 @@ impl AccountPermissions {
         self.grants.contains(permission)
     }
 
+    /// Whether any of the account's permissions passes the test.
+    pub fn has_any(&self, test: impl Fn(&PermissionId) -> bool) -> bool {
+        match &self.grants {
+            Grants::All => true,
+            Grants::Only(permissions) => permissions.iter().any(test),
+        }
+    }
+
     /// Allows access if the account has the permission. Otherwise the result is
     /// neutral, so another check can still allow it.
     pub fn check(&self, permission: &PermissionId) -> Access {

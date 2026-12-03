@@ -1,16 +1,17 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import Field from './Field.svelte';
-  import type { ContentType, Errors } from './types';
+  import type { ContentType, Errors, Vocabulary } from './types';
 
   interface Props {
     /** The content type to edit, or nothing to create one. */
     type?: ContentType;
     fieldTypes: { id: string; label: string }[];
+    vocabularies: Vocabulary[];
     errors: Errors;
     onsave: (type: ContentType) => void;
   }
-  let { type, fieldTypes, errors, onsave }: Props = $props();
+  let { type, fieldTypes, vocabularies, errors, onsave }: Props = $props();
 
   // `saved` fields hold content, so their ID and type cannot change.
   let form = $state(
@@ -28,6 +29,7 @@
       field_type: 'text',
       required: false,
       multiple: false,
+      vocabulary: null,
       saved: false,
     });
   }
@@ -66,6 +68,15 @@
           {/each}
         </select>
       </Field>
+      {#if field.field_type === 'term'}
+        <Field label="Vocabulary" error={errors[`fields.${index}.vocabulary`]}>
+          <select disabled={field.saved} bind:value={field.vocabulary}>
+            {#each vocabularies as option (option.id)}
+              <option value={option.id}>{option.label}</option>
+            {/each}
+          </select>
+        </Field>
+      {/if}
       <div class="row">
         <label class="check"><input type="checkbox" bind:checked={field.required} /> Required</label>
         <label class="check">

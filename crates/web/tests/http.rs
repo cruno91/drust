@@ -484,3 +484,79 @@ async fn formatted_text_is_cleaned(db: PgPool) {
     assert_eq!(field["formatter"], "Html");
     assert_eq!(field["values"][0]["value"], "<p>Hi</p>");
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn terms_link_content_together(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    admin
+        .post("/admin/taxonomy/tags", json!({ "name": "Rust" }))
+        .await;
+    let term = admin.get("/admin/taxonomy/tags").await.props()["terms"][0].take();
+    let mut node = article("First", None);
+    node["fields"]["tags"] = json!([{ "type": "ref", "value": term["id"] }]);
+    assert_eq!(
+        admin.post("/node/add/article", node).await.status,
+        StatusCode::SEE_OTHER
+    );
+
+    let link = |page: Value| page["fields"][1]["terms"][0].clone();
+    assert_eq!(link(visitor.get("/hello").await.props())["name"], "Rust");
+    let url = term["url"].as_str().unwrap();
+    assert_eq!(visitor.get(url).await.props()["nodes"][0]["title"], "First");
+
+    // Cached pages follow the term.
+    let manage = format!("/admin/terms/{}", term["id"]);
+    admin.post(&manage, json!({ "name": "Ferris" })).await;
+    assert_eq!(link(visitor.get("/hello").await.props())["name"], "Ferris");
+    assert_eq!(visitor.get(url).await.props()["name"], "Ferris");
+    admin.post(&format!("{manage}/delete"), json!({})).await;
+    assert_eq!(
+        visitor.get("/hello").await.props()["fields"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(visitor.get(url).await.status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn terms_are_managed_per_vocabulary(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    admin
+        .post(
+            "/admin/taxonomy",
+            json!({ "id": "places", "label": "Places" }),
+        )
+        .await;
+    User::create(&db, "ada", PASSWORD, &[]).await.unwrap();
+    let ada = visitor.log_in("ada").await;
+    assert_eq!(
+        ada.get("/admin/taxonomy").await.status,
+        StatusCode::FORBIDDEN
+    );
+    let permission = "manage terms in tags";
+    let grant = json!({ "role": "authenticated", "permission": permission, "granted": true });
+    admin.post("/admin/permissions", grant).await;
+
+    let name = json!({ "name": "Rust" });
+    assert_eq!(
+        ada.get("/admin/taxonomy").await.props()["vocabularies"][0]["id"],
+        "tags"
+    );
+    assert_eq!(
+        ada.post("/admin/taxonomy/tags", name.clone()).await.status,
+        StatusCode::SEE_OTHER
+    );
+    assert_eq!(
+        ada.post("/admin/taxonomy/places", name).await.status,
+        StatusCode::FORBIDDEN
+    );
+    let vocabulary = json!({ "id": "mine", "label": "Mine" });
+    assert_eq!(
+        ada.post("/admin/taxonomy", vocabulary).await.status,
+        StatusCode::FORBIDDEN
+    );
+}

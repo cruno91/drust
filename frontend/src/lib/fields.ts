@@ -7,6 +7,8 @@ export function emptyValue(field: FormField): FieldValue {
       return { type: 'int', value: null };
     case 'Checkbox':
       return { type: 'bool', value: false };
+    case 'TermSelect':
+      return { type: 'ref', value: null };
     case 'RichText':
       return { type: 'html', value: '' };
     default:

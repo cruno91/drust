@@ -1,12 +1,15 @@
 use rustpal_auth::UserId;
 use rustpal_cache::invalidate;
-use rustpal_core::{Dispatcher, Entity, EntityId, FieldType, PluginRegistry};
+use rustpal_core::{Dispatcher, Entity, EntityId, FieldType, FieldValue, PluginRegistry};
 use sqlx::{PgPool, types::Json};
 
-use crate::{ContentType, Error, NODE_LIST_TAG, Node, Result, field_types, node::Fields};
+use crate::{
+    ContentType, Error, NODE_LIST_TAG, Node, Result, Term, field_types, node::Fields,
+    taxonomy::index_terms,
+};
 
 /// Content is stored per language, but only this one can be edited so far.
-const LANGCODE: &str = "en";
+pub(crate) const LANGCODE: &str = "en";
 
 const TYPE_PREFIX: &str = "content_type.";
 
@@ -27,7 +30,7 @@ pub struct Revision {
 
 /// Loads and saves content.
 pub struct Content {
-    db: PgPool,
+    pub(crate) db: PgPool,
     pub field_types: PluginRegistry<dyn FieldType>,
     pub presave: Dispatcher<NodePresave>,
 }
@@ -67,7 +70,7 @@ impl Content {
     }
 
     pub async fn create_type(&self, content_type: &ContentType) -> Result<()> {
-        content_type.validate(&self.field_types)?;
+        self.validate_type(content_type).await?;
         let result = sqlx::query!(
             "INSERT INTO config (name, data) VALUES ($1, $2) ON CONFLICT DO NOTHING",
             format!("{TYPE_PREFIX}{}", content_type.id),
@@ -86,7 +89,7 @@ impl Content {
 
     /// Changes a content type. `original` is the version that was edited.
     pub async fn update_type(&self, original: &ContentType, changed: &ContentType) -> Result<()> {
-        changed.validate(&self.field_types)?;
+        self.validate_type(changed).await?;
         original.validate_change(changed)?;
         let name = format!("{TYPE_PREFIX}{}", original.id);
 
@@ -108,14 +111,30 @@ impl Content {
         )
         .execute(&mut *tx)
         .await?;
-        invalidate(&mut tx, &[changed.cache_tag()]).await?;
+        index_terms(&mut tx, changed, None).await?;
+        invalidate(&mut tx, &[changed.cache_tag(), NODE_LIST_TAG.to_owned()]).await?;
         tx.commit().await?;
         Ok(())
     }
 
+    async fn validate_type(&self, content_type: &ContentType) -> Result<()> {
+        content_type.validate(&self.field_types)?;
+        let vocabularies = self.vocabularies().await?;
+        let exists = |id: &str| vocabularies.iter().any(|vocabulary| vocabulary.id == id);
+        for (index, field) in content_type.fields.iter().enumerate() {
+            if field.field_type == field_types::TERM && !field.term_vocabulary().is_some_and(exists)
+            {
+                let field = format!("fields.{index}.vocabulary");
+                return Err(Error::invalid(&field, "Choose a vocabulary."));
+            }
+        }
+        Ok(())
+    }
+
     /// Drops values that no longer fit the content type, such as those of
-    /// fields that were removed from it.
-    pub fn fit(&self, content_type: &ContentType, fields: &mut Fields) {
+    /// fields that were removed from it, and terms that were deleted. Returns
+    /// the terms that are left.
+    pub async fn fit(&self, content_type: &ContentType, fields: &mut Fields) -> Result<Vec<Term>> {
         fields.retain(|name, values| {
             let field = content_type.fields.iter().find(|field| field.name == *name);
             let Some(field_type) = field.and_then(|field| self.field_types.get(&field.field_type))
@@ -125,6 +144,15 @@ impl Content {
             values.retain(|value| field_type.validate(value).is_ok());
             true
         });
+        let terms = self.referenced_terms(fields).await?;
+        for field in &content_type.fields {
+            if let (Some(vocabulary), Some(values)) =
+                (field.term_vocabulary(), fields.get_mut(&field.name))
+            {
+                values.retain(|value| is_term(value, vocabulary, &terms));
+            }
+        }
+        Ok(terms)
     }
 
     pub async fn load(&self, id: EntityId) -> Result<Option<Node>> {
@@ -150,6 +178,23 @@ impl Content {
             ORDER BY created_at DESC, entity.id DESC LIMIT $3",
             LANGCODE,
             published_only,
+            limit
+        )
+        .fetch_all(&self.db)
+        .await?;
+        self.load_many(&ids).await
+    }
+
+    /// The newest published nodes that have the term.
+    pub async fn tagged(&self, term: &Term, limit: i64) -> Result<Vec<Node>> {
+        let ids = sqlx::query_scalar!(
+            "SELECT entity.id FROM entity
+            JOIN revision_translation ON revision_id = current_revision AND langcode = $1
+            WHERE entity_type = 'node' AND published
+                AND EXISTS (SELECT FROM entity_ref WHERE entity_id = entity.id AND target_id = $2)
+            ORDER BY created_at DESC, entity.id DESC LIMIT $3",
+            LANGCODE,
+            term.id.0,
             limit
         )
         .fetch_all(&self.db)
@@ -238,9 +283,20 @@ impl Content {
             // Blank text does not count as a value.
             values.retain(|value| !value.is_blank());
         }
-        self.content_type(&node.content_type)
-            .await?
-            .validate_node(&node, &self.field_types)?;
+        let content_type = self.content_type(&node.content_type).await?;
+        content_type.validate_node(&node, &self.field_types)?;
+        let terms = self.referenced_terms(&node.fields).await?;
+        for field in &content_type.fields {
+            if let (Some(vocabulary), Some(values)) =
+                (field.term_vocabulary(), node.fields.get(&field.name))
+                && !values
+                    .iter()
+                    .all(|value| is_term(value, vocabulary, &terms))
+            {
+                let field = format!("fields.{}", field.name);
+                return Err(Error::invalid(&field, "Choose a term from the list."));
+            }
+        }
 
         let mut tx = self.db.begin().await?;
         let id = match node.id {
@@ -315,6 +371,7 @@ impl Content {
             }
         }
 
+        index_terms(&mut tx, &content_type, Some(id)).await?;
         node.id = Some(EntityId(id));
         invalidate(&mut tx, &changed_tags(&node)).await?;
         tx.commit().await?;
@@ -337,6 +394,12 @@ impl Content {
         tx.commit().await?;
         Ok(())
     }
+}
+
+fn is_term(value: &FieldValue, vocabulary: &str, terms: &[Term]) -> bool {
+    terms
+        .iter()
+        .any(|term| *value == FieldValue::Ref(term.id) && term.vocabulary == vocabulary)
 }
 
 fn changed_tags(node: &Node) -> Vec<String> {

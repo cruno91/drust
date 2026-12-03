@@ -3,7 +3,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use rustpal_core::{FieldType, PluginRegistry};
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, Node, Result};
+use crate::{Error, Node, Result, field_types::TERM};
+
+pub(crate) const ID_HELP: &str = "Use lowercase letters, digits and underscores.";
 
 /// A kind of node, and the fields it has.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -23,6 +25,17 @@ pub struct FieldDefinition {
     pub required: bool,
     #[serde(default)]
     pub multiple: bool,
+    /// Where a term field's terms come from.
+    #[serde(default)]
+    pub vocabulary: Option<String>,
+}
+
+impl FieldDefinition {
+    pub(crate) fn term_vocabulary(&self) -> Option<&str> {
+        self.vocabulary
+            .as_deref()
+            .filter(|_| self.field_type == TERM)
+    }
 }
 
 impl ContentType {
@@ -39,7 +52,9 @@ impl ContentType {
         }
         for (index, field) in changed.fields.iter().enumerate() {
             let saved = self.fields.iter().find(|saved| saved.name == field.name);
-            if saved.is_some_and(|saved| saved.field_type != field.field_type) {
+            let kind =
+                |field: &FieldDefinition| (field.field_type.clone(), field.vocabulary.clone());
+            if saved.is_some_and(|saved| kind(saved) != kind(field)) {
                 errors.insert(
                     format!("fields.{index}.field_type"),
                     "The type of an existing field cannot be changed.".into(),
@@ -54,7 +69,6 @@ impl ContentType {
     }
 
     pub(crate) fn validate(&self, field_types: &PluginRegistry<dyn FieldType>) -> Result<()> {
-        const ID_HELP: &str = "Use lowercase letters, digits and underscores.";
         let mut errors = BTreeMap::new();
         if !is_machine_name(&self.id) {
             errors.insert("id".into(), ID_HELP.into());
@@ -150,7 +164,7 @@ impl ContentType {
     }
 }
 
-fn is_machine_name(name: &str) -> bool {
+pub(crate) fn is_machine_name(name: &str) -> bool {
     !name.is_empty()
         && name
             .chars()
@@ -161,7 +175,7 @@ fn is_machine_name(name: &str) -> bool {
 fn is_reserved(alias: &str) -> bool {
     matches!(
         alias.split('/').nth(1),
-        Some("admin" | "assets" | "node" | "user")
+        Some("admin" | "assets" | "node" | "taxonomy" | "user")
     )
 }
 

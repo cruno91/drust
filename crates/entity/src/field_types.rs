@@ -2,6 +2,8 @@ use std::sync::Arc;
 
 use rustpal_core::{Error, FieldType, FieldValue, Plugin, PluginRegistry, Result};
 
+pub(crate) const TERM: &str = "term";
+
 struct BuiltIn {
     id: &'static str,
     label: &'static str,
@@ -68,6 +70,13 @@ pub(crate) fn built_in() -> Result<PluginRegistry<dyn FieldType>> {
             widget: "NumberInput",
             formatter: "Text",
             accepts: |value| matches!(value, FieldValue::Int(_)),
+        },
+        BuiltIn {
+            id: TERM,
+            label: "Term",
+            widget: "TermSelect",
+            formatter: "Terms",
+            accepts: |value| matches!(value, FieldValue::Ref(_)),
         },
         BuiltIn {
             id: "boolean",

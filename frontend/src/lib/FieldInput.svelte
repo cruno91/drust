@@ -22,6 +22,13 @@
         <textarea rows="10" aria-label={field.label} bind:value={item.value}></textarea>
       {:else if item.type === 'text'}
         <input type="text" aria-label={field.label} bind:value={item.value} />
+      {:else if item.type === 'ref'}
+        <select aria-label={field.label} bind:value={item.value}>
+          <option value={null}>None</option>
+          {#each field.options as option (option.id)}
+            <option value={option.id}>{option.name}</option>
+          {/each}
+        </select>
       {:else}
         <input type="number" step="1" aria-label={field.label} bind:value={item.value} />
       {/if}

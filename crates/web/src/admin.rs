@@ -44,7 +44,11 @@ async fn type_props(app: &App) -> Result<Value> {
         .iter()
         .map(|field_type| json!({ "id": field_type.id(), "label": field_type.label() }))
         .collect();
-    Ok(json!({ "types": app.content.types().await?, "fieldTypes": field_types }))
+    Ok(json!({
+        "types": app.content.types().await?,
+        "fieldTypes": field_types,
+        "vocabularies": app.content.vocabularies().await?,
+    }))
 }
 
 pub(crate) async fn types(
@@ -120,10 +124,11 @@ pub(crate) async fn update_type(
 
 async fn defined_permissions(app: &App) -> Result<PermissionRegistry> {
     let types = app.content.types().await?;
+    let vocabularies = app.content.vocabularies().await?;
     let mut defined = PermissionRegistry::default();
     for permission in rustpal_auth::permissions()
         .into_iter()
-        .chain(rustpal_entity::permissions(&types))
+        .chain(rustpal_entity::permissions(&types, &vocabularies))
     {
         defined.register(permission)?;
     }

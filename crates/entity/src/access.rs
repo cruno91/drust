@@ -1,7 +1,7 @@
 use rustpal_auth::{Account, AccountPermissions, Permission, PermissionId};
 use rustpal_core::{Access, CacheMetadata, Entity};
 
-use crate::{ContentType, Node};
+use crate::{ContentType, Node, Vocabulary, taxonomy};
 
 pub const ACCESS_CONTENT: PermissionId = PermissionId::new("access content");
 pub const ADMINISTER_CONTENT_TYPES: PermissionId = PermissionId::new("administer content types");
@@ -93,8 +93,9 @@ fn type_permission(verb: &str, whose: &str, content_type: &str) -> PermissionId 
     format!("{verb}{whose} {content_type} content").into()
 }
 
-/// Every permission for content, including those for each content type.
-pub fn permissions(types: &[ContentType]) -> Vec<Permission> {
+/// Every permission for content and taxonomy, including those for each content
+/// type and vocabulary.
+pub fn permissions(types: &[ContentType], vocabularies: &[Vocabulary]) -> Vec<Permission> {
     let define = |id: PermissionId, title: String, restricted| Permission {
         id,
         title,
@@ -137,5 +138,6 @@ pub fn permissions(types: &[ContentType]) -> Vec<Permission> {
             ));
         }
     }
+    permissions.extend(taxonomy::permissions(vocabularies));
     permissions
 }

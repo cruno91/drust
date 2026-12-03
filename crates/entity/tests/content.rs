@@ -21,6 +21,7 @@ fn article() -> ContentType {
         field_type: field_type.into(),
         required,
         multiple: false,
+        vocabulary: None,
     };
     ContentType {
         id: "article".into(),
@@ -162,7 +163,7 @@ async fn listeners_can_change_nodes_before_they_are_saved(db: PgPool) {
 
 fn allowed(granted: &[&'static str]) -> AccountPermissions {
     let mut defined = PermissionRegistry::default();
-    for permission in permissions(&[article()]) {
+    for permission in permissions(&[article()], &[]) {
         defined.register(permission).unwrap();
     }
     let mut roles = Roles::default();
@@ -247,10 +248,10 @@ async fn content_types_can_change_without_breaking_their_content(db: PgPool) {
         .await
         .unwrap();
     let mut fields = content.load(id).await.unwrap().unwrap().fields;
-    content.fit(&text_rating, &mut fields);
+    content.fit(&text_rating, &mut fields).await.unwrap();
     assert_eq!(fields["body"], [FieldValue::Text("Hello".into())]);
     assert!(fields["rating"].is_empty());
-    content.fit(&without_rating, &mut fields);
+    content.fit(&without_rating, &mut fields).await.unwrap();
     assert!(!fields.contains_key("rating"));
 }
 

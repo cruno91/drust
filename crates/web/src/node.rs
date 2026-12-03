@@ -6,15 +6,15 @@ use axum::{
     http::{Method, Uri},
     response::{IntoResponse, Redirect, Response},
 };
-use rustpal_core::{Access, CacheMetadata, EntityId, Renderable};
+use rustpal_core::{Access, CacheMetadata, EntityId, FieldValue, Renderable};
 use rustpal_entity::{
     ACCESS_CONTENT, ContentType, Error as EntityError, Fields, NODE_LIST_TAG, Node, Operation,
-    Revision,
+    Revision, Term,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{App, Error, Result, visitor::Visitor};
+use crate::{App, Error, Result, taxonomy, visitor::Visitor};
 
 pub(crate) fn url(node: &Node) -> String {
     match (&node.alias, node.id) {
@@ -68,7 +68,8 @@ pub(crate) async fn home(
 
 struct NodePage {
     node: Node,
-    type_tag: String,
+    /// Cache tags of everything shown besides the node.
+    tags: Vec<String>,
     fields: Vec<Value>,
     view: Access,
     update: Access,
@@ -90,19 +91,24 @@ impl Renderable for NodePage {
         }))
     }
     fn cache_metadata(&self) -> CacheMetadata {
-        [&self.view, &self.update, &self.delete, &self.history]
+        let mut cache = [&self.view, &self.update, &self.delete, &self.history]
             .into_iter()
             .fold(CacheMetadata::default(), |cache, access| {
                 cache.merge(access.cache.clone())
-            })
-            .with_tag(self.type_tag.as_str())
+            });
+        cache.tags.extend(self.tags.iter().cloned());
+        cache
     }
 }
 
-/// The node's values, ready to show.
-fn field_props(app: &App, content_type: &ContentType, node: &mut Node) -> Vec<Value> {
-    app.content.fit(content_type, &mut node.fields);
-    content_type
+/// The node's values, ready to show, and the terms among them.
+async fn field_props(
+    app: &App,
+    content_type: &ContentType,
+    node: &mut Node,
+) -> Result<(Vec<Value>, Vec<Term>)> {
+    let terms = app.content.fit(content_type, &mut node.fields).await?;
+    let fields = content_type
         .fields
         .iter()
         .filter_map(|field| {
@@ -111,9 +117,20 @@ fn field_props(app: &App, content_type: &ContentType, node: &mut Node) -> Vec<Va
                 .get(&field.name)
                 .filter(|values| !values.is_empty())?;
             let formatter = app.content.field_types.get(&field.field_type)?.formatter();
-            Some(json!({ "label": field.label, "formatter": formatter, "values": values }))
+            let links: Vec<_> = values
+                .iter()
+                .filter_map(|value| terms.iter().find(|term| *value == FieldValue::Ref(term.id)))
+                .map(|term| json!({ "name": term.name, "url": taxonomy::url(term) }))
+                .collect();
+            Some(json!({
+                "label": field.label,
+                "formatter": formatter,
+                "values": values,
+                "terms": links,
+            }))
         })
-        .collect()
+        .collect();
+    Ok((fields, terms))
 }
 
 async fn show_node(app: &App, visitor: &Visitor, mut node: Node) -> Result<Response> {
@@ -129,10 +146,14 @@ async fn show_node(app: &App, visitor: &Visitor, mut node: Node) -> Result<Respo
         return Err(Error::Denied);
     }
     let content_type = app.content.content_type(&node.content_type).await?;
-    let fields = field_props(app, &content_type, &mut node);
+    let (fields, terms) = field_props(app, &content_type, &mut node).await?;
     visitor.show(&NodePage {
         node,
-        type_tag: content_type.cache_tag(),
+        tags: terms
+            .iter()
+            .map(Term::cache_tag)
+            .chain([content_type.cache_tag()])
+            .collect(),
         fields,
         view,
         update,
@@ -201,22 +222,30 @@ fn form_url(node: &Node) -> String {
     }
 }
 
-fn form_props(app: &App, content_type: &ContentType, node: &Node) -> Value {
-    let fields: Vec<_> = content_type
-        .fields
-        .iter()
-        .filter_map(|field| {
-            let widget = app.content.field_types.get(&field.field_type)?.widget();
-            Some(json!({
-                "name": field.name,
-                "label": field.label,
-                "required": field.required,
-                "multiple": field.multiple,
-                "widget": widget,
-            }))
-        })
-        .collect();
-    json!({
+async fn form_props(app: &App, content_type: &ContentType, node: &Node) -> Result<Value> {
+    let mut fields = Vec::new();
+    for field in &content_type.fields {
+        let Some(field_type) = app.content.field_types.get(&field.field_type) else {
+            continue;
+        };
+        let options = match &field.vocabulary {
+            Some(vocabulary) => app.content.terms(vocabulary).await?,
+            None => vec![],
+        };
+        let options: Vec<_> = options
+            .iter()
+            .map(|term| json!({ "id": term.id, "name": term.name }))
+            .collect();
+        fields.push(json!({
+            "name": field.name,
+            "label": field.label,
+            "required": field.required,
+            "multiple": field.multiple,
+            "widget": field_type.widget(),
+            "options": options,
+        }));
+    }
+    Ok(json!({
         "action": form_url(node),
         "type": { "label": content_type.label, "fields": fields },
         "node": {
@@ -227,7 +256,7 @@ fn form_props(app: &App, content_type: &ContentType, node: &Node) -> Value {
             "fields": node.fields,
             "revision": node.revision,
         },
-    })
+    }))
 }
 
 async fn save(app: &App, visitor: &Visitor, node: Node) -> Result<Response> {
@@ -247,7 +276,8 @@ async fn save(app: &App, visitor: &Visitor, node: Node) -> Result<Response> {
         url: form_url(&node),
         ..visitor.clone()
     };
-    Ok(visitor.invalid("NodeForm", form_props(app, &content_type, &node), &errors))
+    let props = form_props(app, &content_type, &node).await?;
+    Ok(visitor.invalid("NodeForm", props, &errors))
 }
 
 pub(crate) async fn choose_type(
@@ -292,7 +322,7 @@ pub(crate) async fn new(
     let content_type = creatable(&app, &visitor, &type_id).await?;
     let mut node = Node::new(type_id, visitor.account.id());
     node.published = true;
-    Ok(visitor.page("NodeForm", form_props(&app, &content_type, &node)))
+    Ok(visitor.page("NodeForm", form_props(&app, &content_type, &node).await?))
 }
 
 pub(crate) async fn create(
@@ -330,8 +360,8 @@ pub(crate) async fn edit(
 ) -> Result<Response> {
     let mut node = load_for(&app, &visitor, id, Operation::Update).await?;
     let content_type = app.content.content_type(&node.content_type).await?;
-    app.content.fit(&content_type, &mut node.fields);
-    Ok(visitor.page("NodeForm", form_props(&app, &content_type, &node)))
+    app.content.fit(&content_type, &mut node.fields).await?;
+    Ok(visitor.page("NodeForm", form_props(&app, &content_type, &node).await?))
 }
 
 pub(crate) async fn update(
@@ -421,9 +451,10 @@ pub(crate) async fn show_revision(
     let can_restore = node
         .access(Operation::Restore, &visitor.account, &visitor.permissions)
         .is_allowed();
+    let (fields, _) = field_props(&app, &content_type, &mut revision.node).await?;
     let props = json!({
         "node": summary(&node),
-        "fields": field_props(&app, &content_type, &mut revision.node),
+        "fields": fields,
         "revision": revision_props(&revision, &node),
         "canRestore": can_restore,
     });
@@ -442,6 +473,6 @@ pub(crate) async fn restore(
     let content_type = app.content.content_type(&node.content_type).await?;
     node.title = revision.node.title;
     node.fields = revision.node.fields;
-    app.content.fit(&content_type, &mut node.fields);
+    app.content.fit(&content_type, &mut node.fields).await?;
     save(&app, &visitor, node).await
 }
