@@ -1,0 +1,123 @@
+use rustpal_auth::{Account, AccountPermissions, Permission, PermissionId};
+use rustpal_core::{Access, CacheMetadata, Entity};
+
+use crate::{ContentType, Node};
+
+pub const ACCESS_CONTENT: PermissionId = PermissionId::new("access content");
+pub const ADMINISTER_CONTENT_TYPES: PermissionId = PermissionId::new("administer content types");
+const BYPASS: PermissionId = PermissionId::new("bypass node access");
+const VIEW_OWN_UNPUBLISHED: PermissionId = PermissionId::new("view own unpublished content");
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Operation {
+    View,
+    Update,
+    Delete,
+}
+
+impl Node {
+    pub fn access(
+        &self,
+        operation: Operation,
+        account: &Account,
+        permissions: &AccountPermissions,
+    ) -> Access {
+        let bypass = permissions.check(&BYPASS);
+        if bypass.is_allowed() {
+            return bypass;
+        }
+        let can_access = permissions.check(&ACCESS_CONTENT);
+        if !can_access.is_allowed() {
+            return can_access;
+        }
+        // The answer can change when the node does.
+        let node = CacheMetadata {
+            tags: self.cache_tag().into_iter().collect(),
+            ..Default::default()
+        };
+        let access = match operation {
+            Operation::View if self.published => Access::allowed(),
+            // Anyone who can edit a draft can see it.
+            Operation::View => self
+                .if_owner(account, permissions.check(&VIEW_OWN_UNPUBLISHED))
+                .or(self.change_access("edit", account, permissions)),
+            Operation::Update => self.change_access("edit", account, permissions),
+            Operation::Delete => self.change_access("delete", account, permissions),
+        };
+        can_access.and(access).with_cache(node)
+    }
+
+    fn change_access(
+        &self,
+        verb: &str,
+        account: &Account,
+        permissions: &AccountPermissions,
+    ) -> Access {
+        let check = |whose| permissions.check(&type_permission(verb, whose, &self.content_type));
+        check(" any").or(self.if_owner(account, check(" own")))
+    }
+
+    fn if_owner(&self, account: &Account, access: Access) -> Access {
+        let per_user = CacheMetadata::default().with_context("user");
+        if self.owner.is_some() && self.owner == account.id() {
+            access.with_cache(per_user)
+        } else {
+            Access::neutral("requires being the owner").with_cache(per_user)
+        }
+    }
+}
+
+impl ContentType {
+    /// Whether the account may create content of this type.
+    pub fn create_access(&self, permissions: &AccountPermissions) -> Access {
+        let create = permissions.check(&type_permission("create", "", &self.id));
+        permissions
+            .check(&BYPASS)
+            .or(permissions.check(&ACCESS_CONTENT).and(create))
+    }
+}
+
+fn type_permission(verb: &str, whose: &str, content_type: &str) -> PermissionId {
+    format!("{verb}{whose} {content_type} content").into()
+}
+
+/// Every permission for content, including those for each content type.
+pub fn permissions(types: &[ContentType]) -> Vec<Permission> {
+    let define = |id: PermissionId, title: String, restricted| Permission {
+        id,
+        title,
+        provider: "node".into(),
+        restricted,
+    };
+    let mut permissions = vec![
+        define(ACCESS_CONTENT, "View published content".into(), false),
+        define(
+            VIEW_OWN_UNPUBLISHED,
+            "View own unpublished content".into(),
+            false,
+        ),
+        define(
+            ADMINISTER_CONTENT_TYPES,
+            "Manage content types".into(),
+            true,
+        ),
+        define(BYPASS, "View, edit and delete all content".into(), true),
+    ];
+    for content_type in types {
+        for (verb, whose) in [
+            ("create", ""),
+            ("edit", " own"),
+            ("edit", " any"),
+            ("delete", " own"),
+            ("delete", " any"),
+        ] {
+            let title = format!("{}: {verb}{whose} content", content_type.label);
+            permissions.push(define(
+                type_permission(verb, whose, &content_type.id),
+                title,
+                false,
+            ));
+        }
+    }
+    permissions
+}

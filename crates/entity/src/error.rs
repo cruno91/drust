@@ -1,0 +1,26 @@
+use std::collections::BTreeMap;
+
+pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    /// What is wrong, by form field.
+    #[error("invalid input: {0:?}")]
+    Invalid(BTreeMap<String, String>),
+    #[error("content type `{0}` does not exist")]
+    UnknownType(String),
+    #[error("this content no longer exists")]
+    NotFound,
+    #[error("someone else has changed this content since you opened it")]
+    Conflict,
+    #[error(transparent)]
+    Core(#[from] rustpal_core::Error),
+    #[error("database query failed")]
+    Database(#[from] sqlx::Error),
+}
+
+impl Error {
+    pub(crate) fn invalid(field: &str, message: impl Into<String>) -> Self {
+        Self::Invalid(BTreeMap::from([(field.to_owned(), message.into())]))
+    }
+}

@@ -1,0 +1,120 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT entity.id, bundle, owner_id, current_revision, title, published,\n                fields AS \"fields: Json<Fields>\",\n                alias AS \"alias?\",\n                extract(epoch FROM created_at)::bigint AS \"created!\"\n            FROM entity\n            JOIN revision_translation ON revision_id = current_revision AND langcode = $1\n            LEFT JOIN path_alias ON entity_id = entity.id\n            WHERE entity.id = ANY($2) AND entity_type = 'node'\n            ORDER BY array_position($2, entity.id)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "entity",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "bundle",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "entity",
+            "name": "bundle"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "owner_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "entity",
+            "name": "owner_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "current_revision",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "entity",
+            "name": "current_revision"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "revision_translation",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "published",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "revision_translation",
+            "name": "published"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "fields: Json<Fields>",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "revision_translation",
+            "name": "fields"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "alias?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "path_alias",
+            "name": "alias"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "created!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8Array"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "fc973449a9dce9c013df56e40ad5110367b5ee81d73b380b0b0b88c403ae171b"
+}

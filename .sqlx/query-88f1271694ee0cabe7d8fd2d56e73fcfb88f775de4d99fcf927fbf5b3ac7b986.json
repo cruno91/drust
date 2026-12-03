@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM entity WHERE id = $1 AND entity_type = 'node'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "88f1271694ee0cabe7d8fd2d56e73fcfb88f775de4d99fcf927fbf5b3ac7b986"
+}

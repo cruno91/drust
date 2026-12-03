@@ -962,6 +962,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustpal-entity"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "rustpal-auth",
+ "rustpal-cache",
+ "rustpal-core",
+ "rustpal-db",
+ "serde",
+ "sqlx",
+ "thiserror",
+]
+
+[[package]]
 name = "rustversion"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"

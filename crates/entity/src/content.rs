@@ -1,0 +1,248 @@
+use rustpal_auth::UserId;
+use rustpal_cache::invalidate;
+use rustpal_core::{Dispatcher, Entity, EntityId, FieldType, PluginRegistry};
+use sqlx::{PgPool, types::Json};
+
+use crate::{ContentType, Error, NODE_LIST_TAG, Node, Result, field_types, node::Fields};
+
+/// Content is stored per language, but only this one can be edited so far.
+const LANGCODE: &str = "en";
+
+const TYPE_PREFIX: &str = "content_type.";
+
+/// Sent before a node is validated and saved. Listeners may change the node.
+pub struct NodePresave(pub Node);
+
+/// Loads and saves content.
+pub struct Content {
+    db: PgPool,
+    pub field_types: PluginRegistry<dyn FieldType>,
+    pub presave: Dispatcher<NodePresave>,
+}
+
+impl Content {
+    pub fn new(db: PgPool) -> Result<Self> {
+        Ok(Self {
+            db,
+            field_types: field_types::built_in()?,
+            presave: Dispatcher::default(),
+        })
+    }
+
+    pub async fn types(&self) -> Result<Vec<ContentType>> {
+        let types = sqlx::query_scalar!(
+            r#"SELECT data AS "data: Json<ContentType>" FROM config
+            WHERE starts_with(name, $1) ORDER BY name"#,
+            TYPE_PREFIX
+        )
+        .fetch_all(&self.db)
+        .await?;
+        Ok(types
+            .into_iter()
+            .map(|Json(content_type)| content_type)
+            .collect())
+    }
+
+    pub async fn content_type(&self, id: &str) -> Result<ContentType> {
+        sqlx::query_scalar!(
+            r#"SELECT data AS "data: Json<ContentType>" FROM config WHERE name = $1"#,
+            format!("{TYPE_PREFIX}{id}")
+        )
+        .fetch_optional(&self.db)
+        .await?
+        .map(|Json(content_type)| content_type)
+        .ok_or_else(|| Error::UnknownType(id.to_owned()))
+    }
+
+    pub async fn create_type(&self, content_type: &ContentType) -> Result<()> {
+        content_type.validate(&self.field_types)?;
+        let result = sqlx::query!(
+            "INSERT INTO config (name, data) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+            format!("{TYPE_PREFIX}{}", content_type.id),
+            Json(content_type) as _
+        )
+        .execute(&self.db)
+        .await?;
+        if result.rows_affected() == 0 {
+            return Err(Error::invalid(
+                "id",
+                "Another content type already has this ID.",
+            ));
+        }
+        Ok(())
+    }
+
+    pub async fn load(&self, id: EntityId) -> Result<Option<Node>> {
+        Ok(self.load_many(&[id.0]).await?.pop())
+    }
+
+    pub async fn load_by_alias(&self, alias: &str) -> Result<Option<Node>> {
+        let id = sqlx::query_scalar!("SELECT entity_id FROM path_alias WHERE alias = $1", alias)
+            .fetch_optional(&self.db)
+            .await?;
+        match id {
+            Some(id) => self.load(EntityId(id)).await,
+            None => Ok(None),
+        }
+    }
+
+    /// The newest nodes, newest first.
+    pub async fn recent(&self, published_only: bool, limit: i64) -> Result<Vec<Node>> {
+        let ids = sqlx::query_scalar!(
+            "SELECT entity.id FROM entity
+            JOIN revision_translation ON revision_id = current_revision AND langcode = $1
+            WHERE entity_type = 'node' AND (published OR NOT $2)
+            ORDER BY created_at DESC, entity.id DESC LIMIT $3",
+            LANGCODE,
+            published_only,
+            limit
+        )
+        .fetch_all(&self.db)
+        .await?;
+        self.load_many(&ids).await
+    }
+
+    /// Loads nodes in the order given, skipping any that do not exist.
+    async fn load_many(&self, ids: &[i64]) -> Result<Vec<Node>> {
+        let rows = sqlx::query!(
+            r#"SELECT entity.id, bundle, owner_id, current_revision, title, published,
+                fields AS "fields: Json<Fields>",
+                alias AS "alias?",
+                extract(epoch FROM created_at)::bigint AS "created!"
+            FROM entity
+            JOIN revision_translation ON revision_id = current_revision AND langcode = $1
+            LEFT JOIN path_alias ON entity_id = entity.id
+            WHERE entity.id = ANY($2) AND entity_type = 'node'
+            ORDER BY array_position($2, entity.id)"#,
+            LANGCODE,
+            ids
+        )
+        .fetch_all(&self.db)
+        .await?;
+        let nodes = rows.into_iter().map(|row| Node {
+            id: Some(EntityId(row.id)),
+            revision: row.current_revision,
+            content_type: row.bundle,
+            title: row.title,
+            published: row.published,
+            owner: row.owner_id.map(UserId),
+            alias: row.alias,
+            fields: row.fields.0,
+            created: Some(row.created),
+        });
+        Ok(nodes.collect())
+    }
+
+    /// Saves the node as a new revision and returns its ID.
+    pub async fn save(&self, node: Node, author: Option<UserId>) -> Result<EntityId> {
+        let mut event = NodePresave(node);
+        self.presave.dispatch(&mut event).await?;
+        let mut node = event.0;
+        node.title = node.title.trim().to_owned();
+        self.content_type(&node.content_type)
+            .await?
+            .validate_node(&node, &self.field_types)?;
+
+        let mut tx = self.db.begin().await?;
+        let id = match node.id {
+            Some(EntityId(id)) => {
+                let current = sqlx::query_scalar!(
+                    "SELECT current_revision FROM entity
+                    WHERE id = $1 AND entity_type = 'node' FOR UPDATE",
+                    id
+                )
+                .fetch_optional(&mut *tx)
+                .await?
+                .ok_or(Error::NotFound)?;
+                if current != node.revision {
+                    return Err(Error::Conflict);
+                }
+                id
+            }
+            None => {
+                sqlx::query_scalar!(
+                    "INSERT INTO entity (entity_type, bundle, owner_id)
+                    VALUES ('node', $1, $2) RETURNING id",
+                    node.content_type,
+                    node.owner.map(|owner| owner.0)
+                )
+                .fetch_one(&mut *tx)
+                .await?
+            }
+        };
+        let revision = sqlx::query_scalar!(
+            "INSERT INTO revision (entity_id, author_id) VALUES ($1, $2) RETURNING id",
+            id,
+            author.map(|author| author.0)
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        sqlx::query!(
+            "INSERT INTO revision_translation (revision_id, langcode, title, published, fields)
+            VALUES ($1, $2, $3, $4, $5)",
+            revision,
+            LANGCODE,
+            node.title,
+            node.published,
+            Json(&node.fields) as _
+        )
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query!(
+            "UPDATE entity SET current_revision = $2 WHERE id = $1",
+            id,
+            revision
+        )
+        .execute(&mut *tx)
+        .await?;
+
+        sqlx::query!("DELETE FROM path_alias WHERE entity_id = $1", id)
+            .execute(&mut *tx)
+            .await?;
+        if let Some(alias) = &node.alias {
+            let added = sqlx::query!(
+                "INSERT INTO path_alias (alias, entity_id) VALUES ($1, $2)
+                ON CONFLICT (alias) DO NOTHING",
+                alias,
+                id
+            )
+            .execute(&mut *tx)
+            .await?;
+            if added.rows_affected() == 0 {
+                return Err(Error::invalid(
+                    "alias",
+                    "Other content already uses this path.",
+                ));
+            }
+        }
+
+        node.id = Some(EntityId(id));
+        invalidate(&mut tx, &changed_tags(&node)).await?;
+        tx.commit().await?;
+        Ok(EntityId(id))
+    }
+
+    /// Deletes the node and all its revisions.
+    pub async fn delete(&self, node: &Node) -> Result<()> {
+        let Some(EntityId(id)) = node.id else {
+            return Err(Error::NotFound);
+        };
+        let mut tx = self.db.begin().await?;
+        sqlx::query!(
+            "DELETE FROM entity WHERE id = $1 AND entity_type = 'node'",
+            id
+        )
+        .execute(&mut *tx)
+        .await?;
+        invalidate(&mut tx, &changed_tags(node)).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+}
+
+fn changed_tags(node: &Node) -> Vec<String> {
+    node.cache_tag()
+        .into_iter()
+        .chain([NODE_LIST_TAG.to_owned()])
+        .collect()
+}

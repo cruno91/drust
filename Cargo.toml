@@ -9,6 +9,7 @@ license = "GPL-2.0-or-later"
 publish = false
 
 [workspace.dependencies]
+rustpal-auth = { path = "crates/auth" }
 rustpal-cache = { path = "crates/cache" }
 rustpal-core = { path = "crates/core" }
 rustpal-db = { path = "crates/db" }

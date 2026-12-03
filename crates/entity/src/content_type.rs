@@ -1,0 +1,152 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use rustpal_core::{FieldType, PluginRegistry};
+use serde::{Deserialize, Serialize};
+
+use crate::{Error, Node, Result};
+
+/// A kind of node, and the fields it has.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContentType {
+    pub id: String,
+    pub label: String,
+    pub fields: Vec<FieldDefinition>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FieldDefinition {
+    pub name: String,
+    pub label: String,
+    /// ID of a registered field type.
+    pub field_type: String,
+    #[serde(default)]
+    pub required: bool,
+    #[serde(default)]
+    pub multiple: bool,
+}
+
+impl ContentType {
+    pub(crate) fn validate(&self, field_types: &PluginRegistry<dyn FieldType>) -> Result<()> {
+        const ID_HELP: &str = "Use lowercase letters, digits and underscores.";
+        let mut errors = BTreeMap::new();
+        if !is_machine_name(&self.id) {
+            errors.insert("id".into(), ID_HELP.into());
+        }
+        if self.label.trim().is_empty() {
+            errors.insert("label".into(), "Enter a name.".into());
+        }
+        let mut names = BTreeSet::new();
+        for (index, field) in self.fields.iter().enumerate() {
+            let mut error = |key: &str, message: &str| {
+                errors.insert(format!("fields.{index}.{key}"), message.into());
+            };
+            if !is_machine_name(&field.name) {
+                error("name", ID_HELP);
+            } else if !names.insert(&field.name) {
+                error("name", "Another field already has this name.");
+            }
+            if field.label.trim().is_empty() {
+                error("label", "Enter a label.");
+            }
+            if field_types.get(&field.field_type).is_none() {
+                error("field_type", "Choose a field type.");
+            }
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(Error::Invalid(errors))
+        }
+    }
+
+    pub(crate) fn validate_node(
+        &self,
+        node: &Node,
+        field_types: &PluginRegistry<dyn FieldType>,
+    ) -> Result<()> {
+        let mut errors = BTreeMap::new();
+        if node.title.trim().is_empty() {
+            errors.insert("title".into(), "Enter a title.".into());
+        }
+        if node.alias.as_ref().is_some_and(|alias| !is_alias(alias)) {
+            errors.insert(
+                "alias".into(),
+                "Start with / and use lowercase letters, digits, hyphens and underscores.".into(),
+            );
+        }
+        for field in &self.fields {
+            let values = node
+                .fields
+                .get(&field.name)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            let error = if field.required && values.is_empty() {
+                Some("This field is required.".to_owned())
+            } else if !field.multiple && values.len() > 1 {
+                Some("Enter only one value.".to_owned())
+            } else if let Some(field_type) = field_types.get(&field.field_type) {
+                values
+                    .iter()
+                    .find_map(|value| field_type.validate(value).err())
+                    .map(|error| error.to_string())
+            } else {
+                Some(format!(
+                    "The field type `{}` is not installed.",
+                    field.field_type
+                ))
+            };
+            if let Some(error) = error {
+                errors.insert(format!("fields.{}", field.name), error);
+            }
+        }
+        for name in node.fields.keys() {
+            if !self.fields.iter().any(|field| field.name == *name) {
+                errors.insert(
+                    format!("fields.{name}"),
+                    "This field does not exist.".into(),
+                );
+            }
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(Error::Invalid(errors))
+        }
+    }
+}
+
+fn is_machine_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+fn is_alias(alias: &str) -> bool {
+    let is_part = |part: &str| {
+        !part.is_empty()
+            && part
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_'))
+    };
+    alias
+        .strip_prefix('/')
+        .is_some_and(|path| path.split('/').all(is_part))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn aliases_are_plain_paths() {
+        for alias in ["/about", "/news/2026/hello-world"] {
+            assert!(is_alias(alias), "{alias}");
+        }
+        for alias in [
+            "", "/", "about", "/about/", "//about", "/About", "/a?b", "/../x",
+        ] {
+            assert!(!is_alias(alias), "{alias}");
+        }
+    }
+}
