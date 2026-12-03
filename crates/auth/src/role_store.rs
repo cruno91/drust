@@ -1,6 +1,6 @@
 use sqlx::{PgConnection, PgPool};
 
-use crate::{Grants, PermissionId, Result, Role, RoleId, Roles};
+use crate::{Grants, PermissionId, Result, Role, RoleId, Roles, account::ROLES_TAG};
 
 impl Roles {
     pub async fn load(db: &mut PgConnection) -> Result<Self> {
@@ -48,6 +48,7 @@ impl Roles {
         let mut roles = Self::load(&mut tx).await?;
         let value = change(&mut roles)?;
         roles.save(&mut tx).await?;
+        rustpal_cache::invalidate(&mut tx, &[ROLES_TAG.to_owned()]).await?;
         tx.commit().await?;
         Ok(value)
     }

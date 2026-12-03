@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (\n                SELECT FROM cache_tags\n                WHERE tag = ANY($1)\n                    AND NOT pg_visible_in_snapshot(invalidated_by, $2::text::pg_snapshot)\n            ) AS \"stale!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "stale!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "308985e1f32990bc038a5648b47c66c061970688ce462d8b3ebb8379d9285e68"
+}

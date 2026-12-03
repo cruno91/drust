@@ -1,6 +1,9 @@
 #![allow(clippy::unwrap_used)]
 
-use rustpal_auth::{Error, Permission, PermissionId, PermissionRegistry, Role, RoleId, Roles};
+use rustpal_auth::{
+    Account, Error, Permission, PermissionId, PermissionRegistry, Role, RoleId, Roles,
+};
+use rustpal_cache::{Cache, Snapshot};
 use sqlx::PgPool;
 
 const EDIT: PermissionId = PermissionId::new("edit any article content");
@@ -75,4 +78,23 @@ async fn concurrent_updates_are_all_kept(db: PgPool) {
     };
     tokio::join!(add("a"), add("b"), add("c"));
     assert_eq!(load(&db).await.iter().count(), 5);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn changing_roles_invalidates_cached_access(db: PgPool) {
+    let access = load(&db)
+        .await
+        .permissions_for(&Account::anonymous())
+        .check(&EDIT);
+    let cache = Cache::new(db.clone(), 10);
+    let snapshot = Snapshot::take(&db).await.unwrap();
+    cache.set("page".into(), "denied", &access.cache, snapshot);
+    assert_eq!(cache.get("page").await.unwrap(), Some("denied"));
+
+    Roles::update(&db, |roles| {
+        roles.grant(&RoleId::anonymous(), &EDIT, &defined())
+    })
+    .await
+    .unwrap();
+    assert_eq!(cache.get("page").await.unwrap(), None);
 }

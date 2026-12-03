@@ -4,6 +4,9 @@ use rustpal_core::{Access, CacheMetadata};
 
 use crate::{Grants, PermissionId, RoleId};
 
+/// Cache tag for anything that depends on what roles allow.
+pub(crate) const ROLES_TAG: &str = "roles";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct UserId(pub i64);
 
@@ -67,7 +70,11 @@ impl AccountPermissions {
         } else {
             Access::neutral(format!("requires the `{permission}` permission"))
         };
-        access.with_cache(CacheMetadata::default().with_context("user.permissions"))
+        access.with_cache(
+            CacheMetadata::default()
+                .with_context("user.permissions")
+                .with_tag(ROLES_TAG),
+        )
     }
 }
 

@@ -9,10 +9,12 @@ license = "GPL-2.0-or-later"
 publish = false
 
 [workspace.dependencies]
+rustpal-cache = { path = "crates/cache" }
 rustpal-core = { path = "crates/core" }
 rustpal-db = { path = "crates/db" }
 argon2 = "0.6"
 async-trait = "0.1"
+moka = { version = "0.12", features = ["sync"] }
 rand = "0.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

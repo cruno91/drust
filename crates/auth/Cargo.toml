@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 argon2.workspace = true
 rand.workspace = true
+rustpal-cache.workspace = true
 rustpal-core.workspace = true
 sha2.workspace = true
 sqlx.workspace = true
