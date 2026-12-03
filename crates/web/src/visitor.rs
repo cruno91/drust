@@ -12,9 +12,13 @@ use rustpal_core::Renderable;
 use rustpal_entity::ADMINISTER_CONTENT_TYPES;
 use serde_json::{Value, json};
 
-use crate::{Assets, Error, Result};
+use crate::{Assets, Error, Result, renderer::Rendered};
 
 pub(crate) const INERTIA: HeaderName = HeaderName::from_static("x-inertia");
+
+/// Attached to HTML responses, so that the page can be rendered.
+#[derive(Clone)]
+pub(crate) struct PageData(pub Value);
 
 /// Who is making the request, and how to answer them.
 #[derive(Clone)]
@@ -87,14 +91,25 @@ impl Visitor {
         if self.inertia {
             (status, headers, [(INERTIA, "true")], Json(page)).into_response()
         } else {
-            (status, headers, Html(document(&page, &self.assets))).into_response()
+            let html = Html(document(&page, &self.assets, None));
+            let mut response = (status, headers, html).into_response();
+            response.extensions_mut().insert(PageData(page));
+            response
         }
     }
 }
 
-fn document(page: &Value, assets: &Assets) -> String {
-    // Escaped so that content cannot close the script element.
-    let page = page.to_string().replace('<', "\\u003c");
+pub(crate) fn document(page: &Value, assets: &Assets, rendered: Option<&Rendered>) -> String {
+    let (head, body) = match rendered {
+        Some(rendered) => (rendered.head.concat(), rendered.body.clone()),
+        None => {
+            // Escaped so that content cannot close the script element.
+            let page = page.to_string().replace('<', "\\u003c");
+            let data =
+                format!(r#"<script data-page="app" type="application/json">{page}</script>"#);
+            (String::new(), format!(r#"{data}<div id="app"></div>"#))
+        }
+    };
     let styles: String = assets
         .styles
         .iter()
@@ -108,10 +123,10 @@ fn document(page: &Value, assets: &Assets) -> String {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 {styles}
 <script type="module" src="/{script}"></script>
+{head}
 </head>
 <body>
-<script data-page="app" type="application/json">{page}</script>
-<div id="app"></div>
+{body}
 </body>
 </html>"#,
         script = assets.script,

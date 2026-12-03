@@ -1,7 +1,7 @@
 use std::{env, io::stdin, path::PathBuf};
 
 use anyhow::{Context, bail};
-use rustpal_web::{App, Assets, setup};
+use rustpal_web::{App, Assets, Renderer, setup};
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 
@@ -34,7 +34,11 @@ async fn serve(db: sqlx::PgPool) -> anyhow::Result<()> {
     let address = env::var("ADDRESS").unwrap_or("127.0.0.1:3000".into());
     let secure_cookies = env::var("INSECURE_COOKIES").is_err();
     let assets = Assets::load(&dist)?;
-    let router = App::new(db, assets, secure_cookies)?.router(&dist);
+    let mut app = App::new(db, assets, secure_cookies)?;
+    if let Ok(url) = env::var("SSR_URL") {
+        app = app.with_renderer(Renderer::new(&url)?);
+    }
+    let router = app.router(&dist);
 
     let listener = TcpListener::bind(&address)
         .await

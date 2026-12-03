@@ -13,6 +13,7 @@ path = "src/main.rs"
 anyhow.workspace = true
 axum.workspace = true
 dotenvy.workspace = true
+reqwest.workspace = true
 rustpal-auth.workspace = true
 rustpal-cache.workspace = true
 rustpal-core.workspace = true

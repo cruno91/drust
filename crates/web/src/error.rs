@@ -21,6 +21,8 @@ pub enum Error {
     Database(#[from] sqlx::Error),
     #[error("could not process JSON")]
     Json(#[from] serde_json::Error),
+    #[error("could not set up page rendering")]
+    Renderer(#[from] reqwest::Error),
     #[error("could not load the built frontend")]
     Frontend(#[source] std::io::Error),
 }

@@ -1,6 +1,12 @@
 #![allow(clippy::unwrap_used)]
 
-use std::path::Path;
+use std::{
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
 
 use axum::{
     Router,
@@ -8,7 +14,7 @@ use axum::{
     http::{Method, Request, StatusCode, header},
 };
 use rustpal_auth::User;
-use rustpal_web::{App, Assets, setup};
+use rustpal_web::{App, Assets, Renderer, setup};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
@@ -311,4 +317,49 @@ async fn an_outdated_frontend_is_reloaded(db: PgPool) {
         .header("x-inertia-version", "old");
     let reply = visitor.send(request.body(Body::empty()).unwrap()).await;
     assert_eq!(reply.status, StatusCode::CONFLICT);
+}
+
+async fn html(client: &Client, url: &str) -> Reply {
+    client
+        .send(Request::get(url).body(Body::empty()).unwrap())
+        .await
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn anonymous_pages_are_rendered_once(db: PgPool) {
+    let renders = Arc::new(AtomicUsize::new(0));
+    let counter = renders.clone();
+    let render = move || async move {
+        counter.fetch_add(1, Ordering::SeqCst);
+        axum::Json(json!({ "head": ["<title>Hi</title>"], "body": "<p>Rendered</p>" }))
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let stub = Router::new().route("/render", axum::routing::post(render));
+    tokio::spawn(async move { axum::serve(listener, stub).await });
+
+    let mut visitor = Client::site(&db).await;
+    let app = App::new(db, Assets::default(), true).unwrap();
+    visitor.router = app
+        .with_renderer(Renderer::new(&url).unwrap())
+        .router(Path::new("none"));
+    for _ in 0..2 {
+        let page = html(&visitor, "/").await;
+        assert!(page.body.contains("<p>Rendered</p>") && page.body.contains("<title>Hi</title>"));
+    }
+    // Pages with someone's details on them never leave this server.
+    let admin = visitor.log_in("admin").await;
+    assert!(html(&admin, "/").await.body.contains("data-page"));
+    assert_eq!(renders.load(Ordering::SeqCst), 1);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn pages_work_while_the_renderer_is_down(db: PgPool) {
+    let mut visitor = Client::site(&db).await;
+    let app = App::new(db, Assets::default(), true).unwrap();
+    let renderer = Renderer::new("http://127.0.0.1:1").unwrap();
+    visitor.router = app.with_renderer(renderer).router(Path::new("none"));
+    let page = html(&visitor, "/").await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.body.contains("data-page"));
 }

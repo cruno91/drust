@@ -14,6 +14,9 @@ cargo run -- setup admin   # asks for a password
 cargo run                  # http://127.0.0.1:3000
 ```
 
+To send search engines and slow connections finished HTML, also run `docker compose up -d ssr` and
+set `SSR_URL` in `.env`. Restart `ssr` after rebuilding the frontend.
+
 ## Work on it
 
 | Task | Command |

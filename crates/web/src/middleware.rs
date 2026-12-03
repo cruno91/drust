@@ -16,7 +16,7 @@ use crate::{
     App, Result,
     error::Failure,
     session::session_token,
-    visitor::{INERTIA, Visitor},
+    visitor::{INERTIA, PageData, Visitor, document},
 };
 
 const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; \
@@ -88,10 +88,26 @@ pub(crate) async fn cache_pages(
     }
 
     let snapshot = Snapshot::take(&app.db).await?;
-    let response = next.run(request).await;
+    let mut response = next.run(request).await;
     let Some(metadata) = response.extensions().get::<CacheMetadata>().cloned() else {
         return Ok(response);
     };
+    if let (Some(renderer), Some(PageData(page))) =
+        (&app.renderer, response.extensions_mut().remove())
+    {
+        match renderer.render(&page).await {
+            Ok(rendered) => {
+                *response.body_mut() = document(&page, &app.assets, Some(&rendered)).into();
+                response.headers_mut().remove(header::CONTENT_LENGTH);
+            }
+            Err(error) => {
+                // The browser renders this page instead. It is not cached, so
+                // the next visitor gets another attempt.
+                tracing::warn!(?error, "could not render the page");
+                return Ok(response);
+            }
+        }
+    }
     let (parts, body) = response.into_parts();
     let body = match to_bytes(body, usize::MAX).await {
         Ok(body) => body,

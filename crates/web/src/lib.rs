@@ -5,6 +5,7 @@ mod assets;
 mod error;
 mod middleware;
 mod node;
+mod renderer;
 mod session;
 mod setup;
 mod visitor;
@@ -23,6 +24,7 @@ use tower_http::{services::ServeDir, trace::TraceLayer};
 
 pub use assets::Assets;
 pub use error::{Error, Result};
+pub use renderer::Renderer;
 pub use setup::setup;
 
 const CACHED_PAGES: u64 = 10_000;
@@ -34,6 +36,7 @@ pub struct App {
     pages: Cache<middleware::CachedPage>,
     assets: Arc<Assets>,
     secure_cookies: bool,
+    renderer: Option<Renderer>,
 }
 
 impl App {
@@ -45,7 +48,15 @@ impl App {
             assets: Arc::new(assets),
             db,
             secure_cookies,
+            renderer: None,
         })
+    }
+
+    /// Renders pages to HTML before sending them.
+    #[must_use]
+    pub fn with_renderer(mut self, renderer: Renderer) -> Self {
+        self.renderer = Some(renderer);
+        self
     }
 
     /// `dist` is the folder with the built frontend.

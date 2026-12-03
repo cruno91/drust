@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Link } from '@inertiajs/svelte';
+  import { formatDate } from '../lib/date';
   import type { NodeSummary } from '../lib/types';
 
   let { nodes }: { nodes: NodeSummary[] } = $props();
@@ -11,7 +12,7 @@
 {#each nodes as node (node.id)}
   <article class="teaser">
     <h2><Link href={node.url}>{node.title}</Link></h2>
-    <p class="muted">{new Date(node.created * 1000).toLocaleDateString()}</p>
+    <p class="muted">{formatDate(node.created)}</p>
   </article>
 {:else}
   <p class="muted">Nothing has been published yet.</p>

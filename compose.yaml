@@ -21,5 +21,15 @@ services:
     volumes:
       - ./frontend:/app
 
+  # Renders pages to HTML for visitors who are not logged in.
+  ssr:
+    image: node:24
+    profiles: [ssr]
+    command: node /app/ssr.js
+    ports:
+      - "127.0.0.1:13714:13714"
+    volumes:
+      - ./frontend/dist/ssr:/app:ro
+
 volumes:
   db:

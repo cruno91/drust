@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Link, router } from '@inertiajs/svelte';
+  import { formatDate } from '../lib/date';
   import FieldValues from '../lib/FieldValues.svelte';
   import type { FieldValue, NodeSummary } from '../lib/types';
 
@@ -23,7 +24,7 @@
 <article>
   <h1>{node.title}</h1>
   <p class="muted">
-    {new Date(node.created * 1000).toLocaleDateString()}
+    {formatDate(node.created)}
     {#if !node.published}<strong>Unpublished</strong>{/if}
   </p>
   {#each fields as field}
