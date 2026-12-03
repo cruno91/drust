@@ -6,6 +6,8 @@ use crate::{ContentType, Node};
 pub const ACCESS_CONTENT: PermissionId = PermissionId::new("access content");
 pub const ADMINISTER_CONTENT_TYPES: PermissionId = PermissionId::new("administer content types");
 const BYPASS: PermissionId = PermissionId::new("bypass node access");
+const VIEW_REVISIONS: PermissionId = PermissionId::new("view all revisions");
+const REVERT_REVISIONS: PermissionId = PermissionId::new("revert all revisions");
 const VIEW_OWN_UNPUBLISHED: PermissionId = PermissionId::new("view own unpublished content");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -13,6 +15,10 @@ pub enum Operation {
     View,
     Update,
     Delete,
+    /// See the list of earlier versions. Each one also needs `View`.
+    ViewHistory,
+    /// Go back to an earlier version.
+    Restore,
 }
 
 impl Node {
@@ -43,6 +49,12 @@ impl Node {
                 .or(self.change_access("edit", account, permissions)),
             Operation::Update => self.change_access("edit", account, permissions),
             Operation::Delete => self.change_access("delete", account, permissions),
+            Operation::ViewHistory => self
+                .access(Operation::View, account, permissions)
+                .and(permissions.check(&VIEW_REVISIONS)),
+            Operation::Restore => self
+                .access(Operation::Update, account, permissions)
+                .and(permissions.check(&REVERT_REVISIONS)),
         };
         can_access.and(access).with_cache(node)
     }
@@ -94,6 +106,12 @@ pub fn permissions(types: &[ContentType]) -> Vec<Permission> {
         define(
             VIEW_OWN_UNPUBLISHED,
             "View own unpublished content".into(),
+            false,
+        ),
+        define(VIEW_REVISIONS, "View content history".into(), false),
+        define(
+            REVERT_REVISIONS,
+            "Restore earlier versions of content".into(),
             false,
         ),
         define(

@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use rustpal_auth::{
-    Account, AccountPermissions, PermissionId, PermissionRegistry, Role, RoleId, Roles, UserId,
+    Account, AccountPermissions, PermissionId, PermissionRegistry, Role, RoleId, Roles, User,
+    UserId,
 };
 use rustpal_cache::{Cache, Snapshot};
 use rustpal_core::{CacheMetadata, Entity, EventListener, FieldValue};
@@ -268,4 +269,50 @@ async fn unsafe_changes_to_content_types_are_refused(db: PgPool) {
     content.update_type(&article(), &renamed).await.unwrap();
     let outdated = content.update_type(&article(), &article()).await;
     assert!(matches!(outdated, Err(Error::Conflict)));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn history_keeps_every_version_of_one_node(db: PgPool) {
+    let content = content(&db).await;
+    let ada = User::create(&db, "ada", "correct horse", &[])
+        .await
+        .unwrap();
+    let other = content.save(draft("Other"), None).await.unwrap();
+    let id = content.save(draft("First"), Some(ada)).await.unwrap();
+    let mut node = content.load(id).await.unwrap().unwrap();
+    node.title = "Second".into();
+    content.save(node, None).await.unwrap();
+
+    let node = content.load(id).await.unwrap().unwrap();
+    let history = content.history(&node).await.unwrap();
+    let titles: Vec<_> = history
+        .iter()
+        .map(|revision| revision.node.title.as_str())
+        .collect();
+    assert_eq!(titles, ["Second", "First"]);
+    assert_eq!(history[0].node, node);
+    assert_eq!(history[1].author.as_deref(), Some("ada"));
+
+    // A revision can only be reached through its own node.
+    let other = content.load(other).await.unwrap().unwrap();
+    assert_eq!(content.revision(&other, history[1].id).await.unwrap(), None);
+}
+
+#[test]
+fn history_has_its_own_permissions() {
+    use Operation::{Restore, Update, ViewHistory};
+    let me = Account::user(UserId(1), []);
+    let mut node = Node::new("article", None);
+    node.published = true;
+    let check = |operation, granted: &[&'static str]| {
+        node.access(operation, &me, &allowed(granted)).is_allowed()
+    };
+    let edit = ["access content", "edit any article content"];
+    assert!(check(Update, &edit) && !check(ViewHistory, &edit) && !check(Restore, &edit));
+    assert!(check(
+        ViewHistory,
+        &["access content", "view all revisions"]
+    ));
+    assert!(!check(Restore, &["access content", "revert all revisions"]));
+    assert!(check(Restore, &[edit[0], edit[1], "revert all revisions"]));
 }

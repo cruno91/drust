@@ -9,6 +9,7 @@ use axum::{
 use rustpal_core::{Access, CacheMetadata, EntityId, Renderable};
 use rustpal_entity::{
     ACCESS_CONTENT, ContentType, Error as EntityError, Fields, NODE_LIST_TAG, Node, Operation,
+    Revision,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -72,6 +73,7 @@ struct NodePage {
     view: Access,
     update: Access,
     delete: Access,
+    history: Access,
 }
 
 impl Renderable for NodePage {
@@ -84,27 +86,23 @@ impl Renderable for NodePage {
             "fields": self.fields,
             "canEdit": self.update.is_allowed(),
             "canDelete": self.delete.is_allowed(),
+            "canViewHistory": self.history.is_allowed(),
         }))
     }
     fn cache_metadata(&self) -> CacheMetadata {
-        let [view, update, delete] =
-            [&self.view, &self.update, &self.delete].map(|access| access.cache.clone());
-        view.merge(update)
-            .merge(delete)
+        [&self.view, &self.update, &self.delete, &self.history]
+            .into_iter()
+            .fold(CacheMetadata::default(), |cache, access| {
+                cache.merge(access.cache.clone())
+            })
             .with_tag(self.type_tag.as_str())
     }
 }
 
-async fn show_node(app: &App, visitor: &Visitor, mut node: Node) -> Result<Response> {
-    let access = |operation| node.access(operation, &visitor.account, &visitor.permissions);
-    let [view, update, delete] =
-        [Operation::View, Operation::Update, Operation::Delete].map(access);
-    if !view.is_allowed() {
-        return Err(Error::Denied);
-    }
-    let content_type = app.content.content_type(&node.content_type).await?;
-    app.content.fit(&content_type, &mut node.fields);
-    let fields = content_type
+/// The node's values, ready to show.
+fn field_props(app: &App, content_type: &ContentType, node: &mut Node) -> Vec<Value> {
+    app.content.fit(content_type, &mut node.fields);
+    content_type
         .fields
         .iter()
         .filter_map(|field| {
@@ -115,7 +113,23 @@ async fn show_node(app: &App, visitor: &Visitor, mut node: Node) -> Result<Respo
             let formatter = app.content.field_types.get(&field.field_type)?.formatter();
             Some(json!({ "label": field.label, "formatter": formatter, "values": values }))
         })
-        .collect();
+        .collect()
+}
+
+async fn show_node(app: &App, visitor: &Visitor, mut node: Node) -> Result<Response> {
+    let access = |operation| node.access(operation, &visitor.account, &visitor.permissions);
+    let [view, update, delete, history] = [
+        Operation::View,
+        Operation::Update,
+        Operation::Delete,
+        Operation::ViewHistory,
+    ]
+    .map(access);
+    if !view.is_allowed() {
+        return Err(Error::Denied);
+    }
+    let content_type = app.content.content_type(&node.content_type).await?;
+    let fields = field_props(app, &content_type, &mut node);
     visitor.show(&NodePage {
         node,
         type_tag: content_type.cache_tag(),
@@ -123,6 +137,7 @@ async fn show_node(app: &App, visitor: &Visitor, mut node: Node) -> Result<Respo
         view,
         update,
         delete,
+        history,
     })
 }
 
@@ -178,6 +193,14 @@ impl NodeForm {
     }
 }
 
+/// Where the form for a node is, and where it is sent.
+fn form_url(node: &Node) -> String {
+    match node.id {
+        Some(id) => format!("/node/{id}/edit"),
+        None => format!("/node/add/{}", node.content_type),
+    }
+}
+
 fn form_props(app: &App, content_type: &ContentType, node: &Node) -> Value {
     let fields: Vec<_> = content_type
         .fields
@@ -194,6 +217,7 @@ fn form_props(app: &App, content_type: &ContentType, node: &Node) -> Value {
         })
         .collect();
     json!({
+        "action": form_url(node),
         "type": { "label": content_type.label, "fields": fields },
         "node": {
             "id": node.id,
@@ -219,6 +243,10 @@ async fn save(app: &App, visitor: &Visitor, node: Node) -> Result<Response> {
         Err(error) => return Err(error.into()),
     };
     let content_type = app.content.content_type(&node.content_type).await?;
+    let visitor = Visitor {
+        url: form_url(&node),
+        ..visitor.clone()
+    };
     Ok(visitor.invalid("NodeForm", form_props(app, &content_type, &node), &errors))
 }
 
@@ -325,4 +353,95 @@ pub(crate) async fn delete(
     let node = load_for(&app, &visitor, id, Operation::Delete).await?;
     app.content.delete(&node).await?;
     Ok(Redirect::to("/"))
+}
+
+fn revision_props(revision: &Revision, current: &Node) -> Value {
+    json!({
+        "id": revision.id,
+        "title": revision.node.title,
+        "published": revision.node.published,
+        "author": revision.author,
+        "created": revision.created,
+        "isCurrent": current.revision == Some(revision.id),
+    })
+}
+
+pub(crate) async fn history(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+    Path(id): Path<i64>,
+) -> Result<Response> {
+    let node = load_for(&app, &visitor, id, Operation::ViewHistory).await?;
+    let revisions: Vec<_> = app
+        .content
+        .history(&node)
+        .await?
+        .iter()
+        .filter(|revision| can_view(&visitor, &revision.node))
+        .map(|revision| revision_props(revision, &node))
+        .collect();
+    Ok(visitor.page(
+        "History",
+        json!({ "node": summary(&node), "revisions": revisions }),
+    ))
+}
+
+/// An earlier version can be a draft that not everyone may see.
+fn can_view(visitor: &Visitor, node: &Node) -> bool {
+    node.access(Operation::View, &visitor.account, &visitor.permissions)
+        .is_allowed()
+}
+
+async fn load_revision(
+    app: &App,
+    visitor: &Visitor,
+    node: &Node,
+    revision: i64,
+) -> Result<Revision> {
+    let revision = app
+        .content
+        .revision(node, revision)
+        .await?
+        .ok_or(Error::NotFound)?;
+    if can_view(visitor, &revision.node) {
+        Ok(revision)
+    } else {
+        Err(Error::Denied)
+    }
+}
+
+pub(crate) async fn show_revision(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+    Path((id, revision)): Path<(i64, i64)>,
+) -> Result<Response> {
+    let node = load_for(&app, &visitor, id, Operation::ViewHistory).await?;
+    let mut revision = load_revision(&app, &visitor, &node, revision).await?;
+    let content_type = app.content.content_type(&node.content_type).await?;
+    let can_restore = node
+        .access(Operation::Restore, &visitor.account, &visitor.permissions)
+        .is_allowed();
+    let props = json!({
+        "node": summary(&node),
+        "fields": field_props(&app, &content_type, &mut revision.node),
+        "revision": revision_props(&revision, &node),
+        "canRestore": can_restore,
+    });
+    Ok(visitor.page("Revision", props))
+}
+
+/// Brings back the title and fields. The path, and whether the node is
+/// published, stay as they are now.
+pub(crate) async fn restore(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+    Path((id, revision)): Path<(i64, i64)>,
+) -> Result<Response> {
+    let mut node = load_for(&app, &visitor, id, Operation::Restore).await?;
+    let revision = load_revision(&app, &visitor, &node, revision).await?;
+    let content_type = app.content.content_type(&node.content_type).await?;
+    node.title = revision.node.title;
+    node.fields = revision.node.fields;
+    app.content.fit(&content_type, &mut node.fields);
+    save(&app, &visitor, node).await
 }

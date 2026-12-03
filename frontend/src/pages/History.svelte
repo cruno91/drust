@@ -1,0 +1,34 @@
+<script lang="ts">
+  import { Link } from '@inertiajs/svelte';
+  import type { NodeSummary, RevisionSummary } from '../lib/types';
+
+  let { node, revisions }: { node: NodeSummary; revisions: RevisionSummary[] } = $props();
+</script>
+
+<svelte:head><title>History of {node.title} | Rustpal</title></svelte:head>
+
+<p><Link href={node.url}>{node.title}</Link></p>
+<h1>History</h1>
+<div class="scroll">
+  <table>
+    <thead><tr><th>Saved</th><th>By</th><th>Title</th><th>Status</th></tr></thead>
+    <tbody>
+      {#each revisions as revision (revision.id)}
+        <tr>
+          <td>
+            <Link href={`/node/${node.id}/history/${revision.id}`}>
+              {new Date(revision.created * 1000).toLocaleString()}
+            </Link>
+          </td>
+          <td>{revision.author ?? 'Unknown'}</td>
+          <td>{revision.title}</td>
+          <td>
+            {revision.published ? 'Published' : 'Unpublished'}{revision.isCurrent
+              ? ', current version'
+              : ''}
+          </td>
+        </tr>
+      {/each}
+    </tbody>
+  </table>
+</div>

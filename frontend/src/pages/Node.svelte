@@ -1,16 +1,17 @@
 <script lang="ts">
   import { Link, router } from '@inertiajs/svelte';
   import { formatDate } from '../lib/date';
-  import FieldValues from '../lib/FieldValues.svelte';
-  import type { FieldValue, NodeSummary } from '../lib/types';
+  import Fields from '../lib/Fields.svelte';
+  import type { NodeSummary, ShownField } from '../lib/types';
 
   interface Props {
     node: NodeSummary;
-    fields: { label: string; formatter: string; values: FieldValue[] }[];
+    fields: ShownField[];
     canEdit: boolean;
     canDelete: boolean;
+    canViewHistory: boolean;
   }
-  let { node, fields, canEdit, canDelete }: Props = $props();
+  let { node, fields, canEdit, canDelete, canViewHistory }: Props = $props();
 
   function remove() {
     if (confirm(`Delete “${node.title}”? This cannot be undone.`)) {
@@ -27,16 +28,12 @@
     {formatDate(node.created)}
     {#if !node.published}<strong>Unpublished</strong>{/if}
   </p>
-  {#each fields as field}
-    <section>
-      {#if field.formatter !== 'Paragraphs'}<h2 class="label">{field.label}</h2>{/if}
-      <FieldValues formatter={field.formatter} values={field.values} />
-    </section>
-  {/each}
+  <Fields {fields} />
 </article>
-{#if canEdit || canDelete}
+{#if canEdit || canDelete || canViewHistory}
   <div class="row">
     {#if canEdit}<Link href={`/node/${node.id}/edit`} class="button">Edit</Link>{/if}
+    {#if canViewHistory}<Link href={`/node/${node.id}/history`}>History</Link>{/if}
     {#if canDelete}<button class="danger" onclick={remove}>Delete</button>{/if}
   </div>
 {/if}

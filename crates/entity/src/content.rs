@@ -13,6 +13,18 @@ const TYPE_PREFIX: &str = "content_type.";
 /// Sent before a node is validated and saved. Listeners may change the node.
 pub struct NodePresave(pub Node);
 
+/// A version of a node.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Revision {
+    pub id: i64,
+    /// Name of whoever saved it, unless their account was deleted.
+    pub author: Option<String>,
+    /// Unix time it was saved.
+    pub created: i64,
+    /// The node as it was.
+    pub node: Node,
+}
+
 /// Loads and saves content.
 pub struct Content {
     db: PgPool,
@@ -174,6 +186,46 @@ impl Content {
             created: Some(row.created),
         });
         Ok(nodes.collect())
+    }
+
+    /// The node's latest versions, newest first.
+    pub async fn history(&self, node: &Node) -> Result<Vec<Revision>> {
+        self.revisions(node, None).await
+    }
+
+    pub async fn revision(&self, node: &Node, id: i64) -> Result<Option<Revision>> {
+        Ok(self.revisions(node, Some(id)).await?.pop())
+    }
+
+    async fn revisions(&self, node: &Node, id: Option<i64>) -> Result<Vec<Revision>> {
+        let rows = sqlx::query!(
+            r#"SELECT revision.id, title, published, fields AS "fields: Json<Fields>",
+                users.name AS "author?",
+                extract(epoch FROM revision.created_at)::bigint AS "created!"
+            FROM revision
+            JOIN revision_translation ON revision_id = revision.id AND langcode = $1
+            LEFT JOIN users ON users.id = author_id
+            WHERE entity_id = $2 AND ($3::bigint IS NULL OR revision.id = $3)
+            ORDER BY revision.id DESC LIMIT 100"#,
+            LANGCODE,
+            node.id.map(|id| id.0),
+            id
+        )
+        .fetch_all(&self.db)
+        .await?;
+        let revisions = rows.into_iter().map(|row| Revision {
+            id: row.id,
+            author: row.author,
+            created: row.created,
+            node: Node {
+                revision: Some(row.id),
+                title: row.title,
+                published: row.published,
+                fields: row.fields.0,
+                ..node.clone()
+            },
+        });
+        Ok(revisions.collect())
     }
 
     /// Saves the node as a new revision and returns its ID.

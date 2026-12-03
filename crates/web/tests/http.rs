@@ -430,3 +430,45 @@ async fn changing_a_content_type_updates_cached_pages(db: PgPool) {
     let outdated = admin.post(url, body).await;
     assert!(outdated.props()["errors"]["form"].is_string());
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn earlier_versions_can_be_seen_and_restored(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    let mut draft = article("Secret draft", None);
+    draft["published"] = json!(false);
+    admin.post("/node/add/article", draft).await;
+    let id = admin.get("/hello").await.props()["node"]["id"].to_string();
+    let edit = format!("/node/{id}/edit");
+    let revision = admin.get(&edit).await.props()["node"]["revision"].as_i64();
+    admin.post(&edit, article("Public", revision)).await;
+
+    let history = format!("/node/{id}/history");
+    let revisions = admin.get(&history).await.props()["revisions"].take();
+    assert_eq!(revisions[0]["isCurrent"], true);
+    assert_eq!(revisions[1]["title"], "Secret draft");
+    let old = format!("{history}/{}", revisions[1]["id"]);
+
+    // With access to the history, visitors still cannot see the draft.
+    assert_eq!(visitor.get(&history).await.status, StatusCode::FORBIDDEN);
+    let grant = json!({ "role": "anonymous", "permission": "view all revisions", "granted": true });
+    admin.post("/admin/permissions", grant).await;
+    let seen = visitor.get(&history).await.props()["revisions"].take();
+    assert_eq!(seen.as_array().unwrap().len(), 1);
+    assert_eq!(visitor.get(&old).await.status, StatusCode::FORBIDDEN);
+    let restore = format!("{old}/restore");
+    assert_eq!(
+        visitor.post(&restore, json!({})).await.status,
+        StatusCode::FORBIDDEN
+    );
+
+    assert_eq!(
+        admin.post(&restore, json!({})).await.location.as_deref(),
+        Some("/hello")
+    );
+    // Restoring the draft's text does not unpublish the page.
+    assert_eq!(
+        visitor.get("/hello").await.props()["node"]["title"],
+        "Secret draft"
+    );
+}

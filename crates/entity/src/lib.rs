@@ -8,7 +8,7 @@ mod field_types;
 mod node;
 
 pub use access::{ACCESS_CONTENT, ADMINISTER_CONTENT_TYPES, Operation, permissions};
-pub use content::{Content, NodePresave};
+pub use content::{Content, NodePresave, Revision};
 pub use content_type::{ContentType, FieldDefinition};
 pub use error::{Error, Result};
 pub use node::{Fields, NODE_LIST_TAG, Node};

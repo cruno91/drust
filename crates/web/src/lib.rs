@@ -80,6 +80,9 @@ impl App {
             .route("/node/{id}", get(node::show))
             .route("/node/{id}/edit", get(node::edit).post(node::update))
             .route("/node/{id}/delete", post(node::delete))
+            .route("/node/{id}/history", get(node::history))
+            .route("/node/{id}/history/{revision}", get(node::show_revision))
+            .route("/node/{id}/history/{revision}/restore", post(node::restore))
             .route("/admin/content", get(admin::content))
             .route("/admin/types", get(admin::types).post(admin::create_type))
             .route(

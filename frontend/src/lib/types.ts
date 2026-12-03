@@ -3,6 +3,21 @@ export type FieldValue =
   | { type: 'int' | 'float' | 'ref'; value: number | null }
   | { type: 'bool'; value: boolean };
 
+export interface ShownField {
+  label: string;
+  formatter: string;
+  values: FieldValue[];
+}
+
+export interface RevisionSummary {
+  id: number;
+  title: string;
+  published: boolean;
+  author: string | null;
+  created: number;
+  isCurrent: boolean;
+}
+
 export interface NodeSummary {
   id: number;
   title: string;

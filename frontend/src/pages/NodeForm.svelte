@@ -6,6 +6,7 @@
   import type { Errors, FieldValue, FormField } from '../lib/types';
 
   interface Props {
+    action: string;
     type: { label: string; fields: FormField[] };
     node: {
       id: number | null;
@@ -17,7 +18,7 @@
     };
     errors: Errors;
   }
-  let { type, node, errors }: Props = $props();
+  let { action, type, node, errors }: Props = $props();
 
   const empty = (field: FormField): FieldValue[] => {
     if (field.multiple) return [];
@@ -51,7 +52,7 @@
       ]),
     );
     // A copy, because the request cannot contain Svelte's reactive objects.
-    router.post(location.pathname, $state.snapshot({ ...form, fields }), {
+    router.post(action, $state.snapshot({ ...form, fields }), {
       onStart: () => (saving = true),
       onFinish: () => (saving = false),
     });
