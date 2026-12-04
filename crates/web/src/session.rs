@@ -48,7 +48,7 @@ pub(crate) async fn form(Extension(visitor): Extension<Visitor>) -> Response {
 }
 
 /// Where the visitor is connecting from.
-fn client_address(app: &App, headers: &HeaderMap, peer: SocketAddr) -> IpAddr {
+pub(crate) fn client_address(app: &App, headers: &HeaderMap, peer: SocketAddr) -> IpAddr {
     let forwarded = || {
         // Only the last address was added by our own proxy.
         let addresses = headers

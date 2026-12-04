@@ -58,9 +58,11 @@ pub(crate) async fn clear(db: &PgPool, name: &str, address: IpAddr) -> Result<()
     Ok(())
 }
 
+/// Who counts as one when limiting what someone can do.
+///
 /// One customer usually controls a whole /64 of IPv6 addresses, so those count
 /// as one.
-fn network(address: IpAddr) -> String {
+pub fn network(address: IpAddr) -> String {
     match address.to_canonical() {
         IpAddr::V4(address) => address.to_string(),
         IpAddr::V6(address) => {

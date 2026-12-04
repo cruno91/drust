@@ -1,0 +1,30 @@
+[package]
+name = "rustpal-api"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum.workspace = true
+moka.workspace = true
+rustpal-auth.workspace = true
+rustpal-core.workspace = true
+rustpal-entity.workspace = true
+rustpal-media.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+tower-http = { workspace = true, features = ["cors"] }
+tracing.workspace = true
+
+[dev-dependencies]
+image.workspace = true
+jsonschema.workspace = true
+object_store.workspace = true
+rustpal-db.workspace = true
+tokio.workspace = true
+tower.workspace = true
+
+[lints]
+workspace = true

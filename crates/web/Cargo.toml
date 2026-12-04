@@ -15,6 +15,7 @@ axum.workspace = true
 dotenvy.workspace = true
 object_store.workspace = true
 reqwest.workspace = true
+rustpal-api.workspace = true
 rustpal-auth.workspace = true
 rustpal-cache.workspace = true
 rustpal-core.workspace = true

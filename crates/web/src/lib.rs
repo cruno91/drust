@@ -23,6 +23,7 @@ use axum::{
     routing::{get, post},
 };
 use object_store::ObjectStore;
+use rustpal_api::Api;
 use rustpal_cache::Cache;
 use rustpal_entity::Content;
 use rustpal_layout::Layout;
@@ -95,6 +96,12 @@ impl App {
 
     /// `dist` is the folder with the built frontend.
     pub fn router(self, dist: &Path) -> Router {
+        let api = Api::new(self.db.clone(), self.content.clone(), self.media.clone())
+            .router()
+            .layer(from_fn_with_state(
+                self.clone(),
+                middleware::add_client_address,
+            ));
         Router::new()
             .route("/", get(node::home))
             .route("/user/login", get(session::form).post(session::log_in))
@@ -161,6 +168,7 @@ impl App {
             .layer(from_fn_with_state(self.clone(), middleware::identify))
             .layer(from_fn_with_state(self.clone(), middleware::cache_pages))
             .layer(from_fn_with_state(self.clone(), middleware::guard))
+            .nest_service(rustpal_api::BASE_PATH, api)
             .route("/files/{name}", get(media::file))
             .nest_service("/assets", ServeDir::new(dist.join("assets")))
             .layer(TraceLayer::new_for_http())

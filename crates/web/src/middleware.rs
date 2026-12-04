@@ -1,12 +1,13 @@
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, net::SocketAddr, sync::Arc};
 
 use axum::{
     body::{Body, Bytes, to_bytes},
-    extract::{Request, State},
+    extract::{ConnectInfo, Request, State},
     http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header},
     middleware::Next,
     response::{IntoResponse, Response},
 };
+use rustpal_api::ClientAddress;
 use rustpal_auth::{Account, Roles, User};
 use rustpal_cache::Snapshot;
 use rustpal_core::CacheMetadata;
@@ -16,7 +17,7 @@ use serde_json::json;
 use crate::{
     App, Result,
     error::Failure,
-    session::session_token,
+    session::{client_address, session_token},
     visitor::{INERTIA, PageData, Visitor, document},
 };
 
@@ -182,4 +183,16 @@ pub(crate) async fn identify(
     let status = response.status();
     let props = json!({ "status": status.as_u16(), "message": message });
     Ok(visitor.respond(status, "Error", props, &BTreeMap::new()))
+}
+
+/// Tells the API where requests come from.
+pub(crate) async fn add_client_address(
+    State(app): State<App>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    let address = client_address(&app, request.headers(), peer);
+    request.extensions_mut().insert(ClientAddress(address));
+    next.run(request).await
 }

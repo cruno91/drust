@@ -10,6 +10,7 @@ mod user;
 
 pub use account::{Account, AccountPermissions, UserId};
 pub use error::{Error, Result};
+pub use login_limit::network;
 pub use permission::{
     ADMINISTER_PERMISSIONS, ADMINISTER_USERS, Permission, PermissionId, PermissionRegistry,
     permissions,

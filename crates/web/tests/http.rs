@@ -1147,3 +1147,18 @@ async fn notes_and_the_review_list_are_for_the_team(db: PgPool) {
     let member = visitor.log_in("member").await;
     assert!(!member.get("/hello").await.body.contains("Dates are right"));
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn the_api_ignores_login_cookies(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    admin
+        .post("/node/add/article", article("First", None))
+        .await;
+    let list = html(&visitor, "/api/v1/content/article").await;
+    assert!(list.body.contains("First"));
+    assert_eq!(
+        html(&admin, "/api/v1/media").await.status,
+        StatusCode::UNAUTHORIZED
+    );
+}
