@@ -47,13 +47,13 @@ impl Roles {
             .await?;
         let mut roles = Self::load(&mut tx).await?;
         let value = change(&mut roles)?;
-        roles.save(&mut tx).await?;
-        rustpal_cache::invalidate(&mut tx, &[ROLES_TAG.to_owned()]).await?;
+        roles.store(&mut tx).await?;
         tx.commit().await?;
         Ok(value)
     }
 
-    async fn save(&self, db: &mut PgConnection) -> Result<()> {
+    /// Replaces the stored roles, as part of a larger change.
+    pub async fn store(&self, db: &mut PgConnection) -> Result<()> {
         let mut ids = Vec::new();
         let mut labels = Vec::new();
         let mut admins = Vec::new();
@@ -94,8 +94,9 @@ impl Roles {
             &permission_roles,
             &permissions
         )
-        .execute(db)
+        .execute(&mut *db)
         .await?;
+        rustpal_cache::invalidate(db, &[ROLES_TAG.to_owned()]).await?;
         Ok(())
     }
 }

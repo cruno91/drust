@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use rustpal_core::{FieldType, PluginRegistry};
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, Node, Result, field_types::TERM};
+use crate::{Error, Node, Result, Vocabulary, field_types::TERM};
 
 /// A kind of node, and the fields it has.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,7 +46,7 @@ impl ContentType {
     }
 
     /// Stored values depend on a field's type, so that has to stay the same.
-    pub(crate) fn validate_change(&self, changed: &Self) -> Result<()> {
+    pub fn check_change(&self, changed: &Self) -> Result<()> {
         let mut errors = BTreeMap::new();
         if changed.id != self.id {
             errors.insert("id".into(), "The ID cannot be changed.".into());
@@ -69,7 +69,12 @@ impl ContentType {
         }
     }
 
-    pub(crate) fn validate(&self, field_types: &PluginRegistry<dyn FieldType>) -> Result<()> {
+    /// Checks the content type against what it can use.
+    pub fn check(
+        &self,
+        field_types: &PluginRegistry<dyn FieldType>,
+        vocabularies: &[Vocabulary],
+    ) -> Result<()> {
         let mut errors = BTreeMap::new();
         if let Some(error) = id_error(&self.id) {
             errors.insert("id".into(), error.into());
@@ -89,6 +94,10 @@ impl ContentType {
             }
             if field.label.trim().is_empty() {
                 error("label", "Enter a label.");
+            }
+            let exists = |id| vocabularies.iter().any(|vocabulary| vocabulary.id == id);
+            if field.field_type == TERM && !field.term_vocabulary().is_some_and(exists) {
+                error("vocabulary", "Choose a vocabulary.");
             }
             if field_types.get(&field.field_type).is_none() {
                 error("field_type", "Choose a field type.");

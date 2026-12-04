@@ -1,9 +1,16 @@
 use std::collections::BTreeMap;
 
-use rustpal_auth::{AccountPermissions, PermissionId};
-use rustpal_core::{Access, CacheMetadata, EntityId, FieldValue};
-use rustpal_entity::{ACCESS_CONTENT, Content, Error, FieldDefinition, Result, Term};
+use rustpal_auth::{AccountPermissions, PermissionId, PermissionRegistry};
+use rustpal_core::{Access, CacheMetadata, EntityId, FieldType, FieldValue, PluginRegistry};
+use rustpal_entity::{ACCESS_CONTENT, ContentType, FieldDefinition, Term, id_error, path_error};
 use serde::{Deserialize, Serialize};
+
+/// What views can use.
+pub struct Known<'a> {
+    pub field_types: &'a PluginRegistry<dyn FieldType>,
+    pub types: &'a [ContentType],
+    pub terms: &'a [EntityId],
+}
 
 /// A list of published content at its own path.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -97,51 +104,53 @@ impl View {
         })
     }
 
+    /// The terms it filters by.
+    pub fn terms(&self) -> impl Iterator<Item = EntityId> {
+        self.filters.iter().filter_map(|filter| match filter {
+            Filter::Tagged { term } => Some(*term),
+            _ => None,
+        })
+    }
+
     /// The tags to invalidate when the view, or a term it uses, changes.
     pub fn cache_tags(&self) -> impl Iterator<Item = String> {
-        let terms = self.filters.iter().filter_map(|filter| match filter {
-            Filter::Tagged { term } => Some(format!("term:{term}")),
-            _ => None,
-        });
+        let terms = self.terms().map(|term| format!("term:{term}"));
         terms.chain([format!("view:{}", self.id)])
     }
 
-    /// Checks what the view lists, by form field.
-    pub(crate) async fn query_errors(&self, content: &Content) -> Result<BTreeMap<String, String>> {
+    /// What is wrong with what the view lists, by form field.
+    pub fn query_errors(&self, known: &Known<'_>) -> BTreeMap<String, String> {
         let mut errors = BTreeMap::new();
-        let fields = match &self.content_type {
-            Some(id) => match content.content_type(id).await {
-                Ok(content_type) => content_type.fields,
-                Err(Error::UnknownType(_)) => {
-                    errors.insert("content_type".into(), "Choose a content type.".into());
-                    vec![]
-                }
-                Err(error) => return Err(error),
-            },
-            None => vec![],
-        };
+        let content_type = known
+            .types
+            .iter()
+            .find(|kind| Some(&kind.id) == self.content_type.as_ref());
+        if self.content_type.is_some() && content_type.is_none() {
+            errors.insert("content_type".into(), "Choose a content type.".into());
+        }
+        let fields = content_type
+            .map(|kind| kind.fields.as_slice())
+            .unwrap_or_default();
         for (index, filter) in self.filters.iter().enumerate() {
             let error = match filter {
-                Filter::Tagged { term } => match content.term(*term).await {
-                    Ok(_) => None,
-                    Err(Error::NotFound) => Some("Choose a term."),
-                    Err(error) => return Err(error),
-                },
+                Filter::Tagged { term } => {
+                    (!known.terms.contains(term)).then_some("Choose a term.")
+                }
                 Filter::TitleContains { text } => blank_error(text),
                 Filter::Contains { field, text } => {
-                    field_error(&fields, field, &["text", "long_text"]).or(blank_error(text))
+                    field_error(fields, field, &["text", "long_text"]).or(blank_error(text))
                 }
                 Filter::Equals { field, value } => {
                     let fits = fields
                         .iter()
                         .find(|definition| definition.name == *field)
-                        .and_then(|definition| content.field_types.get(&definition.field_type))
+                        .and_then(|definition| known.field_types.get(&definition.field_type))
                         .is_some_and(|field_type| field_type.validate(value).is_ok());
-                    field_error(&fields, field, &["text", "integer", "boolean"])
+                    field_error(fields, field, &["text", "integer", "boolean"])
                         .or((!fits || value.is_blank()).then_some("Enter a value."))
                 }
                 Filter::AtLeast { field, .. } | Filter::AtMost { field, .. } => {
-                    field_error(&fields, field, &["integer"])
+                    field_error(fields, field, &["integer"])
                 }
             };
             if let Some(error) = error {
@@ -149,14 +158,37 @@ impl View {
             }
         }
         if let SortBy::Field(field) = &self.sort.by
-            && let Some(error) = field_error(&fields, field, &["text", "integer", "boolean"])
+            && let Some(error) = field_error(fields, field, &["text", "integer", "boolean"])
         {
             errors.insert("sort".into(), error.into());
         }
         if !(1..=100).contains(&self.page_size) {
             errors.insert("page_size".into(), "Enter a number from 1 to 100.".into());
         }
-        Ok(errors)
+        errors
+    }
+
+    /// What is wrong with the view, by form field.
+    pub fn errors(
+        &self,
+        known: &Known<'_>,
+        permissions: &PermissionRegistry,
+    ) -> BTreeMap<String, String> {
+        let mut errors = self.query_errors(known);
+        if let Some(error) = id_error(&self.id) {
+            errors.insert("id".into(), error.into());
+        }
+        if self.label.trim().is_empty() {
+            errors.insert("label".into(), "Enter a name.".into());
+        }
+        if let Some(error) = path_error(&self.path) {
+            errors.insert("path".into(), error.into());
+        }
+        let exists = |id: &String| permissions.contains(&PermissionId::from(id.clone()));
+        if !self.permission.as_ref().is_none_or(exists) {
+            errors.insert("permission".into(), "Choose a permission.".into());
+        }
+        errors
     }
 }
 

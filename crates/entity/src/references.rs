@@ -60,7 +60,7 @@ pub fn referenced_ids(fields: &Fields) -> Vec<EntityId> {
 }
 
 /// Records what content refers to: one node, or every node of the type.
-pub(crate) async fn index_references(
+pub async fn index_references(
     db: &mut PgConnection,
     content_type: &ContentType,
     node: Option<i64>,

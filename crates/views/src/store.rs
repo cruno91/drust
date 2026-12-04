@@ -2,10 +2,10 @@ use std::sync::Arc;
 
 use rustpal_auth::{Permission, PermissionId, PermissionRegistry};
 use rustpal_cache::invalidate;
-use rustpal_entity::{Content, Error, Result, config, id_error, path_error};
+use rustpal_entity::{Content, Error, Result, config};
 use sqlx::PgPool;
 
-use crate::View;
+use crate::{Known, View};
 
 pub const ADMINISTER_VIEWS: PermissionId = PermissionId::new("administer views");
 
@@ -51,9 +51,22 @@ impl Views {
         self.get(&id).await
     }
 
+    /// Loads what the view can use, and passes it to `check`.
+    async fn with_known<T>(&self, view: &View, check: impl FnOnce(&Known<'_>) -> T) -> Result<T> {
+        let terms: Vec<_> = view.terms().map(|term| term.0).collect();
+        let terms = self.content.terms_by_id(&terms).await?;
+        Ok(check(&Known {
+            field_types: &self.content.field_types,
+            types: &self.content.types().await?,
+            terms: &terms.iter().map(|term| term.id).collect::<Vec<_>>(),
+        }))
+    }
+
     /// Checks what an unfinished view lists, so that it can be previewed.
     pub async fn check_query(&self, view: &View) -> Result<()> {
-        let errors = view.query_errors(&self.content).await?;
+        let errors = self
+            .with_known(view, |known| view.query_errors(known))
+            .await?;
         if errors.is_empty() {
             Ok(())
         } else {
@@ -68,21 +81,11 @@ impl Views {
         view: &View,
         permissions: &PermissionRegistry,
     ) -> Result<()> {
-        let mut errors = view.query_errors(&self.content).await?;
-        if let Some(error) = id_error(&view.id) {
-            errors.insert("id".into(), error.into());
-        } else if original.is_some_and(|original| original.id != view.id) {
+        let mut errors = self
+            .with_known(view, |known| view.errors(known, permissions))
+            .await?;
+        if original.is_some_and(|original| original.id != view.id) {
             errors.insert("id".into(), "The ID cannot be changed.".into());
-        }
-        if view.label.trim().is_empty() {
-            errors.insert("label".into(), "Enter a name.".into());
-        }
-        if let Some(error) = path_error(&view.path) {
-            errors.insert("path".into(), error.into());
-        }
-        let known = |id: &String| permissions.contains(&PermissionId::from(id.clone()));
-        if !view.permission.as_ref().is_none_or(known) {
-            errors.insert("permission".into(), "Choose a permission.".into());
         }
         if !errors.is_empty() {
             return Err(Error::Invalid(errors));

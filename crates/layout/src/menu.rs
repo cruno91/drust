@@ -5,7 +5,7 @@ use rustpal_core::CacheMetadata;
 use rustpal_entity::{Error, Result, config, id_error};
 use serde::{Deserialize, Serialize};
 
-use crate::{Layout, Link, LinkTarget, Viewer, link::Targets};
+use crate::{Known, Layout, Link, LinkTarget, Viewer};
 
 const PREFIX: &str = "menu.";
 
@@ -35,7 +35,8 @@ impl Menu {
         links.map(|link| &link.target).collect()
     }
 
-    fn errors(&self, targets: &Targets) -> BTreeMap<String, String> {
+    /// What is wrong with the menu, by form field.
+    pub fn errors(&self, known: &Known) -> BTreeMap<String, String> {
         let mut errors = BTreeMap::new();
         if let Some(error) = id_error(&self.id) {
             errors.insert("id".into(), error.into());
@@ -47,7 +48,7 @@ impl Menu {
             if link.label.trim().is_empty() {
                 errors.insert(format!("{path}.label"), "Enter a label.".into());
             }
-            if let Some(error) = targets.error(&link.target) {
+            if let Some(error) = link.target.error(known) {
                 errors.insert(format!("{path}.target"), error.into());
             }
         };
@@ -83,7 +84,7 @@ impl Layout {
 
     /// Creates a menu, or changes `original`: the version that was edited.
     pub async fn save_menu(&self, original: Option<&Menu>, menu: &Menu) -> Result<()> {
-        let mut errors = menu.errors(&self.load_targets(&menu.targets()).await?);
+        let mut errors = menu.errors(&self.known(&menu.targets()).await?);
         if original.is_some_and(|original| original.id != menu.id) {
             errors.insert("id".into(), "The ID cannot be changed.".into());
         }

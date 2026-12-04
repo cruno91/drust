@@ -25,14 +25,61 @@ pub struct Link {
 }
 
 /// What a set of links leads to, as far as it exists.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct Targets {
     nodes: Vec<Node>,
     terms: Vec<Term>,
     views: Vec<View>,
 }
 
+/// What menus, blocks and settings can use, by ID.
+#[derive(Debug, Default)]
+pub struct Known {
+    pub nodes: Vec<EntityId>,
+    pub terms: Vec<EntityId>,
+    pub views: Vec<String>,
+    pub menus: Vec<String>,
+}
+
+impl LinkTarget {
+    /// What is wrong with a link, if anything.
+    pub(crate) fn error(&self, known: &Known) -> Option<&'static str> {
+        let works = match self {
+            Self::Node(id) => known.nodes.contains(id),
+            Self::Term(id) => known.terms.contains(id),
+            Self::View(id) => known.views.contains(id),
+            Self::Url(url) => {
+                let help = "Enter a path such as /about, or an address starting with https://.";
+                return (!is_safe_url(url)).then_some(help);
+            }
+        };
+        (!works).then_some("Choose where the link leads.")
+    }
+}
+
 impl Layout {
+    /// Everything that the links, and blocks, can use.
+    pub(crate) async fn known(&self, links: &[&LinkTarget]) -> Result<Known> {
+        let targets = self.load_targets(links).await?;
+        Ok(Known {
+            nodes: targets.nodes.iter().filter_map(|node| node.id).collect(),
+            terms: targets.terms.iter().map(|term| term.id).collect(),
+            views: self
+                .views
+                .list()
+                .await?
+                .into_iter()
+                .map(|view| view.id)
+                .collect(),
+            menus: self
+                .menus()
+                .await?
+                .into_iter()
+                .map(|menu| menu.id)
+                .collect(),
+        })
+    }
+
     pub(crate) async fn load_targets(&self, links: &[&LinkTarget]) -> Result<Targets> {
         let mut nodes = Vec::new();
         let mut terms = Vec::new();
@@ -60,20 +107,6 @@ impl Layout {
 }
 
 impl Targets {
-    /// What is wrong with a link, if anything.
-    pub(crate) fn error(&self, link: &LinkTarget) -> Option<&'static str> {
-        let works = match link {
-            LinkTarget::Node(id) => self.nodes.iter().any(|node| node.id == Some(*id)),
-            LinkTarget::Term(id) => self.terms.iter().any(|term| term.id == *id),
-            LinkTarget::View(id) => self.views.iter().any(|view| view.id == *id),
-            LinkTarget::Url(url) => {
-                let help = "Enter a path such as /about, or an address starting with https://.";
-                return (!is_safe_url(url)).then_some(help);
-            }
-        };
-        (!works).then_some("Choose where the link leads.")
-    }
-
     /// The address, if the viewer can open it, and what that depends on.
     pub(crate) fn resolve(
         &self,

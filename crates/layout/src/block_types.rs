@@ -7,7 +7,7 @@ use rustpal_media::Media;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
-use crate::{BlockContent, BlockType, Layout, Viewer};
+use crate::{BlockContent, BlockType, Known, Layout, Viewer};
 
 pub(crate) fn built_in() -> Result<PluginRegistry<dyn BlockType>> {
     let mut registry = PluginRegistry::<dyn BlockType>::default();
@@ -44,13 +44,12 @@ impl Plugin for MenuBlock {
 
 #[async_trait]
 impl BlockType for MenuBlock {
-    async fn check(&self, layout: &Layout, settings: Value) -> Result<Value> {
+    fn check(&self, known: &Known, settings: Value) -> Result<Value> {
         let settings: MenuSettings = parse(settings)?;
-        match layout.menu(&settings.menu).await {
-            Ok(_) => store(&settings),
-            Err(Error::NotFound) => Err(Error::invalid("menu", "Choose a menu.")),
-            Err(error) => Err(error),
+        if !known.menus.contains(&settings.menu) {
+            return Err(Error::invalid("menu", "Choose a menu."));
         }
+        store(&settings)
     }
 
     async fn build(
@@ -90,16 +89,15 @@ impl Plugin for ViewBlock {
 
 #[async_trait]
 impl BlockType for ViewBlock {
-    async fn check(&self, layout: &Layout, settings: Value) -> Result<Value> {
+    fn check(&self, known: &Known, settings: Value) -> Result<Value> {
         let settings: ViewSettings = parse(settings)?;
         if !(1..=20).contains(&settings.limit) {
             return Err(Error::invalid("limit", "Show 1 to 20 results."));
         }
-        match layout.views.get(&settings.view).await {
-            Ok(_) => store(&settings),
-            Err(Error::NotFound) => Err(Error::invalid("view", "Choose a view.")),
-            Err(error) => Err(error),
+        if !known.views.contains(&settings.view) {
+            return Err(Error::invalid("view", "Choose a view."));
         }
+        store(&settings)
     }
 
     async fn build(
@@ -156,7 +154,7 @@ impl Plugin for TextBlock {
 
 #[async_trait]
 impl BlockType for TextBlock {
-    async fn check(&self, _: &Layout, settings: Value) -> Result<Value> {
+    fn check(&self, _: &Known, settings: Value) -> Result<Value> {
         let settings: TextSettings = parse(settings)?;
         if settings.text.is_blank() {
             return Err(Error::invalid("text", "Enter some text."));

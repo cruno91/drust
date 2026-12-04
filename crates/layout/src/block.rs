@@ -8,7 +8,7 @@ use rustpal_entity::{Error, Result, config};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{Layout, Viewer, block_types::TextSettings};
+use crate::{Known, Layout, Viewer, block_types::TextSettings};
 
 const CONFIG: &str = "blocks";
 const CACHE_TAG: &str = "blocks";
@@ -62,7 +62,7 @@ impl Visibility {
 #[async_trait]
 pub trait BlockType: Plugin {
     /// Checks the settings, and returns them as they should be stored.
-    async fn check(&self, layout: &Layout, settings: Value) -> Result<Value>;
+    fn check(&self, known: &Known, settings: Value) -> Result<Value>;
 
     async fn build(
         &self,
@@ -107,8 +107,8 @@ impl Layout {
         Ok(config::get(&self.db, CONFIG).await?.unwrap_or_default())
     }
 
-    /// Changes all blocks. `original` is the version that was edited.
-    pub async fn save_blocks(&self, original: &Vec<Block>, mut blocks: Vec<Block>) -> Result<()> {
+    /// Cleans the settings of blocks. Returns what is wrong, by form field.
+    pub fn check_blocks(&self, blocks: &mut [Block], known: &Known) -> BTreeMap<String, String> {
         let mut errors = BTreeMap::new();
         for (index, block) in blocks.iter_mut().enumerate() {
             if !block.show.paths.iter().all(|path| path.starts_with('/')) {
@@ -121,15 +121,19 @@ impl Layout {
                 errors.insert(format!("blocks.{index}.settings"), "Choose a type.".into());
                 continue;
             };
-            match block_type.check(self, block.settings.take()).await {
+            match block_type.check(known, block.settings.take()) {
                 Ok(settings) => block.settings = settings,
-                Err(Error::Invalid(problems)) => {
-                    let problems: Vec<_> = problems.into_values().collect();
-                    errors.insert(format!("blocks.{index}.settings"), problems.join(" "));
+                Err(error) => {
+                    errors.insert(format!("blocks.{index}.settings"), error.to_string());
                 }
-                Err(error) => return Err(error),
             }
         }
+        errors
+    }
+
+    /// Changes all blocks. `original` is the version that was edited.
+    pub async fn save_blocks(&self, original: &Vec<Block>, mut blocks: Vec<Block>) -> Result<()> {
+        let errors = self.check_blocks(&mut blocks, &self.known(&[]).await?);
         if !errors.is_empty() {
             return Err(Error::Invalid(errors));
         }

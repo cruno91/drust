@@ -71,7 +71,7 @@ impl Content {
     /// Changes a content type. `original` is the version that was edited.
     pub async fn update_type(&self, original: &ContentType, changed: &ContentType) -> Result<()> {
         self.validate_type(changed).await?;
-        original.validate_change(changed)?;
+        original.check_change(changed)?;
         let mut tx = self.db.begin().await?;
         config::update(
             &mut tx,
@@ -87,17 +87,7 @@ impl Content {
     }
 
     async fn validate_type(&self, content_type: &ContentType) -> Result<()> {
-        content_type.validate(&self.field_types)?;
-        let vocabularies = self.vocabularies().await?;
-        let exists = |id: &str| vocabularies.iter().any(|vocabulary| vocabulary.id == id);
-        for (index, field) in content_type.fields.iter().enumerate() {
-            if field.field_type == field_types::TERM && !field.term_vocabulary().is_some_and(exists)
-            {
-                let field = format!("fields.{index}.vocabulary");
-                return Err(Error::invalid(&field, "Choose a vocabulary."));
-            }
-        }
-        Ok(())
+        content_type.check(&self.field_types, &self.vocabularies().await?)
     }
 
     /// Drops values that no longer fit the content type, such as those of

@@ -44,6 +44,21 @@ impl Term {
 }
 
 impl Vocabulary {
+    pub fn check(&self) -> Result<()> {
+        let mut errors = BTreeMap::new();
+        if let Some(error) = id_error(&self.id) {
+            errors.insert("id".into(), error.into());
+        }
+        if self.label.trim().is_empty() {
+            errors.insert("label".into(), "Enter a name.".into());
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(Error::Invalid(errors))
+        }
+    }
+
     /// Whether the account may add, rename and delete terms.
     pub fn manage_access(&self, permissions: &AccountPermissions) -> Access {
         permissions
@@ -95,16 +110,7 @@ impl Content {
     }
 
     pub async fn create_vocabulary(&self, vocabulary: &Vocabulary) -> Result<()> {
-        let mut errors = BTreeMap::new();
-        if let Some(error) = id_error(&vocabulary.id) {
-            errors.insert("id".into(), error.into());
-        }
-        if vocabulary.label.trim().is_empty() {
-            errors.insert("label".into(), "Enter a name.".into());
-        }
-        if !errors.is_empty() {
-            return Err(Error::Invalid(errors));
-        }
+        vocabulary.check()?;
         let mut db = self.db.acquire().await?;
         config::create(
             &mut db,
@@ -160,9 +166,7 @@ impl Content {
 
     pub async fn add_term(&self, vocabulary: &Vocabulary, name: &str) -> Result<EntityId> {
         let mut tx = self.db.begin().await?;
-        let name = check_name(&mut tx, &vocabulary.id, name, None).await?;
-        let fields = Fields::new();
-        let id = create_entity(&mut tx, "term", &vocabulary.id, None, &name, &fields).await?;
+        let id = insert_term(&mut tx, &vocabulary.id, name).await?;
         tx.commit().await?;
         Ok(id)
     }
@@ -189,6 +193,12 @@ impl Content {
         tx.commit().await?;
         Ok(())
     }
+}
+
+/// Adds a term as part of a larger change.
+pub async fn insert_term(db: &mut PgConnection, vocabulary: &str, name: &str) -> Result<EntityId> {
+    let name = check_name(db, vocabulary, name, None).await?;
+    Ok(create_entity(db, "term", vocabulary, None, &name, &Fields::new()).await?)
 }
 
 /// Returns the name to store, if no other term in the vocabulary has it.
