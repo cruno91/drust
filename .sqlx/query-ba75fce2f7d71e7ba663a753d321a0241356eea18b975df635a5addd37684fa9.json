@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO entity_ref (entity_id, field, target_id)\n        SELECT DISTINCT node.id, field, target.id\n        FROM entity AS node\n        JOIN revision_translation ON revision_id = node.current_revision AND langcode = $1\n        CROSS JOIN unnest($2::text[]) AS field\n        CROSS JOIN jsonb_array_elements(fields -> field) AS item\n        CROSS JOIN regexp_matches(item ->> 'value', '<img data-media=\"([0-9]+)\"', 'g') AS image\n        JOIN entity AS target ON target.entity_type = 'media' AND target.id = image[1]::bigint\n        WHERE node.entity_type = 'node' AND node.bundle = $3\n            AND ($4::bigint IS NULL OR node.id = $4)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "TextArray",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ba75fce2f7d71e7ba663a753d321a0241356eea18b975df635a5addd37684fa9"
+}

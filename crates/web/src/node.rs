@@ -9,7 +9,7 @@ use axum::{
 use rustpal_core::{Access, CacheMetadata, EntityId, FieldValue, Renderable};
 use rustpal_entity::{
     ACCESS_CONTENT, ContentType, Error as EntityError, Fields, NODE_LIST_TAG, Node, Operation,
-    References, Revision, Term,
+    References, Revision, Term, referenced_ids,
 };
 use rustpal_media::Media;
 use serde::Deserialize;
@@ -129,6 +129,16 @@ async fn field_props(
                 .filter_map(|value| media.iter().find(|item| *value == FieldValue::Ref(item.id)))
                 .map(media::props)
                 .collect();
+            let values: Vec<_> = values
+                .iter()
+                .map(|value| match value {
+                    FieldValue::Html(html) => {
+                        let image = |id| media.iter().find(|item| item.id == id)?.html();
+                        json!({ "type": "html", "value": html.fill_images(image) })
+                    }
+                    value => json!(value),
+                })
+                .collect();
             Some(json!({
                 "label": field.label,
                 "formatter": formatter,
@@ -230,18 +240,9 @@ fn form_url(node: &Node) -> String {
 }
 
 async fn form_props(app: &App, content_type: &ContentType, node: &Node) -> Result<Value> {
-    let chosen: Vec<_> = node
-        .fields
-        .values()
-        .flatten()
-        .filter_map(|value| match value {
-            FieldValue::Ref(id) => Some(*id),
-            _ => None,
-        })
-        .collect();
     let chosen: Vec<_> = app
         .media
-        .by_ids(&chosen)
+        .by_ids(&referenced_ids(&node.fields))
         .await?
         .iter()
         .map(media::props)

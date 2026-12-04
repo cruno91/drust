@@ -50,6 +50,10 @@
       errors = { file: 'Choose a file.' };
       return;
     }
+    if (imagesOnly && !isImage) {
+      errors = { file: 'Choose an image.' };
+      return;
+    }
     const body = new FormData();
     body.append('alt', alt);
     body.append('file', files[0]);

@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use rustpal_core::{Error, FieldType, FieldValue, Plugin, PluginRegistry, Result};
 
+pub(crate) const RICH_TEXT: &str = "rich_text";
 // These two are also the types of the entities they refer to.
 pub(crate) const TERM: &str = "term";
 pub(crate) const MEDIA: &str = "media";
@@ -53,7 +54,7 @@ pub(crate) fn built_in() -> Result<PluginRegistry<dyn FieldType>> {
             accepts: |value| matches!(value, FieldValue::Text(text) if !text.contains('\n')),
         },
         BuiltIn {
-            id: "rich_text",
+            id: RICH_TEXT,
             label: "Formatted text",
             widget: "RichText",
             formatter: "Html",

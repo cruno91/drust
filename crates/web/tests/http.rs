@@ -765,3 +765,39 @@ async fn content_can_use_media(db: PgPool) {
         1
     );
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn images_in_text_follow_the_library(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbImage::new(10, 10)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let reply = upload(&admin, "fjord.png", "A \"fjord\"", &png.into_inner()).await;
+    let item: Value = serde_json::from_str(&reply.body).unwrap();
+    let id = &item["id"];
+
+    let mut node = article("First", None);
+    let text = format!(r#"<p>Look:</p><img data-media="{id}">"#);
+    node["fields"]["body"] = json!([{ "type": "html", "value": text }]);
+    admin.post("/node/add/article", node).await;
+    let body = |page: Value| {
+        page["fields"][0]["values"][0]["value"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let shown = body(visitor.get("/hello").await.props());
+    assert!(shown.contains(item["url"].as_str().unwrap()), "{shown}");
+    assert!(shown.contains(r#"alt="A &quot;fjord&quot;""#), "{shown}");
+
+    let manage = format!("/admin/media/{id}");
+    assert_eq!(admin.get(&manage).await.props()["uses"], 1);
+    admin
+        .post(&manage, json!({ "name": "Fjord", "alt": "Blue water" }))
+        .await;
+    assert!(body(visitor.get("/hello").await.props()).contains("Blue water"));
+    admin.post(&format!("{manage}/delete"), json!({})).await;
+    assert_eq!(body(visitor.get("/hello").await.props()), "<p>Look:</p>");
+}

@@ -373,3 +373,14 @@ dialog {
 dialog::backdrop {
   background: rgb(0 0 0 / 50%);
 }
+
+.prose img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 1rem 0;
+}
+
+.editor img.ProseMirror-selectednode {
+  outline: 2px solid var(--accent);
+}

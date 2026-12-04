@@ -63,6 +63,23 @@ impl Media {
         copies.collect::<Vec<_>>().join(", ")
     }
 
+    /// The image as HTML, for use in formatted text.
+    pub fn html(&self) -> Option<String> {
+        let MediaFile::Image { alt, width, height } = &self.file else {
+            return None;
+        };
+        let alt = alt
+            .replace('&', "&amp;")
+            .replace('"', "&quot;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
+        Some(format!(
+            r#"<img src="{}" srcset="{}" sizes="(max-width: 42rem) 100vw, 42rem" alt="{alt}" width="{width}" height="{height}" loading="lazy">"#,
+            self.url(),
+            self.srcset(),
+        ))
+    }
+
     fn copy_url(&self, width: u32) -> String {
         format!("/files/{}", self.copy_name(width))
     }

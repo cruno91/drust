@@ -3,7 +3,7 @@ use sqlx::PgConnection;
 
 use crate::{
     Content, ContentType, FieldDefinition, Fields, LANGCODE, Result, Term,
-    field_types::{MEDIA, TERM},
+    field_types::{MEDIA, RICH_TEXT, TERM},
 };
 
 /// What fields refer to, as far as it still exists.
@@ -29,14 +29,7 @@ impl References {
 
 impl Content {
     pub(crate) async fn references(&self, fields: &Fields) -> Result<References> {
-        let ids: Vec<_> = fields
-            .values()
-            .flatten()
-            .filter_map(|value| match value {
-                FieldValue::Ref(id) => Some(id.0),
-                _ => None,
-            })
-            .collect();
+        let ids: Vec<_> = referenced_ids(fields).iter().map(|id| id.0).collect();
         if ids.is_empty() {
             return Ok(References::default());
         }
@@ -53,6 +46,19 @@ impl Content {
     }
 }
 
+/// Everything the fields refer to, including images in formatted text.
+pub fn referenced_ids(fields: &Fields) -> Vec<EntityId> {
+    let mut ids = Vec::new();
+    for value in fields.values().flatten() {
+        match value {
+            FieldValue::Ref(id) => ids.push(*id),
+            FieldValue::Html(html) => ids.extend(html.images()),
+            _ => {}
+        }
+    }
+    ids
+}
+
 /// Records what content refers to: one node, or every node of the type.
 pub(crate) async fn index_references(
     db: &mut PgConnection,
@@ -62,11 +68,14 @@ pub(crate) async fn index_references(
     let mut names = Vec::new();
     let mut kinds = Vec::new();
     let mut vocabularies = Vec::new();
+    let mut formatted = Vec::new();
     for field in &content_type.fields {
         if matches!(field.field_type.as_str(), TERM | MEDIA) {
             names.push(field.name.clone());
             kinds.push(field.field_type.clone());
             vocabularies.push(field.term_vocabulary().map(str::to_owned));
+        } else if field.field_type == RICH_TEXT {
+            formatted.push(field.name.clone());
         }
     }
     sqlx::query!(
@@ -94,6 +103,24 @@ pub(crate) async fn index_references(
         &names,
         &kinds,
         &vocabularies as &[Option<String>],
+        content_type.id,
+        node
+    )
+    .execute(&mut *db)
+    .await?;
+    sqlx::query!(
+        r#"INSERT INTO entity_ref (entity_id, field, target_id)
+        SELECT DISTINCT node.id, field, target.id
+        FROM entity AS node
+        JOIN revision_translation ON revision_id = node.current_revision AND langcode = $1
+        CROSS JOIN unnest($2::text[]) AS field
+        CROSS JOIN jsonb_array_elements(fields -> field) AS item
+        CROSS JOIN regexp_matches(item ->> 'value', '<img data-media="([0-9]+)"', 'g') AS image
+        JOIN entity AS target ON target.entity_type = 'media' AND target.id = image[1]::bigint
+        WHERE node.entity_type = 'node' AND node.bundle = $3
+            AND ($4::bigint IS NULL OR node.id = $4)"#,
+        LANGCODE,
+        &formatted,
         content_type.id,
         node
     )

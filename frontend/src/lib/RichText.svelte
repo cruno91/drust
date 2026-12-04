@@ -1,8 +1,27 @@
 <script lang="ts">
   import type { Editor } from '@tiptap/core';
   import { onMount } from 'svelte';
+  import MediaDialog from './MediaDialog.svelte';
+  import type { MediaItem } from './types';
 
-  let { label, value = $bindable() }: { label: string; value: string } = $props();
+  interface Props {
+    label: string;
+    value: string;
+    /** Details of the images that are already in the text. */
+    media: MediaItem[];
+  }
+  let { label, value = $bindable(), media }: Props = $props();
+
+  let dialog: MediaDialog;
+  const picked: MediaItem[] = [];
+  const thumbnail = (id: number) =>
+    [...picked, ...media].find((item) => item.id === id)?.thumbnail;
+
+  function addImage(item: MediaItem) {
+    picked.push(item);
+    const image = { type: 'mediaImage', attrs: { id: item.id } };
+    current?.editor.chain().focus().insertContent(image).run();
+  }
 
   let element: HTMLElement;
   // Wrapped in a new object on every change, so that the buttons update.
@@ -22,7 +41,7 @@
         },
         onTransaction: ({ editor }) => (current = { editor }),
         onUpdate: ({ editor }) => (value = editor.getHTML()),
-      });
+      }, thumbnail);
       current = { editor };
     });
     return () => {
@@ -78,7 +97,9 @@
           {name}
         </button>
       {/each}
+      <button type="button" onclick={() => dialog.open()}>Image</button>
     </div>
   {/if}
   <div class="prose" bind:this={element}></div>
 </div>
+<MediaDialog bind:this={dialog} imagesOnly onpick={addImage} />

@@ -6,6 +6,8 @@ use std::{
 use ammonia::Builder;
 use serde::{Deserialize, Serialize};
 
+use crate::EntityId;
+
 static FORMATTING: LazyLock<Builder<'static>> = LazyLock::new(|| {
     let mut builder = Builder::empty();
     builder
@@ -19,6 +21,7 @@ static FORMATTING: LazyLock<Builder<'static>> = LazyLock::new(|| {
             "h3",
             "h4",
             "hr",
+            "img",
             "li",
             "ol",
             "p",
@@ -29,11 +32,22 @@ static FORMATTING: LazyLock<Builder<'static>> = LazyLock::new(|| {
             "ul",
         ]))
         .clean_content_tags(HashSet::from(["script", "style"]))
-        .tag_attributes(HashMap::from([("a", HashSet::from(["href"]))]))
+        .tag_attributes(HashMap::from([
+            ("a", HashSet::from(["href"])),
+            ("img", HashSet::from(["data-media"])),
+        ]))
+        .attribute_filter(|_, attribute, value| match attribute {
+            "data-media" => value.parse::<u32>().ok().map(|id| id.to_string().into()),
+            _ => Some(value.into()),
+        })
         .url_schemes(HashSet::from(["http", "https", "mailto", "tel"]))
         .link_rel(Some("noopener noreferrer"));
     builder
 });
+
+/// How images from the media library are stored, up to their ID. Text cannot
+/// contain this, because its `<` is always escaped.
+const IMAGE: &str = "<img data-media=\"";
 
 /// Formatted text that is safe to show. Anything else is removed when it is
 /// created, including when it is read from a request or the database.
@@ -46,8 +60,30 @@ impl Html {
         &self.0
     }
 
-    /// Whether there is no text in it.
+    /// The images from the media library that are in it.
+    pub fn images(&self) -> impl Iterator<Item = EntityId> {
+        let after_images = self.0.split(IMAGE).skip(1);
+        after_images.filter_map(|rest| rest.split_once('"')?.0.parse().ok().map(EntityId))
+    }
+
+    /// Puts in the HTML for each image. Images without any are left out.
+    pub fn fill_images(&self, image: impl Fn(EntityId) -> Option<String>) -> String {
+        let mut parts = self.0.split(IMAGE);
+        let mut html = parts.next().unwrap_or_default().to_owned();
+        for part in parts {
+            if let Some((id, rest)) = part.split_once("\">") {
+                html.extend(id.parse().ok().and_then(|id| image(EntityId(id))));
+                html.push_str(rest);
+            }
+        }
+        html
+    }
+
+    /// Whether there is no text or image in it.
     pub fn is_blank(&self) -> bool {
+        if self.images().next().is_some() {
+            return false;
+        }
         let text = Builder::empty().clean(&self.0).to_string();
         text.replace("&nbsp;", " ").trim().is_empty()
     }
@@ -55,7 +91,8 @@ impl Html {
 
 impl From<String> for Html {
     fn from(html: String) -> Self {
-        Self(FORMATTING.clean(&html).to_string())
+        // What is left of images that are not from the media library.
+        Self(FORMATTING.clean(&html).to_string().replace("<img>", ""))
     }
 }
 
@@ -98,6 +135,29 @@ mod tests {
                 assert!(!cleaned.contains(unsafe_part), "{html} became {cleaned}");
             }
         }
+    }
+
+    #[test]
+    fn only_images_from_the_library_are_kept() {
+        let image = r#"<img data-media="12">"#;
+        let html = Html::from(format!(
+            r#"<p>a</p>{image}<img src="https://evil.example/x.png"><img data-media="x">
+            <img data-media="3" src="https://evil.example/x.png" onerror="alert(1)">"#
+        ));
+        assert!(!html.as_str().contains("evil") && !html.as_str().contains("alert"));
+        assert_eq!(
+            html.images().collect::<Vec<_>>(),
+            [EntityId(12), EntityId(3)]
+        );
+        assert!(!Html::from(image.to_owned()).is_blank());
+
+        let filled = html.fill_images(|id| (id == EntityId(12)).then(|| "[fjord]".to_owned()));
+        assert_eq!(
+            filled.split_whitespace().collect::<String>(),
+            "<p>a</p>[fjord]"
+        );
+        let text = Html::from(r#"<p>&lt;img data-media="5"&gt;</p>"#.to_owned());
+        assert_eq!(text.images().count(), 0);
     }
 
     #[test]

@@ -17,6 +17,8 @@ cargo run                  # http://127.0.0.1:3000
 To send search engines and slow connections finished HTML, also run `docker compose up -d ssr` and
 set `SSR_URL` in `.env`. Restart `ssr` after rebuilding the frontend.
 
+Uploads are kept in the `media` folder. Back it up together with the database.
+
 ## Work on it
 
 | Task | Command |
@@ -43,5 +45,6 @@ cargo sqlx prepare --workspace -- --all-targets
 | `cache` | In-memory cache, invalidated by tag |
 | `auth` | Users, sessions, roles, permissions |
 | `entity` | Content types, nodes and taxonomy |
+| `media` | Uploaded images and documents |
 | `views` | Lists of content, built from filters and sorting |
 | `web` | HTTP routes, and the `rustpal` command |

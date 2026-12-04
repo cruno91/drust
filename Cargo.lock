@@ -1699,6 +1699,7 @@ dependencies = [
  "anyhow",
  "axum",
  "dotenvy",
+ "image",
  "object_store",
  "reqwest",
  "rustpal-auth",

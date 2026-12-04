@@ -19,7 +19,7 @@
       {#if item.type === 'bool'}
         <input type="checkbox" aria-label={field.label} bind:checked={item.value} />
       {:else if item.type === 'html'}
-        <RichText label={field.label} bind:value={item.value} />
+        <RichText label={field.label} {media} bind:value={item.value} />
       {:else if item.type === 'text' && field.widget === 'TextArea'}
         <textarea rows="10" aria-label={field.label} bind:value={item.value}></textarea>
       {:else if item.type === 'text'}
