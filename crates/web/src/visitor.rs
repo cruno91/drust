@@ -8,9 +8,9 @@ use axum::{
 use rustpal_auth::{
     ADMINISTER_PERMISSIONS, ADMINISTER_USERS, Account, AccountPermissions, PermissionId, User,
 };
-use rustpal_core::Renderable;
+use rustpal_core::{CacheMetadata, Renderable};
 use rustpal_entity::{ADMINISTER_CONTENT_TYPES, can_manage_terms};
-use rustpal_layout::ADMINISTER_MENUS;
+use rustpal_layout::{ADMINISTER_BLOCKS, ADMINISTER_MENUS, BuiltBlock};
 use rustpal_media::can_browse;
 use rustpal_views::ADMINISTER_VIEWS;
 use serde_json::{Value, json};
@@ -31,6 +31,10 @@ pub(crate) struct Visitor {
     pub permissions: AccountPermissions,
     pub assets: Arc<Assets>,
     pub url: String,
+    /// What surrounds the content. Administration pages have nothing.
+    pub blocks: Option<Arc<(Vec<BuiltBlock>, CacheMetadata)>>,
+    /// Type of the content that the page shows.
+    pub content_type: Option<String>,
     /// Whether the page is already open in the browser and only needs new data.
     pub inertia: bool,
 }
@@ -61,7 +65,11 @@ impl Visitor {
     /// Shows a page that can be cached.
     pub fn show(&self, page: &impl Renderable) -> Result<Response> {
         let mut response = self.page(page.component(), page.props()?);
-        response.extensions_mut().insert(page.cache_metadata());
+        let mut cache = page.cache_metadata();
+        if let Some(blocks) = &self.blocks {
+            cache = cache.merge(blocks.1.clone());
+        }
+        response.extensions_mut().insert(cache);
         Ok(response)
     }
 
@@ -73,6 +81,17 @@ impl Visitor {
         errors: &BTreeMap<String, String>,
     ) -> Response {
         props["errors"] = json!(errors);
+        props["blocks"] = json!(self.blocks.as_ref().map(|blocks| {
+            let is_shown = |block: &&BuiltBlock| {
+                let types = &block.content_types;
+                types.is_empty()
+                    || self
+                        .content_type
+                        .as_ref()
+                        .is_some_and(|id| types.contains(id))
+            };
+            blocks.0.iter().filter(is_shown).collect::<Vec<_>>()
+        }));
         props["user"] = json!(self.user.as_ref().map(|user| json!({
             "name": user.name,
             "canManageTypes": self.permissions.has(&ADMINISTER_CONTENT_TYPES),
@@ -80,6 +99,7 @@ impl Visitor {
             "canManageViews": self.permissions.has(&ADMINISTER_VIEWS),
             "canBrowseMedia": can_browse(&self.permissions),
             "canManageMenus": self.permissions.has(&ADMINISTER_MENUS),
+            "canManageBlocks": self.permissions.has(&ADMINISTER_BLOCKS),
             "canManagePermissions": self.permissions.has(&ADMINISTER_PERMISSIONS),
             "canManagePeople": self.permissions.has(&ADMINISTER_USERS),
         })));

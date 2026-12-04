@@ -63,9 +63,10 @@ impl App {
     ) -> Result<Self> {
         let content = Arc::new(Content::new(db.clone())?);
         let views = Views::new(db.clone(), content.clone());
+        let media = MediaLibrary::new(db.clone(), files);
         Ok(Self {
-            media: MediaLibrary::new(db.clone(), files),
-            layout: Layout::new(db.clone(), content.clone(), views.clone()),
+            layout: Layout::new(db.clone(), content.clone(), views.clone(), media.clone())?,
+            media,
             views,
             content,
             pages: Cache::new(db.clone(), CACHED_PAGES),
@@ -133,6 +134,10 @@ impl App {
             .route("/admin/media/{id}/delete", post(media::delete))
             .route("/admin/content-search", get(layout::search_content))
             .route("/admin/menus", get(layout::menus).post(layout::save_menu))
+            .route(
+                "/admin/blocks",
+                get(layout::blocks).post(layout::save_blocks),
+            )
             .route("/admin/menus/{id}", get(layout::menu))
             .route("/admin/menus/{id}/delete", post(layout::delete_menu))
             .route("/admin/content", get(admin::content))

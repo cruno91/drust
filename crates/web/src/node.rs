@@ -162,6 +162,10 @@ async fn show_node(app: &App, visitor: &Visitor, mut node: Node) -> Result<Respo
     let content_type = app.content.content_type(&node.content_type).await?;
     let (fields, mut tags) = field_props(app, &content_type, &mut node).await?;
     tags.push(content_type.cache_tag());
+    let visitor = Visitor {
+        content_type: Some(content_type.id),
+        ..visitor.clone()
+    };
     visitor.show(&NodePage {
         node,
         tags,

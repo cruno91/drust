@@ -87,6 +87,7 @@ export interface CurrentUser {
   canManageViews: boolean;
   canBrowseMedia: boolean;
   canManageMenus: boolean;
+  canManageBlocks: boolean;
   canManagePermissions: boolean;
   canManagePeople: boolean;
 }

@@ -391,3 +391,73 @@ dialog::backdrop {
   padding-left: 1rem;
   border-left: 3px solid var(--line);
 }
+
+.admin-bar {
+  background: var(--text);
+  color: var(--surface);
+  font-size: 0.9rem;
+}
+
+.admin-bar :is(a, button.plain, .muted) {
+  color: inherit;
+}
+
+.columns {
+  max-width: 60rem;
+  margin: 0 auto;
+}
+
+@media (min-width: 48rem) {
+  .columns.has-sidebar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 16rem;
+    gap: 2rem;
+  }
+}
+
+.columns > aside {
+  padding: 2rem 1rem;
+}
+
+footer {
+  border-top: 1px solid var(--line);
+}
+
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem 3rem;
+  max-width: 60rem;
+  margin: 0 auto;
+  padding: 1.5rem 1rem;
+}
+
+.block h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+}
+
+.block ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.block ul ul {
+  padding-left: 1rem;
+  font-size: 0.9rem;
+}
+
+header .block > nav > ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.25rem;
+}
+
+.block nav {
+  padding: 0;
+}
+
+.block .prose > :first-child {
+  margin-top: 0;
+}

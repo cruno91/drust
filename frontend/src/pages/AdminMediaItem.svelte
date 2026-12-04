@@ -9,10 +9,11 @@
     usedBy: NodeSummary[];
     /** Includes content that the visitor cannot see. */
     uses: number;
+    inBlocks: boolean;
     canEdit: boolean;
     canDelete: boolean;
   }
-  let { item, usedBy, uses, canEdit, canDelete }: Props = $props();
+  let { item, usedBy, uses, inBlocks, canEdit, canDelete }: Props = $props();
   const form = useForm(untrack(() => ({ name: item.name, alt: item.alt ?? '' })));
   const places = $derived(uses === 1 ? '1 place' : `${uses} places`);
 
@@ -54,5 +55,6 @@
 <h2>Used in {places}</h2>
 <ul>
   {#each usedBy as node (node.id)}<li><Link href={node.url}>{node.title}</Link></li>{/each}
+  {#if inBlocks}<li>Blocks around pages</li>{/if}
 </ul>
 {#if canDelete}<button class="danger" onclick={remove}>Delete</button>{/if}

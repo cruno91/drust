@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 use axum::{
     body::{Body, Bytes, to_bytes},
@@ -10,6 +10,7 @@ use axum::{
 use rustpal_auth::{Account, Roles, User};
 use rustpal_cache::Snapshot;
 use rustpal_core::CacheMetadata;
+use rustpal_layout::Viewer;
 use serde_json::json;
 
 use crate::{
@@ -124,6 +125,15 @@ pub(crate) async fn cache_pages(
     Ok(Response::from_parts(parts, Body::from(body)))
 }
 
+/// Whether the page is for visitors, and not for running the site.
+fn has_blocks(path: &str) -> bool {
+    let parts: Vec<_> = path.split('/').skip(1).collect();
+    !matches!(
+        parts[..],
+        ["admin", ..] | ["node", "add", ..] | ["node", _, "edit" | "history" | "delete", ..]
+    )
+}
+
 /// Works out who the visitor is, and shows them any error as a page.
 pub(crate) async fn identify(
     State(app): State<App>,
@@ -138,8 +148,24 @@ pub(crate) async fn identify(
         .as_ref()
         .map_or_else(Account::anonymous, |user| user.account.clone());
     let roles = Roles::load(&mut *app.db.acquire().await?).await?;
+    let permissions = roles.permissions_for(&account);
+    let blocks = if has_blocks(request.uri().path()) {
+        let viewer = Viewer {
+            account: &account,
+            permissions: &permissions,
+        };
+        Some(Arc::new(
+            app.layout
+                .build_blocks(request.uri().path(), viewer)
+                .await?,
+        ))
+    } else {
+        None
+    };
     let visitor = Visitor {
-        permissions: roles.permissions_for(&account),
+        permissions,
+        blocks,
+        content_type: None,
         user,
         account,
         assets: app.assets.clone(),

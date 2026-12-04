@@ -5,13 +5,14 @@ use axum::{
     extract::{Path, Query, State},
     response::{IntoResponse, Redirect, Response},
 };
+use rustpal_auth::Roles;
 use rustpal_core::EntityId;
 use rustpal_entity::{Error as EntityError, Operation};
-use rustpal_layout::{ADMINISTER_MENUS, LinkTarget, Menu};
+use rustpal_layout::{ADMINISTER_BLOCKS, ADMINISTER_MENUS, Block, LinkTarget, Menu};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{App, Error, Result, views::term_options, visitor::Visitor};
+use crate::{App, Error, Result, media, views::term_options, visitor::Visitor};
 
 #[derive(Deserialize)]
 pub(crate) struct Search {
@@ -133,4 +134,55 @@ pub(crate) async fn delete_menu(
     visitor.require(&ADMINISTER_MENUS)?;
     app.layout.delete_menu(&id).await?;
     Ok(Redirect::to("/admin/menus"))
+}
+
+async fn block_props(app: &App) -> Result<Value> {
+    let blocks = app.layout.blocks().await?;
+    let images: Vec<_> = blocks.iter().flat_map(Block::images).collect();
+    let media = app.media.by_ids(&images).await?;
+    let roles = Roles::load(&mut *app.db.acquire().await?).await?;
+    let option = |id: &str, name: &str| json!({ "id": id, "name": name });
+    let block_types = app.layout.block_types.iter();
+    let menus = app.layout.menus().await?;
+    let views = app.views.list().await?;
+    let types = app.content.types().await?;
+    Ok(json!({
+        // `blocks` are the ones around the page that is being shown.
+        "placed": blocks,
+        "media": media.iter().map(media::props).collect::<Vec<_>>(),
+        "options": {
+            "blockTypes": block_types.map(|kind| option(kind.id(), kind.label())).collect::<Vec<_>>(),
+            "menus": menus.iter().map(|menu| option(&menu.id, &menu.label)).collect::<Vec<_>>(),
+            "views": views.iter().map(|view| option(&view.id, &view.label)).collect::<Vec<_>>(),
+            "contentTypes": types.iter().map(|kind| option(&kind.id, &kind.label)).collect::<Vec<_>>(),
+            "roles": roles.iter().map(|role| option(role.id().as_str(), role.label())).collect::<Vec<_>>(),
+        },
+    }))
+}
+
+pub(crate) async fn blocks(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+) -> Result<Response> {
+    visitor.require(&ADMINISTER_BLOCKS)?;
+    Ok(visitor.page("AdminBlocks", block_props(&app).await?))
+}
+
+pub(crate) async fn save_blocks(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+    Json(Change { original, changed }): Json<Change<Vec<Block>>>,
+) -> Result<Response> {
+    visitor.require(&ADMINISTER_BLOCKS)?;
+    let errors = match app
+        .layout
+        .save_blocks(&original.unwrap_or_default(), changed)
+        .await
+    {
+        Ok(()) => return Ok(Redirect::to("/admin/blocks").into_response()),
+        Err(EntityError::Invalid(errors)) => errors,
+        Err(EntityError::Conflict) => conflict("layout"),
+        Err(error) => return Err(error.into()),
+    };
+    Ok(visitor.invalid("AdminBlocks", block_props(&app).await?, &errors))
 }

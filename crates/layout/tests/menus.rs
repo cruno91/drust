@@ -2,11 +2,13 @@
 
 use std::sync::Arc;
 
+use object_store::memory::InMemory;
 use rustpal_auth::{Account, PermissionRegistry, RoleId, Roles};
 use rustpal_cache::{Cache, Snapshot};
 use rustpal_core::EntityId;
 use rustpal_entity::{ACCESS_CONTENT, Content, ContentType, Error, Node, permissions};
 use rustpal_layout::{Layout, LinkTarget, Menu, MenuLink, Viewer};
+use rustpal_media::MediaLibrary;
 use rustpal_views::Views;
 use sqlx::PgPool;
 
@@ -34,8 +36,9 @@ impl Site {
             .grant(&RoleId::anonymous(), &ACCESS_CONTENT, &defined)
             .unwrap();
         let views = Views::new(db.clone(), content.clone());
+        let media = MediaLibrary::new(db.clone(), Arc::new(InMemory::new()));
         Self {
-            layout: Layout::new(db.clone(), content.clone(), views),
+            layout: Layout::new(db.clone(), content.clone(), views, media).unwrap(),
             content,
             roles,
         }

@@ -149,6 +149,7 @@ pub(crate) async fn upload(
 
 async fn item_props(app: &App, visitor: &Visitor, media: &Media) -> Result<Value> {
     let used_by = app.media.used_by(media).await?;
+    let in_blocks = app.layout.uses_image(media.id).await?;
     let mut nodes = app.content.load_many(&used_by).await?;
     nodes.retain(|node| {
         node.access(Operation::View, &visitor.account, &visitor.permissions)
@@ -163,7 +164,8 @@ async fn item_props(app: &App, visitor: &Visitor, media: &Media) -> Result<Value
     Ok(json!({
         "item": props(media),
         "usedBy": nodes.iter().map(summary).collect::<Vec<_>>(),
-        "uses": used_by.len(),
+        "uses": used_by.len() + usize::from(in_blocks),
+        "inBlocks": in_blocks,
         "canEdit": can_edit,
         "canDelete": can_delete,
     }))

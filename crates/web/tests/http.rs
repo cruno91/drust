@@ -196,6 +196,7 @@ async fn pages_are_closed_without_permission(db: PgPool) {
             "/admin/views",
             "/admin/add-view",
             "/admin/menus",
+            "/admin/blocks",
             "/admin/menus/main",
             "/admin/permissions",
             "/admin/people",
@@ -844,4 +845,58 @@ async fn menus_are_changed_by_those_who_may(db: PgPool) {
         admin.get("/admin/menus/footer").await.status,
         StatusCode::NOT_FOUND
     );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn blocks_surround_public_pages(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    admin
+        .post("/node/add/article", article("First", None))
+        .await;
+    let titles = |page: Value| {
+        let blocks = page["blocks"].as_array().unwrap().clone();
+        blocks
+            .iter()
+            .map(|block| block["title"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let home = visitor.get("/").await.props();
+    assert_eq!(home["blocks"][0]["props"]["links"][0]["label"], "Home");
+    assert_eq!(
+        admin.get("/admin/blocks").await.props()["blocks"],
+        Value::Null
+    );
+
+    let block = |title: &str, content_types: Value| {
+        json!({
+            "title": title,
+            "region": "sidebar",
+            "block_type": "text",
+            "settings": { "text": "<p>Hi</p>" },
+            "show": { "paths": [], "roles": [], "content_types": content_types },
+        })
+    };
+    let original = admin.get("/admin/blocks").await.props()["placed"].take();
+    let changed = json!([
+        block("All", json!([])),
+        block("Articles", json!(["article"]))
+    ]);
+    let change = json!({ "original": original, "changed": changed });
+    assert_eq!(
+        visitor.post("/admin/blocks", change.clone()).await.status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        admin.post("/admin/blocks", change).await.status,
+        StatusCode::SEE_OTHER
+    );
+
+    // Cached pages change too, and errors keep the site around them.
+    assert_eq!(titles(visitor.get("/").await.props()), ["All"]);
+    assert_eq!(
+        titles(visitor.get("/hello").await.props()),
+        ["All", "Articles"]
+    );
+    assert_eq!(titles(visitor.get("/missing").await.props()), ["All"]);
 }

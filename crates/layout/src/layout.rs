@@ -1,21 +1,30 @@
 use std::sync::Arc;
 
 use rustpal_auth::{Account, AccountPermissions, Permission, PermissionId};
-use rustpal_entity::Content;
+use rustpal_core::PluginRegistry;
+use rustpal_entity::{Content, Result};
+use rustpal_media::MediaLibrary;
 use rustpal_views::Views;
 use sqlx::PgPool;
 
+use crate::{BlockType, block_types};
+
 pub const ADMINISTER_MENUS: PermissionId = PermissionId::new("administer menus");
 
+pub const ADMINISTER_BLOCKS: PermissionId = PermissionId::new("administer blocks");
+
 pub fn permissions() -> Vec<Permission> {
-    [(ADMINISTER_MENUS, "Manage menus")]
-        .map(|(id, title)| Permission {
-            id,
-            title: title.into(),
-            provider: "layout".into(),
-            restricted: false,
-        })
-        .into()
+    [
+        (ADMINISTER_MENUS, "Manage menus"),
+        (ADMINISTER_BLOCKS, "Manage blocks"),
+    ]
+    .map(|(id, title)| Permission {
+        id,
+        title: title.into(),
+        provider: "layout".into(),
+        restricted: false,
+    })
+    .into()
 }
 
 /// Who a page is made for.
@@ -31,10 +40,24 @@ pub struct Layout {
     pub(crate) db: PgPool,
     pub(crate) content: Arc<Content>,
     pub(crate) views: Views,
+    pub(crate) media: MediaLibrary,
+    pub block_types: Arc<PluginRegistry<dyn BlockType>>,
 }
 
 impl Layout {
-    pub fn new(db: PgPool, content: Arc<Content>, views: Views) -> Self {
-        Self { db, content, views }
+    pub fn new(
+        db: PgPool,
+        content: Arc<Content>,
+        views: Views,
+        media: MediaLibrary,
+    ) -> Result<Self> {
+        let block_types = Arc::new(block_types::built_in()?);
+        Ok(Self {
+            db,
+            content,
+            views,
+            media,
+            block_types,
+        })
     }
 }
