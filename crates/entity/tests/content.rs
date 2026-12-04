@@ -10,7 +10,7 @@ use rustpal_auth::{
 use rustpal_cache::{Cache, Snapshot};
 use rustpal_core::{CacheMetadata, Entity, EventListener, FieldValue};
 use rustpal_entity::{
-    Content, ContentType, Error, FieldDefinition, Node, NodePresave, Operation, permissions,
+    Content, ContentType, Error, FieldDefinition, Node, NodePresave, Operation, State, permissions,
 };
 use sqlx::PgPool;
 
@@ -24,6 +24,7 @@ fn article() -> ContentType {
         vocabulary: None,
     };
     ContentType {
+        moderated: false,
         id: "article".into(),
         label: "Article".into(),
         fields: vec![
@@ -200,7 +201,7 @@ fn access_follows_ownership_and_publication() {
     assert!(check(&theirs, View, &any) && check(&theirs, Update, &any));
     assert!(check(&theirs, Delete, &["bypass node access"]));
 
-    mine.published = true;
+    mine.state = State::Published;
     assert!(check(&mine, View, &["access content"]));
     assert!(!check(&mine, View, &[]));
     assert!(!check(&mine, Update, &["edit any article content"]));
@@ -304,7 +305,7 @@ fn history_has_its_own_permissions() {
     use Operation::{Restore, Update, ViewHistory};
     let me = Account::user(UserId(1), []);
     let mut node = Node::new("article", None);
-    node.published = true;
+    node.state = State::Published;
     let check = |operation, granted: &[&'static str]| {
         node.access(operation, &me, &allowed(granted)).is_allowed()
     };

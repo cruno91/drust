@@ -1,10 +1,10 @@
 use rustpal_auth::UserId;
 use rustpal_cache::invalidate;
 use rustpal_core::{Dispatcher, Entity, EntityId, FieldType, PluginRegistry};
-use sqlx::{PgPool, types::Json};
+use sqlx::{PgConnection, PgPool, types::Json};
 
 use crate::{
-    ContentType, Error, NODE_LIST_TAG, Node, Result, config, field_types,
+    ContentType, Error, NODE_LIST_TAG, Node, Result, State, WaitingDraft, config, field_types,
     node::Fields,
     references::{References, index_references},
 };
@@ -169,12 +169,17 @@ impl Content {
     /// Loads nodes in the order given, skipping any that do not exist.
     pub async fn load_many(&self, ids: &[i64]) -> Result<Vec<Node>> {
         let rows = sqlx::query!(
-            r#"SELECT entity.id, bundle, owner_id, current_revision, title, published,
-                fields AS "fields: Json<Fields>",
-                alias AS "alias?",
-                extract(epoch FROM created_at)::bigint AS "created!"
+            r#"SELECT entity.id, bundle, owner_id, current_revision, live.title,
+                live.state AS "state: State", live.fields AS "fields: Json<Fields>",
+                path_alias.alias AS "alias?",
+                extract(epoch FROM created_at)::bigint AS "created!",
+                latest_revision, latest.state AS "latest_state?: State"
             FROM entity
-            JOIN revision_translation ON revision_id = current_revision AND langcode = $1
+            JOIN revision_translation AS live
+                ON live.revision_id = current_revision AND live.langcode = $1
+            LEFT JOIN revision_translation AS latest
+                ON latest.revision_id = latest_revision AND latest.langcode = $1
+                AND latest_revision <> current_revision
             LEFT JOIN path_alias ON entity_id = entity.id
             WHERE entity.id = ANY($2) AND entity_type = 'node'
             ORDER BY array_position($2, entity.id)"#,
@@ -188,13 +193,28 @@ impl Content {
             revision: row.current_revision,
             content_type: row.bundle,
             title: row.title,
-            published: row.published,
+            state: row.state,
+            draft: row
+                .latest_revision
+                .zip(row.latest_state)
+                .map(|(revision, state)| WaitingDraft { revision, state }),
             owner: row.owner_id.map(UserId),
             alias: row.alias,
             fields: row.fields.0,
             created: Some(row.created),
         });
         Ok(nodes.collect())
+    }
+
+    /// The version to continue from: the waiting draft, or else the live one.
+    pub async fn latest(&self, node: Node) -> Result<Node> {
+        match node.draft {
+            Some(draft) => {
+                let revision = self.revision(&node, draft.revision).await?;
+                Ok(revision.ok_or(Error::NotFound)?.node)
+            }
+            None => Ok(node),
+        }
     }
 
     /// The node's latest versions, newest first.
@@ -208,7 +228,8 @@ impl Content {
 
     async fn revisions(&self, node: &Node, id: Option<i64>) -> Result<Vec<Revision>> {
         let rows = sqlx::query!(
-            r#"SELECT revision.id, title, published, fields AS "fields: Json<Fields>",
+            r#"SELECT revision.id, title, state AS "state: State", alias,
+                fields AS "fields: Json<Fields>",
                 users.name AS "author?",
                 extract(epoch FROM revision.created_at)::bigint AS "created!"
             FROM revision
@@ -229,7 +250,8 @@ impl Content {
             node: Node {
                 revision: Some(row.id),
                 title: row.title,
-                published: row.published,
+                state: row.state,
+                alias: row.alias,
                 fields: row.fields.0,
                 ..node.clone()
             },
@@ -261,20 +283,44 @@ impl Content {
             }
         }
 
+        if !content_type.moderated && matches!(node.state, State::Review | State::Archived) {
+            return Err(Error::invalid(
+                "state",
+                "This content type is not moderated.",
+            ));
+        }
+
         let mut tx = self.db.begin().await?;
+        let mut is_published = false;
         let id = match node.id {
             Some(EntityId(id)) => {
-                let current = sqlx::query_scalar!(
-                    "SELECT current_revision FROM entity
+                let saved = sqlx::query!(
+                    "SELECT current_revision, latest_revision FROM entity
                     WHERE id = $1 AND entity_type = 'node' FOR UPDATE",
                     id
                 )
                 .fetch_optional(&mut *tx)
                 .await?
                 .ok_or(Error::NotFound)?;
-                if current != node.revision {
+                // Without moderation, a draft that was waiting no longer counts.
+                let expected = if content_type.moderated {
+                    saved.latest_revision
+                } else {
+                    saved.current_revision
+                };
+                if expected != node.revision {
                     return Err(Error::Conflict);
                 }
+                is_published = sqlx::query_scalar!(
+                    r#"SELECT EXISTS (
+                        SELECT FROM revision_translation
+                        WHERE revision_id = $1 AND langcode = $2 AND published
+                    ) AS "published!""#,
+                    saved.current_revision,
+                    LANGCODE
+                )
+                .fetch_one(&mut *tx)
+                .await?;
                 id
             }
             None => {
@@ -288,6 +334,12 @@ impl Content {
                 .await?
             }
         };
+        if node.state == State::Archived && !is_published {
+            return Err(Error::invalid(
+                "state",
+                "Only published content can be archived.",
+            ));
+        }
         let revision = sqlx::query_scalar!(
             "INSERT INTO revision (entity_id, author_id) VALUES ($1, $2) RETURNING id",
             id,
@@ -296,45 +348,38 @@ impl Content {
         .fetch_one(&mut *tx)
         .await?;
         sqlx::query!(
-            "INSERT INTO revision_translation (revision_id, langcode, title, published, fields)
-            VALUES ($1, $2, $3, $4, $5)",
+            "INSERT INTO revision_translation (revision_id, langcode, title, state, alias, fields)
+            VALUES ($1, $2, $3, $4, $5, $6)",
             revision,
             LANGCODE,
             node.title,
-            node.published,
+            node.state as State,
+            node.alias,
             Json(&node.fields) as _
         )
         .execute(&mut *tx)
         .await?;
+        // Published content stays as it is while a draft waits beside it.
+        let waits = content_type.moderated
+            && is_published
+            && matches!(node.state, State::Draft | State::Review);
         sqlx::query!(
-            "UPDATE entity SET current_revision = $2 WHERE id = $1",
+            "UPDATE entity SET latest_revision = $2,
+                current_revision = CASE WHEN $3 THEN current_revision ELSE $2 END
+            WHERE id = $1",
             id,
-            revision
+            revision,
+            waits
         )
         .execute(&mut *tx)
         .await?;
-
-        sqlx::query!("DELETE FROM path_alias WHERE entity_id = $1", id)
-            .execute(&mut *tx)
-            .await?;
-        if let Some(alias) = &node.alias {
-            let added = sqlx::query!(
-                "INSERT INTO path_alias (alias, entity_id) VALUES ($1, $2)
-                ON CONFLICT (alias) DO NOTHING",
-                alias,
-                id
-            )
-            .execute(&mut *tx)
-            .await?;
-            if added.rows_affected() == 0 {
-                return Err(Error::invalid(
-                    "alias",
-                    "Other content already uses this path.",
-                ));
-            }
+        if waits {
+            check_alias(&mut tx, node.alias.as_deref(), id).await?;
+        } else {
+            set_alias(&mut tx, node.alias.as_deref(), id).await?;
+            index_references(&mut tx, &content_type, Some(id)).await?;
         }
 
-        index_references(&mut tx, &content_type, Some(id)).await?;
         node.id = Some(EntityId(id));
         invalidate(&mut tx, &changed_tags(&node)).await?;
         tx.commit().await?;
@@ -357,6 +402,50 @@ impl Content {
         tx.commit().await?;
         Ok(())
     }
+}
+
+/// Fails if something else has the path.
+async fn check_alias(db: &mut PgConnection, alias: Option<&str>, node: i64) -> Result<()> {
+    let taken = sqlx::query_scalar!(
+        r#"SELECT EXISTS (
+            SELECT FROM path_alias WHERE alias = $1 AND entity_id IS DISTINCT FROM $2
+        ) AS "taken!""#,
+        alias,
+        node
+    )
+    .fetch_one(db)
+    .await?;
+    if taken {
+        return Err(Error::invalid(
+            "alias",
+            "Other content already uses this path.",
+        ));
+    }
+    Ok(())
+}
+
+async fn set_alias(db: &mut PgConnection, alias: Option<&str>, node: i64) -> Result<()> {
+    check_alias(db, alias, node).await?;
+    sqlx::query!("DELETE FROM path_alias WHERE entity_id = $1", node)
+        .execute(&mut *db)
+        .await?;
+    if let Some(alias) = alias {
+        let added = sqlx::query!(
+            "INSERT INTO path_alias (alias, entity_id) VALUES ($1, $2)
+            ON CONFLICT (alias) DO NOTHING",
+            alias,
+            node
+        )
+        .execute(db)
+        .await?;
+        if added.rows_affected() == 0 {
+            return Err(Error::invalid(
+                "alias",
+                "Other content already uses this path.",
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn changed_tags(node: &Node) -> Vec<String> {

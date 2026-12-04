@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (\n                        SELECT FROM revision_translation\n                        WHERE revision_id = $1 AND langcode = $2 AND published\n                    ) AS \"published!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "published!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "8876fe77857ab976ae17c15ea4534ac7a26d2d1b3daa1084411c3b7978e0a9bd"
+}

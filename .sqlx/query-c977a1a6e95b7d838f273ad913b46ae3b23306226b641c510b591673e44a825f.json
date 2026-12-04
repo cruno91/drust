@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT current_revision, latest_revision FROM entity\n                    WHERE id = $1 AND entity_type = 'node' FOR UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "current_revision",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "entity",
+            "name": "current_revision"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "latest_revision",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "entity",
+            "name": "latest_revision"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "c977a1a6e95b7d838f273ad913b46ae3b23306226b641c510b591673e44a825f"
+}

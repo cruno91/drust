@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO path_alias (alias, entity_id) VALUES ($1, $2)\n            ON CONFLICT (alias) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "67f73ef367537c3c301aae2e8839e4e76ef393e852244c43085fcafaa0e04be3"
+}

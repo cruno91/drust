@@ -3,11 +3,20 @@ use std::collections::BTreeMap;
 use rustpal_auth::UserId;
 use rustpal_core::{Entity, EntityId, FieldValue};
 
+use crate::State;
+
 /// Cache tag for anything that lists nodes.
 pub const NODE_LIST_TAG: &str = "node_list";
 
 /// Field values by field name.
 pub type Fields = BTreeMap<String, Vec<FieldValue>>;
+
+/// A version of a node that waits beside the live one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WaitingDraft {
+    pub revision: i64,
+    pub state: State,
+}
 
 /// A piece of content, such as an article.
 #[derive(Debug, Clone, PartialEq)]
@@ -18,7 +27,9 @@ pub struct Node {
     pub revision: Option<i64>,
     pub content_type: String,
     pub title: String,
-    pub published: bool,
+    pub state: State,
+    /// A newer version that is not live yet.
+    pub draft: Option<WaitingDraft>,
     pub owner: Option<UserId>,
     /// Path the node is shown at, such as `/about`.
     pub alias: Option<String>,
@@ -34,7 +45,8 @@ impl Node {
             revision: None,
             content_type: content_type.into(),
             title: String::new(),
-            published: false,
+            state: State::Draft,
+            draft: None,
             owner,
             alias: None,
             fields: Fields::new(),
@@ -44,6 +56,10 @@ impl Node {
 }
 
 impl Node {
+    pub fn is_published(&self) -> bool {
+        self.state == State::Published
+    }
+
     /// Where the node is shown.
     pub fn url(&self) -> String {
         match (&self.alias, self.id) {

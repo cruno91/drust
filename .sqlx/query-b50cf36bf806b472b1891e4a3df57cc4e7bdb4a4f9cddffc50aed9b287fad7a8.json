@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT entity.id, bundle, owner_id, current_revision, title, published,\n                fields AS \"fields: Json<Fields>\",\n                alias AS \"alias?\",\n                extract(epoch FROM created_at)::bigint AS \"created!\"\n            FROM entity\n            JOIN revision_translation ON revision_id = current_revision AND langcode = $1\n            LEFT JOIN path_alias ON entity_id = entity.id\n            WHERE entity.id = ANY($2) AND entity_type = 'node'\n            ORDER BY array_position($2, entity.id)",
+  "query": "SELECT entity.id, bundle, owner_id, current_revision, live.title,\n                live.state AS \"state: State\", live.fields AS \"fields: Json<Fields>\",\n                path_alias.alias AS \"alias?\",\n                extract(epoch FROM created_at)::bigint AS \"created!\",\n                latest_revision, latest.state AS \"latest_state?: State\"\n            FROM entity\n            JOIN revision_translation AS live\n                ON live.revision_id = current_revision AND live.langcode = $1\n            LEFT JOIN revision_translation AS latest\n                ON latest.revision_id = latest_revision AND latest.langcode = $1\n                AND latest_revision <> current_revision\n            LEFT JOIN path_alias ON entity_id = entity.id\n            WHERE entity.id = ANY($2) AND entity_type = 'node'\n            ORDER BY array_position($2, entity.id)",
   "describe": {
     "columns": [
       {
@@ -60,12 +60,12 @@
       },
       {
         "ordinal": 5,
-        "name": "published",
-        "type_info": "Bool",
+        "name": "state: State",
+        "type_info": "Text",
         "origin": {
           "Table": {
             "table": "revision_translation",
-            "name": "published"
+            "name": "state"
           }
         }
       },
@@ -96,6 +96,28 @@
         "name": "created!",
         "type_info": "Int8",
         "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "latest_revision",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "entity",
+            "name": "latest_revision"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "latest_state?: State",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "revision_translation",
+            "name": "state"
+          }
+        }
       }
     ],
     "parameters": {
@@ -113,8 +135,10 @@
       false,
       false,
       false,
-      null
+      null,
+      true,
+      false
     ]
   },
-  "hash": "fc973449a9dce9c013df56e40ad5110367b5ee81d73b380b0b0b88c403ae171b"
+  "hash": "b50cf36bf806b472b1891e4a3df57cc4e7bdb4a4f9cddffc50aed9b287fad7a8"
 }

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE entity SET current_revision = $2 WHERE id = $1",
+  "query": "UPDATE entity SET current_revision = $2, latest_revision = $2 WHERE id = $1",
   "describe": {
     "columns": [],
     "parameters": {
@@ -11,5 +11,5 @@
     },
     "nullable": []
   },
-  "hash": "c00b6f1f726ea2421d81c640ab63dcb03b0a93e9b9046f545fff1ae2233bb1b4"
+  "hash": "417e9519c934ee0b6f1542c3d9aa4022b18026cfcb877c61374fe30c010be856"
 }

@@ -8,6 +8,7 @@ mod error;
 mod field_types;
 mod node;
 mod references;
+mod state;
 mod store;
 mod taxonomy;
 
@@ -17,7 +18,8 @@ pub use access::{
 pub use content::{Content, LANGCODE, NodePresave, Revision};
 pub use content_type::{ContentType, FieldDefinition, id_error, path_error};
 pub use error::{Error, Result};
-pub use node::{Fields, NODE_LIST_TAG, Node};
+pub use node::{Fields, NODE_LIST_TAG, Node, WaitingDraft};
 pub use references::{References, referenced_ids};
+pub use state::State;
 pub use store::{create_entity, update_entity};
 pub use taxonomy::{ADMINISTER_TAXONOMY, Term, Vocabulary, can_manage_terms};

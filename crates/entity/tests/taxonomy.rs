@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
 use rustpal_core::{EntityId, FieldValue};
-use rustpal_entity::{Content, ContentType, Error, FieldDefinition, Node, Vocabulary};
+use rustpal_entity::{Content, ContentType, Error, FieldDefinition, Node, State, Vocabulary};
 use sqlx::PgPool;
 
 fn vocabulary(id: &str) -> Vocabulary {
@@ -13,6 +13,7 @@ fn vocabulary(id: &str) -> Vocabulary {
 
 fn article() -> ContentType {
     ContentType {
+        moderated: false,
         id: "article".into(),
         label: "Article".into(),
         fields: vec![FieldDefinition {
@@ -43,7 +44,7 @@ async fn content(db: &PgPool) -> Content {
 fn tagged(title: &str, terms: &[EntityId]) -> Node {
     let mut node = Node::new("article", None);
     node.title = title.into();
-    node.published = true;
+    node.state = State::Published;
     node.fields.insert(
         "tags".into(),
         terms.iter().copied().map(FieldValue::Ref).collect(),

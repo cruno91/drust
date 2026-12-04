@@ -6,7 +6,7 @@ use object_store::memory::InMemory;
 use rustpal_auth::{Account, PermissionRegistry, RoleId, Roles};
 use rustpal_cache::{Cache, Snapshot};
 use rustpal_core::EntityId;
-use rustpal_entity::{ACCESS_CONTENT, Content, ContentType, Error, Node, permissions};
+use rustpal_entity::{ACCESS_CONTENT, Content, ContentType, Error, Node, State, permissions};
 use rustpal_layout::{Layout, LinkTarget, Menu, MenuLink, Viewer};
 use rustpal_media::MediaLibrary;
 use rustpal_views::Views;
@@ -22,6 +22,7 @@ impl Site {
     async fn new(db: &PgPool) -> Self {
         let content = Arc::new(Content::new(db.clone()).unwrap());
         let page = ContentType {
+            moderated: false,
             id: "page".into(),
             label: "Page".into(),
             fields: vec![],
@@ -47,7 +48,11 @@ impl Site {
     async fn page(&self, title: &str, published: bool) -> EntityId {
         let mut node = Node::new("page", None);
         node.title = title.into();
-        node.published = published;
+        node.state = if published {
+            State::Published
+        } else {
+            State::Draft
+        };
         self.content.save(node, None).await.unwrap()
     }
 

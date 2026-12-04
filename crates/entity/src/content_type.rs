@@ -10,6 +10,9 @@ use crate::{Error, Node, Result, field_types::TERM};
 pub struct ContentType {
     pub id: String,
     pub label: String,
+    /// Whether changes to published content wait until someone publishes them.
+    #[serde(default)]
+    pub moderated: bool,
     pub fields: Vec<FieldDefinition>,
 }
 

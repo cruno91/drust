@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use rustpal_auth::PermissionRegistry;
 use rustpal_core::{EntityId, FieldValue};
-use rustpal_entity::{Content, ContentType, Error, FieldDefinition, Node, Vocabulary};
+use rustpal_entity::{Content, ContentType, Error, FieldDefinition, Node, State, Vocabulary};
 use rustpal_views::{Filter, Sort, SortBy, View, Views};
 use sqlx::PgPool;
 
@@ -18,6 +18,7 @@ fn event() -> ContentType {
         vocabulary: vocabulary.map(Into::into),
     };
     ContentType {
+        moderated: false,
         id: "event".into(),
         label: "Event".into(),
         fields: vec![
@@ -48,7 +49,7 @@ impl Site {
     async fn add(&self, title: &str, fields: &[(&str, FieldValue)]) -> EntityId {
         let mut node = Node::new("event", None);
         node.title = title.into();
-        node.published = true;
+        node.state = State::Published;
         for (name, value) in fields {
             node.fields
                 .entry((*name).into())

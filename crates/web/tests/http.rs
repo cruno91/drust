@@ -125,7 +125,7 @@ impl Client {
 fn article(title: &str, revision: Option<i64>) -> Value {
     json!({
         "title": title,
-        "published": true,
+        "state": "published",
         "alias": "/hello",
         "fields": { "body": [{ "type": "html", "value": "<p>Hi<script>alert(1)</script></p>" }] },
         "revision": revision,
@@ -449,7 +449,7 @@ async fn earlier_versions_can_be_seen_and_restored(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
     let mut draft = article("Secret draft", None);
-    draft["published"] = json!(false);
+    draft["state"] = json!("draft");
     admin.post("/node/add/article", draft).await;
     let id = admin.get("/hello").await.props()["node"]["id"].to_string();
     let edit = format!("/node/{id}/edit");

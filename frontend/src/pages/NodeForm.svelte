@@ -5,7 +5,7 @@
   import Field from '../lib/Field.svelte';
   import FieldInput from '../lib/FieldInput.svelte';
   import { emptyValue } from '../lib/fields';
-  import type { Errors, FieldValue, FormField, MediaItem } from '../lib/types';
+  import type { Errors, FieldValue, FormField, MediaItem, State } from '../lib/types';
 
   interface Props {
     action: string;
@@ -13,7 +13,7 @@
     node: {
       id: number | null;
       title: string;
-      published: boolean;
+      state: State;
       alias: string;
       fields: Record<string, FieldValue[]>;
       revision: number | null;
@@ -29,7 +29,7 @@
   let form = $state(
     untrack(() => ({
       title: node.title,
-      published: node.published,
+      state: node.state,
       alias: node.alias,
       revision: node.revision,
       fields: Object.fromEntries(
@@ -77,6 +77,13 @@
   <Field label="Path (optional)" error={errors.alias}>
     <input type="text" placeholder="/about" bind:value={form.alias} />
   </Field>
-  <label class="check"><input type="checkbox" bind:checked={form.published} /> Published</label>
+  <label class="check">
+    <input
+      type="checkbox"
+      checked={form.state === 'published'}
+      onchange={(event) => (form.state = event.currentTarget.checked ? 'published' : 'draft')}
+    />
+    Published
+  </label>
   <button disabled={saving}>Save</button>
 </form>

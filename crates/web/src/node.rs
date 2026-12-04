@@ -9,7 +9,7 @@ use axum::{
 use rustpal_core::{Access, CacheMetadata, EntityId, FieldValue, Renderable};
 use rustpal_entity::{
     ACCESS_CONTENT, ContentType, Error as EntityError, Fields, NODE_LIST_TAG, Node, Operation,
-    References, Revision, Term, referenced_ids,
+    References, Revision, State as ContentState, Term, referenced_ids,
 };
 use rustpal_layout::LinkTarget;
 use rustpal_media::Media;
@@ -24,7 +24,7 @@ pub(crate) fn summary(node: &Node) -> Value {
         "title": node.title,
         "url": node.url(),
         "type": node.content_type,
-        "published": node.published,
+        "state": node.state,
         "created": node.created,
     })
 }
@@ -230,7 +230,7 @@ pub(crate) async fn show_alias(
 #[derive(Deserialize)]
 pub(crate) struct NodeForm {
     title: String,
-    published: bool,
+    state: ContentState,
     alias: String,
     fields: Fields,
     /// The revision that was being edited.
@@ -242,7 +242,7 @@ impl NodeForm {
         let alias = self.alias.trim();
         node.alias = (!alias.is_empty()).then(|| alias.to_owned());
         node.title = self.title;
-        node.published = self.published;
+        node.state = self.state;
         node.fields = self.fields;
         node.revision = self.revision;
     }
@@ -293,7 +293,7 @@ async fn form_props(app: &App, content_type: &ContentType, node: &Node) -> Resul
         "node": {
             "id": node.id,
             "title": node.title,
-            "published": node.published,
+            "state": node.state,
             "alias": node.alias.as_deref().unwrap_or_default(),
             "fields": node.fields,
             "revision": node.revision,
@@ -363,7 +363,11 @@ pub(crate) async fn new(
 ) -> Result<Response> {
     let content_type = creatable(&app, &visitor, &type_id).await?;
     let mut node = Node::new(type_id, visitor.account.id());
-    node.published = true;
+    node.state = if content_type.moderated {
+        ContentState::Draft
+    } else {
+        ContentState::Published
+    };
     Ok(visitor.page("NodeForm", form_props(&app, &content_type, &node).await?))
 }
 
@@ -431,7 +435,7 @@ fn revision_props(revision: &Revision, current: &Node) -> Value {
     json!({
         "id": revision.id,
         "title": revision.node.title,
-        "published": revision.node.published,
+        "state": revision.node.state,
         "author": revision.author,
         "created": revision.created,
         "isCurrent": current.revision == Some(revision.id),

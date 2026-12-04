@@ -1,6 +1,7 @@
 <script lang="ts">
   import Title from '../lib/Title.svelte';
   import { Link } from '@inertiajs/svelte';
+  import { stateNames } from '../lib/states';
   import type { NodeSummary } from '../lib/types';
 
   let { nodes }: { nodes: NodeSummary[] } = $props();
@@ -22,7 +23,7 @@
           <tr>
             <td><Link href={node.url}>{node.title}</Link></td>
             <td>{node.type}</td>
-            <td>{node.published ? 'Published' : 'Unpublished'}</td>
+            <td>{stateNames[node.state]}</td>
             <td><Link href={`/node/${node.id}/edit`}>Edit</Link></td>
           </tr>
         {/each}

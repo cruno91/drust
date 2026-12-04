@@ -3,6 +3,8 @@ export type FieldValue =
   | { type: 'int' | 'float' | 'ref'; value: number | null }
   | { type: 'bool'; value: boolean };
 
+export type State = 'draft' | 'review' | 'published' | 'archived';
+
 export interface ShownField {
   label: string;
   formatter: string;
@@ -27,7 +29,7 @@ export interface MediaItem {
 export interface RevisionSummary {
   id: number;
   title: string;
-  published: boolean;
+  state: State;
   author: string | null;
   created: number;
   isCurrent: boolean;
@@ -38,7 +40,7 @@ export interface NodeSummary {
   title: string;
   url: string;
   type: string;
-  published: boolean;
+  state: State;
   created: number;
 }
 

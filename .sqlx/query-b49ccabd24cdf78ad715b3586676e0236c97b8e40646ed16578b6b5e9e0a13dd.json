@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE entity SET latest_revision = $2,\n                current_revision = CASE WHEN $3 THEN current_revision ELSE $2 END\n            WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b49ccabd24cdf78ad715b3586676e0236c97b8e40646ed16578b6b5e9e0a13dd"
+}

@@ -3,6 +3,7 @@
   import { Link, router } from '@inertiajs/svelte';
   import { formatDate } from '../lib/date';
   import Fields from '../lib/Fields.svelte';
+  import { stateNames } from '../lib/states';
   import type { NodeSummary, ShownField } from '../lib/types';
 
   interface Props {
@@ -27,7 +28,7 @@
   <h1>{node.title}</h1>
   <p class="muted">
     {formatDate(node.created)}
-    {#if !node.published}<strong>Unpublished</strong>{/if}
+    {#if node.state !== 'published'}<strong>{stateNames[node.state]}</strong>{/if}
   </p>
   <Fields {fields} />
 </article>

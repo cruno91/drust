@@ -256,10 +256,21 @@ impl MediaLibrary {
         Ok(())
     }
 
-    /// Content that uses the media now. Earlier versions do not count.
+    /// Content that uses the media now, or will once a waiting draft is
+    /// published. Earlier versions do not count.
     pub async fn used_by(&self, media: &Media) -> Result<Vec<i64>> {
         let ids = sqlx::query_scalar!(
-            "SELECT DISTINCT entity_id FROM entity_ref WHERE target_id = $1 ORDER BY entity_id",
+            r#"SELECT entity_id AS "id!" FROM entity_ref WHERE target_id = $1
+            UNION
+            SELECT entity.id FROM entity
+            JOIN revision_translation ON revision_id = latest_revision
+            CROSS JOIN jsonb_each(fields) AS field
+            CROSS JOIN jsonb_array_elements(field.value) AS item
+            WHERE latest_revision <> current_revision AND (
+                item = jsonb_build_object('type', 'ref', 'value', $1::bigint)
+                OR strpos(item ->> 'value', '<img data-media="' || $1::bigint || '"') > 0
+            )
+            ORDER BY 1"#,
             media.id.0
         )
         .fetch_all(&self.db)

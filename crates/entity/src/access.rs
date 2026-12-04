@@ -42,7 +42,7 @@ impl Node {
             ..Default::default()
         };
         let access = match operation {
-            Operation::View if self.published => Access::allowed(),
+            Operation::View if self.is_published() => Access::allowed(),
             // Anyone who can edit a draft can see it.
             Operation::View => self
                 .if_owner(account, permissions.check(&VIEW_OWN_UNPUBLISHED))
