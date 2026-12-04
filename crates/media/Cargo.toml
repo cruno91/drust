@@ -1,0 +1,25 @@
+[package]
+name = "rustpal-media"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+image.workspace = true
+object_store.workspace = true
+rand.workspace = true
+rustpal-auth.workspace = true
+rustpal-cache.workspace = true
+rustpal-core.workspace = true
+rustpal-entity.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+tracing.workspace = true
+
+[dev-dependencies]
+rustpal-db.workspace = true
+
+[lints]
+workspace = true

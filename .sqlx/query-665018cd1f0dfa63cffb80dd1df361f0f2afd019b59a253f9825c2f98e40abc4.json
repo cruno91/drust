@@ -1,16 +1,16 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO revision (entity_id) VALUES ($1) RETURNING id",
+  "query": "SELECT DISTINCT entity_id FROM entity_ref WHERE target_id = $1 ORDER BY entity_id",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "id",
+        "name": "entity_id",
         "type_info": "Int8",
         "origin": {
           "Table": {
-            "table": "revision",
-            "name": "id"
+            "table": "entity_ref",
+            "name": "entity_id"
           }
         }
       }
@@ -24,5 +24,5 @@
       false
     ]
   },
-  "hash": "63d542a438e89a0d05fc737f0dd1a1fe08cd71c684de142c861a10ac3876120c"
+  "hash": "665018cd1f0dfa63cffb80dd1df361f0f2afd019b59a253f9825c2f98e40abc4"
 }

@@ -16,6 +16,8 @@ pub enum Error {
     #[error(transparent)]
     Entity(#[from] rustpal_entity::Error),
     #[error(transparent)]
+    Media(rustpal_media::Error),
+    #[error(transparent)]
     Core(#[from] rustpal_core::Error),
     #[error("database query failed")]
     Database(#[from] sqlx::Error),
@@ -66,5 +68,14 @@ impl IntoResponse for Error {
         let mut response = (status, message.clone()).into_response();
         response.extensions_mut().insert(Failure(message));
         response
+    }
+}
+
+impl From<rustpal_media::Error> for Error {
+    fn from(error: rustpal_media::Error) -> Self {
+        match error {
+            rustpal_media::Error::Entity(error) => Self::Entity(error),
+            error => Self::Media(error),
+        }
     }
 }

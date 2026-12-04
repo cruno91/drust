@@ -3,6 +3,7 @@
 mod admin;
 mod assets;
 mod error;
+mod media;
 mod middleware;
 mod node;
 mod renderer;
@@ -16,11 +17,14 @@ use std::{path::Path, sync::Arc};
 
 use axum::{
     Router,
+    extract::DefaultBodyLimit,
     middleware::from_fn_with_state,
     routing::{get, post},
 };
+use object_store::ObjectStore;
 use rustpal_cache::Cache;
 use rustpal_entity::Content;
+use rustpal_media::MediaLibrary;
 use rustpal_views::Views;
 use sqlx::PgPool;
 use tower_http::{services::ServeDir, trace::TraceLayer};
@@ -36,6 +40,7 @@ const CACHED_PAGES: u64 = 10_000;
 pub struct App {
     db: PgPool,
     content: Arc<Content>,
+    media: MediaLibrary,
     views: Views,
     pages: Cache<middleware::CachedPage>,
     assets: Arc<Assets>,
@@ -45,10 +50,17 @@ pub struct App {
 }
 
 impl App {
-    /// `secure_cookies` should only be off for local development over HTTP.
-    pub fn new(db: PgPool, assets: Assets, secure_cookies: bool) -> Result<Self> {
+    /// `files` holds uploads. `secure_cookies` should only be off for local
+    /// development over HTTP.
+    pub fn new(
+        db: PgPool,
+        files: Arc<dyn ObjectStore>,
+        assets: Assets,
+        secure_cookies: bool,
+    ) -> Result<Self> {
         let content = Arc::new(Content::new(db.clone())?);
         Ok(Self {
+            media: MediaLibrary::new(db.clone(), files),
             views: Views::new(db.clone(), content.clone()),
             content,
             pages: Cache::new(db.clone(), CACHED_PAGES),
@@ -105,6 +117,15 @@ impl App {
             .route("/admin/view-preview", post(views::preview))
             .route("/admin/views/{id}", get(views::edit))
             .route("/admin/views/{id}/delete", post(views::delete))
+            .route("/admin/media", get(media::library))
+            .route(
+                "/admin/media/items",
+                get(media::items)
+                    .post(media::upload)
+                    .layer(DefaultBodyLimit::max(media::MAX_UPLOAD)),
+            )
+            .route("/admin/media/{id}", get(media::show).post(media::update))
+            .route("/admin/media/{id}/delete", post(media::delete))
             .route("/admin/content", get(admin::content))
             .route("/admin/types", get(admin::types).post(admin::create_type))
             .route(
@@ -123,6 +144,7 @@ impl App {
             .layer(from_fn_with_state(self.clone(), middleware::identify))
             .layer(from_fn_with_state(self.clone(), middleware::cache_pages))
             .layer(from_fn_with_state(self.clone(), middleware::guard))
+            .route("/files/{name}", get(media::file))
             .nest_service("/assets", ServeDir::new(dist.join("assets")))
             .layer(TraceLayer::new_for_http())
             .with_state(self)

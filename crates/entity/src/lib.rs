@@ -6,11 +6,15 @@ mod content_type;
 mod error;
 mod field_types;
 mod node;
+mod store;
 mod taxonomy;
 
-pub use access::{ACCESS_CONTENT, ADMINISTER_CONTENT_TYPES, Operation, permissions};
+pub use access::{
+    ACCESS_CONTENT, ADMINISTER_CONTENT_TYPES, Operation, can_write_content, permissions,
+};
 pub use content::{Content, LANGCODE, NodePresave, Revision};
 pub use content_type::{ContentType, FieldDefinition, id_error, path_error};
 pub use error::{Error, Result};
 pub use node::{Fields, NODE_LIST_TAG, Node};
+pub use store::{create_entity, update_entity};
 pub use taxonomy::{ADMINISTER_TAXONOMY, Term, Vocabulary, can_manage_terms};

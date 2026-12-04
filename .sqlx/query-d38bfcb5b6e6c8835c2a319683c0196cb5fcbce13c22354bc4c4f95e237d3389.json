@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM entity WHERE id = $1 AND entity_type = 'media'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d38bfcb5b6e6c8835c2a319683c0196cb5fcbce13c22354bc4c4f95e237d3389"
+}

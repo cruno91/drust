@@ -14,14 +14,17 @@ rustpal-cache = { path = "crates/cache" }
 rustpal-core = { path = "crates/core" }
 rustpal-db = { path = "crates/db" }
 rustpal-entity = { path = "crates/entity" }
+rustpal-media = { path = "crates/media" }
 rustpal-views = { path = "crates/views" }
 ammonia = "4"
 anyhow = "1"
 argon2 = "0.6"
 async-trait = "0.1"
-axum = "0.8"
+axum = { version = "0.8", features = ["multipart"] }
 dotenvy = "0.15"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 moka = { version = "0.12", features = ["sync"] }
+object_store = { version = "0.14", default-features = false, features = ["fs"] }
 rand = "0.10"
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
 serde = { version = "1", features = ["derive"] }
@@ -41,3 +44,7 @@ unsafe_code = "forbid"
 [workspace.lints.clippy]
 unwrap_used = "deny"
 expect_used = "deny"
+
+# Resizing images is too slow to test without this.
+[profile.dev.package.image]
+opt-level = 3

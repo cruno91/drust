@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO revision_translation (revision_id, langcode, title, published, fields)\n        VALUES ($1, $2, $3, true, $4)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Text",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a60eb3d5723ebfe9b347c949eaf5c83f2eea747ea7333fa11f56db53ab556ec7"
+}

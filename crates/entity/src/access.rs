@@ -89,6 +89,15 @@ impl ContentType {
     }
 }
 
+/// Whether the account may write content of any type.
+pub fn can_write_content(permissions: &AccountPermissions) -> bool {
+    permissions.has_any(|permission| {
+        let id = permission.as_str();
+        *permission == BYPASS
+            || (id.ends_with(" content") && (id.starts_with("create ") || id.starts_with("edit ")))
+    })
+}
+
 fn type_permission(verb: &str, whose: &str, content_type: &str) -> PermissionId {
     format!("{verb}{whose} {content_type} content").into()
 }

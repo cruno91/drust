@@ -8,6 +8,7 @@ use sqlx::{PgConnection, types::Json};
 
 use crate::{
     Content, ContentType, Error, Fields, Result, content::LANGCODE, content_type::id_error,
+    create_entity, update_entity,
 };
 
 pub const ADMINISTER_TAXONOMY: PermissionId = PermissionId::new("administer taxonomy");
@@ -191,50 +192,16 @@ impl Content {
     pub async fn add_term(&self, vocabulary: &Vocabulary, name: &str) -> Result<EntityId> {
         let mut tx = self.db.begin().await?;
         let name = check_name(&mut tx, &vocabulary.id, name, None).await?;
-        let id = sqlx::query_scalar!(
-            "INSERT INTO entity (entity_type, bundle) VALUES ('term', $1) RETURNING id",
-            vocabulary.id
-        )
-        .fetch_one(&mut *tx)
-        .await?;
-        let revision = sqlx::query_scalar!(
-            "INSERT INTO revision (entity_id) VALUES ($1) RETURNING id",
-            id
-        )
-        .fetch_one(&mut *tx)
-        .await?;
-        sqlx::query!(
-            "INSERT INTO revision_translation (revision_id, langcode, title, published, fields)
-            VALUES ($1, $2, $3, true, '{}')",
-            revision,
-            LANGCODE,
-            name
-        )
-        .execute(&mut *tx)
-        .await?;
-        sqlx::query!(
-            "UPDATE entity SET current_revision = $2 WHERE id = $1",
-            id,
-            revision
-        )
-        .execute(&mut *tx)
-        .await?;
+        let fields = Fields::new();
+        let id = create_entity(&mut tx, "term", &vocabulary.id, None, &name, &fields).await?;
         tx.commit().await?;
-        Ok(EntityId(id))
+        Ok(id)
     }
 
     pub async fn rename_term(&self, term: &Term, name: &str) -> Result<()> {
         let mut tx = self.db.begin().await?;
         let name = check_name(&mut tx, &term.vocabulary, name, Some(term.id)).await?;
-        sqlx::query!(
-            "UPDATE revision_translation SET title = $1
-            FROM entity WHERE revision_id = current_revision AND entity.id = $2 AND langcode = $3",
-            name,
-            term.id.0,
-            LANGCODE
-        )
-        .execute(&mut *tx)
-        .await?;
+        update_entity(&mut tx, term.id, &name, &Fields::new()).await?;
         invalidate(&mut tx, &[term.cache_tag()]).await?;
         tx.commit().await?;
         Ok(())

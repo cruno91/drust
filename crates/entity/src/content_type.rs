@@ -173,7 +173,7 @@ pub fn path_error(path: &str) -> Option<&'static str> {
 fn is_reserved(alias: &str) -> bool {
     matches!(
         alias.split('/').nth(1),
-        Some("admin" | "assets" | "node" | "taxonomy" | "user")
+        Some("admin" | "assets" | "files" | "node" | "taxonomy" | "user")
     )
 }
 

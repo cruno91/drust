@@ -15,6 +15,7 @@ use axum::{
     extract::connect_info::MockConnectInfo,
     http::{Method, Request, StatusCode, header},
 };
+use object_store::memory::InMemory;
 use rustpal_auth::User;
 use rustpal_web::{App, Assets, Renderer, setup};
 use serde_json::{Value, json};
@@ -49,7 +50,13 @@ impl Reply {
 impl Client {
     async fn site(db: &PgPool) -> Self {
         setup(db, "admin", PASSWORD).await.unwrap();
-        let app = App::new(db.clone(), Assets::default(), true).unwrap();
+        let app = App::new(
+            db.clone(),
+            Arc::new(InMemory::new()),
+            Assets::default(),
+            true,
+        )
+        .unwrap();
         Self {
             router: router(app),
             cookie: None,
@@ -349,7 +356,7 @@ async fn anonymous_pages_are_rendered_once(db: PgPool) {
     tokio::spawn(async move { axum::serve(listener, stub).await });
 
     let mut visitor = Client::site(&db).await;
-    let app = App::new(db, Assets::default(), true).unwrap();
+    let app = App::new(db, Arc::new(InMemory::new()), Assets::default(), true).unwrap();
     visitor.router = router(app.with_renderer(Renderer::new(&url).unwrap()));
     for _ in 0..2 {
         let page = html(&visitor, "/").await;
@@ -364,7 +371,7 @@ async fn anonymous_pages_are_rendered_once(db: PgPool) {
 #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
 async fn pages_work_while_the_renderer_is_down(db: PgPool) {
     let mut visitor = Client::site(&db).await;
-    let app = App::new(db, Assets::default(), true).unwrap();
+    let app = App::new(db, Arc::new(InMemory::new()), Assets::default(), true).unwrap();
     let renderer = Renderer::new("http://127.0.0.1:1").unwrap();
     visitor.router = router(app.with_renderer(renderer));
     let page = html(&visitor, "/").await;
@@ -392,7 +399,7 @@ async fn only_a_trusted_proxy_can_say_where_visitors_are(db: PgPool) {
     // Claiming a new address each time did not help.
     assert!(message(visitor.send(guess("203.0.113.9")).await).contains("Too many"));
 
-    let app = App::new(db, Assets::default(), true)
+    let app = App::new(db, Arc::new(InMemory::new()), Assets::default(), true)
         .unwrap()
         .behind_proxy();
     visitor.router = router(app);
@@ -648,5 +655,72 @@ async fn every_missing_page_says_the_same(db: PgPool) {
             "This page does not exist.",
             "{url}"
         );
+    }
+}
+
+async fn upload(client: &Client, name: &str, alt: &str, bytes: &[u8]) -> Reply {
+    let part = |name: &str| format!("--x\r\ncontent-disposition: form-data; name=\"{name}\"");
+    let mut body = format!("{}\r\n\r\n{alt}\r\n", part("alt")).into_bytes();
+    body.extend(format!("{}; filename=\"{name}\"\r\n\r\n", part("file")).into_bytes());
+    body.extend(bytes);
+    body.extend(b"\r\n--x--\r\n");
+    let request = Request::post("/admin/media/items")
+        .header(header::CONTENT_TYPE, "multipart/form-data; boundary=x");
+    client.send(request.body(Body::from(body)).unwrap()).await
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn files_are_public_but_the_library_is_not(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    User::create(&db, "ada", PASSWORD, &[]).await.unwrap();
+    let ada = visitor.log_in("ada").await;
+
+    let reply = upload(&admin, "notes.txt", "", b"hello").await;
+    let item: Value = serde_json::from_str(&reply.body).unwrap();
+    assert_eq!(
+        html(&visitor, item["url"].as_str().unwrap()).await.body,
+        "hello"
+    );
+    assert_eq!(
+        upload(&ada, "notes.txt", "", b"hello").await.status,
+        StatusCode::FORBIDDEN
+    );
+    let page = format!("/admin/media/{}", item["id"]);
+    for url in ["/admin/media", "/admin/media/items", &page] {
+        assert_eq!(admin.get(url).await.status, StatusCode::OK, "{url}");
+        assert_eq!(ada.get(url).await.status, StatusCode::FORBIDDEN, "{url}");
+        assert_eq!(
+            visitor.get(url).await.status,
+            StatusCode::FORBIDDEN,
+            "{url}"
+        );
+    }
+    let change = json!({ "name": "Mine", "alt": "" });
+    assert_eq!(ada.post(&page, change).await.status, StatusCode::FORBIDDEN);
+    let delete = format!("{page}/delete");
+    assert_eq!(
+        ada.post(&delete, json!({})).await.status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        admin.post(&delete, json!({})).await.status,
+        StatusCode::SEE_OTHER
+    );
+    let gone = html(&visitor, item["url"].as_str().unwrap()).await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn refused_uploads_say_why(db: PgPool) {
+    let admin = Client::site(&db).await.log_in("admin").await;
+    let large = vec![0; 26 * 1024 * 1024];
+    for (name, bytes, message) in [
+        ("page.html", &b"<script>"[..], "Choose"),
+        ("big.pdf", &large, "too large"),
+    ] {
+        let reply = upload(&admin, name, "", bytes).await;
+        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(reply.body.contains(message), "{}", reply.body);
     }
 }

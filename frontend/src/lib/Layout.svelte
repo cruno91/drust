@@ -12,6 +12,7 @@
     <Link href="/" class="brand">Rustpal</Link>
     {#if user}
       <Link href="/admin/content">Content</Link>
+      {#if user.canBrowseMedia}<Link href="/admin/media">Media</Link>{/if}
       {#if user.canManageTypes}<Link href="/admin/types">Content types</Link>{/if}
       {#if user.canManageTerms}<Link href="/admin/taxonomy">Taxonomy</Link>{/if}
       {#if user.canManageViews}<Link href="/admin/views">Views</Link>{/if}

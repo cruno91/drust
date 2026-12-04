@@ -10,6 +10,19 @@ export interface ShownField {
   terms: { name: string; url: string }[];
 }
 
+/** A file in the library. `alt`, `width` and `height` are only for images. */
+export interface MediaItem {
+  id: number;
+  name: string;
+  url: string;
+  thumbnail: string | null;
+  srcset: string;
+  alt: string | null;
+  width: number | null;
+  height: number | null;
+  bytes: number;
+}
+
 export interface RevisionSummary {
   id: number;
   title: string;
@@ -71,6 +84,7 @@ export interface CurrentUser {
   canManageTypes: boolean;
   canManageTerms: boolean;
   canManageViews: boolean;
+  canBrowseMedia: boolean;
   canManagePermissions: boolean;
   canManagePeople: boolean;
 }

@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE revision_translation SET title = $1, fields = $2\n        FROM entity WHERE revision_id = current_revision AND entity.id = $3 AND langcode = $4",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Jsonb",
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "997e9e477b6edd3594d136cda3e8a1b962d4473ce3d963741d1c01470cf5428b"
+}
