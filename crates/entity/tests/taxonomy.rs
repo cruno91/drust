@@ -93,7 +93,11 @@ async fn deleted_terms_disappear_from_content(db: PgPool) {
         .unwrap();
 
     let mut node = content.load(id).await.unwrap().unwrap();
-    let terms = content.fit(&article(), &mut node.fields).await.unwrap();
+    let terms = content
+        .fit(&article(), &mut node.fields)
+        .await
+        .unwrap()
+        .terms;
     assert_eq!(terms.len(), 1);
     assert_eq!(node.fields["tags"], [FieldValue::Ref(keep)]);
     content.save(node, None).await.unwrap();

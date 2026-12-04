@@ -2,7 +2,9 @@ use std::sync::Arc;
 
 use rustpal_core::{Error, FieldType, FieldValue, Plugin, PluginRegistry, Result};
 
+// These two are also the types of the entities they refer to.
 pub(crate) const TERM: &str = "term";
+pub(crate) const MEDIA: &str = "media";
 
 struct BuiltIn {
     id: &'static str,
@@ -76,6 +78,13 @@ pub(crate) fn built_in() -> Result<PluginRegistry<dyn FieldType>> {
             label: "Term",
             widget: "TermSelect",
             formatter: "Terms",
+            accepts: |value| matches!(value, FieldValue::Ref(_)),
+        },
+        BuiltIn {
+            id: MEDIA,
+            label: "Image or file",
+            widget: "MediaSelect",
+            formatter: "Media",
             accepts: |value| matches!(value, FieldValue::Ref(_)),
         },
         BuiltIn {

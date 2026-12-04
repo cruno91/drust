@@ -724,3 +724,44 @@ async fn refused_uploads_say_why(db: PgPool) {
         assert!(reply.body.contains(message), "{}", reply.body);
     }
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn content_can_use_media(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    let reply = upload(&admin, "notes.txt", "", b"hello").await;
+    let id = serde_json::from_str::<Value>(&reply.body).unwrap()["id"].take();
+
+    let url = "/admin/types/article";
+    let original = admin.get(url).await.props()["type"].take();
+    let mut changed = original.clone();
+    let field = json!({ "name": "files", "label": "Files", "field_type": "media" });
+    changed["fields"].as_array_mut().unwrap().push(field);
+    admin
+        .post(url, json!({ "original": original, "changed": changed }))
+        .await;
+    let mut node = article("First", None);
+    node["fields"]["files"] = json!([{ "type": "ref", "value": id }]);
+    assert_eq!(
+        admin.post("/node/add/article", node).await.status,
+        StatusCode::SEE_OTHER
+    );
+
+    let name = |page: Value| page["fields"][1]["media"][0]["name"].clone();
+    assert_eq!(name(visitor.get("/hello").await.props()), "notes");
+    let item = format!("/admin/media/{id}");
+    assert_eq!(
+        admin.get(&item).await.props()["usedBy"][0]["title"],
+        "First"
+    );
+    admin.post(&item, json!({ "name": "Minutes" })).await;
+    assert_eq!(name(visitor.get("/hello").await.props()), "Minutes");
+    admin.post(&format!("{item}/delete"), json!({})).await;
+    assert_eq!(
+        visitor.get("/hello").await.props()["fields"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}

@@ -8,6 +8,7 @@ export interface ShownField {
   formatter: string;
   values: FieldValue[];
   terms: { name: string; url: string }[];
+  media: MediaItem[];
 }
 
 /** A file in the library. `alt`, `width` and `height` are only for images. */

@@ -8,6 +8,7 @@ export function emptyValue(field: FormField): FieldValue {
     case 'Checkbox':
       return { type: 'bool', value: false };
     case 'TermSelect':
+    case 'MediaSelect':
       return { type: 'ref', value: null };
     case 'RichText':
       return { type: 'html', value: '' };

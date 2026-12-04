@@ -2,13 +2,13 @@ use std::collections::BTreeMap;
 
 use rustpal_auth::{AccountPermissions, Permission, PermissionId};
 use rustpal_cache::invalidate;
-use rustpal_core::{Access, EntityId, FieldValue};
+use rustpal_core::{Access, EntityId};
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, types::Json};
 
 use crate::{
-    Content, ContentType, Error, Fields, Result, content::LANGCODE, content_type::id_error,
-    create_entity, update_entity,
+    Content, Error, Fields, Result, content::LANGCODE, content_type::id_error, create_entity,
+    update_entity,
 };
 
 pub const ADMINISTER_TAXONOMY: PermissionId = PermissionId::new("administer taxonomy");
@@ -154,7 +154,7 @@ impl Content {
             .ok_or(Error::NotFound)
     }
 
-    async fn terms_by_id(&self, ids: &[i64]) -> Result<Vec<Term>> {
+    pub(crate) async fn terms_by_id(&self, ids: &[i64]) -> Result<Vec<Term>> {
         let rows = sqlx::query!(
             "SELECT entity.id, bundle, title FROM entity
             JOIN revision_translation ON revision_id = current_revision AND langcode = $1
@@ -170,23 +170,6 @@ impl Content {
             name: row.title,
         });
         Ok(terms.collect())
-    }
-
-    /// The terms that the fields refer to and that still exist.
-    pub(crate) async fn referenced_terms(&self, fields: &Fields) -> Result<Vec<Term>> {
-        let ids: Vec<_> = fields
-            .values()
-            .flatten()
-            .filter_map(|value| match value {
-                FieldValue::Ref(id) => Some(id.0),
-                _ => None,
-            })
-            .collect();
-        if ids.is_empty() {
-            Ok(vec![])
-        } else {
-            self.terms_by_id(&ids).await
-        }
     }
 
     pub async fn add_term(&self, vocabulary: &Vocabulary, name: &str) -> Result<EntityId> {
@@ -260,46 +243,4 @@ async fn check_name(
     } else {
         Ok(name.into())
     }
-}
-
-/// Records which terms content refers to: one node, or every node of the type.
-pub(crate) async fn index_terms(
-    db: &mut PgConnection,
-    content_type: &ContentType,
-    node: Option<i64>,
-) -> Result<()> {
-    let (names, vocabularies): (Vec<_>, Vec<_>) = content_type
-        .fields
-        .iter()
-        .filter_map(|field| Some((field.name.clone(), field.term_vocabulary()?.to_owned())))
-        .unzip();
-    sqlx::query!(
-        "DELETE FROM entity_ref USING entity
-        WHERE entity_id = entity.id AND entity_type = 'node' AND bundle = $1
-            AND ($2::bigint IS NULL OR entity.id = $2)",
-        content_type.id,
-        node
-    )
-    .execute(&mut *db)
-    .await?;
-    sqlx::query!(
-        "INSERT INTO entity_ref (entity_id, field, target_id)
-        SELECT DISTINCT node.id, field.name, term.id
-        FROM entity AS node
-        JOIN revision_translation ON revision_id = node.current_revision AND langcode = $1
-        CROSS JOIN unnest($2::text[], $3::text[]) AS field (name, vocabulary)
-        CROSS JOIN jsonb_array_elements(fields -> field.name) AS item
-        JOIN entity AS term ON term.entity_type = 'term' AND term.bundle = field.vocabulary
-            AND term.id = CASE WHEN item ->> 'type' = 'ref' THEN (item ->> 'value')::bigint END
-        WHERE node.entity_type = 'node' AND node.bundle = $4
-            AND ($5::bigint IS NULL OR node.id = $5)",
-        LANGCODE,
-        &names,
-        &vocabularies,
-        content_type.id,
-        node
-    )
-    .execute(db)
-    .await?;
-    Ok(())
 }

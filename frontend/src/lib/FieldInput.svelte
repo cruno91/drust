@@ -1,13 +1,15 @@
 <script lang="ts">
   import { emptyValue } from './fields';
+  import MediaInput from './MediaInput.svelte';
   import RichText from './RichText.svelte';
-  import type { FieldValue, FormField } from './types';
+  import type { FieldValue, FormField, MediaItem } from './types';
 
   let {
     field,
     values = $bindable(),
+    media,
     error,
-  }: { field: FormField; values: FieldValue[]; error?: string } = $props();
+  }: { field: FormField; values: FieldValue[]; media: MediaItem[]; error?: string } = $props();
 </script>
 
 <fieldset class="field">
@@ -22,6 +24,8 @@
         <textarea rows="10" aria-label={field.label} bind:value={item.value}></textarea>
       {:else if item.type === 'text'}
         <input type="text" aria-label={field.label} bind:value={item.value} />
+      {:else if item.type === 'ref' && field.widget === 'MediaSelect'}
+        <MediaInput label={field.label} {media} bind:value={item.value} />
       {:else if item.type === 'ref'}
         <select aria-label={field.label} bind:value={item.value}>
           <option value={null}>None</option>

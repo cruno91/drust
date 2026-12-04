@@ -1,11 +1,12 @@
 use rustpal_auth::UserId;
 use rustpal_cache::invalidate;
-use rustpal_core::{Dispatcher, Entity, EntityId, FieldType, FieldValue, PluginRegistry};
+use rustpal_core::{Dispatcher, Entity, EntityId, FieldType, PluginRegistry};
 use sqlx::{PgPool, types::Json};
 
 use crate::{
-    ContentType, Error, NODE_LIST_TAG, Node, Result, Term, field_types, node::Fields,
-    taxonomy::index_terms,
+    ContentType, Error, NODE_LIST_TAG, Node, Result, field_types,
+    node::Fields,
+    references::{References, index_references},
 };
 
 /// Content is stored per language, but only this one can be edited so far.
@@ -111,7 +112,7 @@ impl Content {
         )
         .execute(&mut *tx)
         .await?;
-        index_terms(&mut tx, changed, None).await?;
+        index_references(&mut tx, changed, None).await?;
         invalidate(&mut tx, &[changed.cache_tag(), NODE_LIST_TAG.to_owned()]).await?;
         tx.commit().await?;
         Ok(())
@@ -132,9 +133,9 @@ impl Content {
     }
 
     /// Drops values that no longer fit the content type, such as those of
-    /// fields that were removed from it, and terms that were deleted. Returns
-    /// the terms that are left.
-    pub async fn fit(&self, content_type: &ContentType, fields: &mut Fields) -> Result<Vec<Term>> {
+    /// fields that were removed from it, and references to things that were
+    /// deleted. Returns what the remaining values refer to.
+    pub async fn fit(&self, content_type: &ContentType, fields: &mut Fields) -> Result<References> {
         fields.retain(|name, values| {
             let field = content_type.fields.iter().find(|field| field.name == *name);
             let Some(field_type) = field.and_then(|field| self.field_types.get(&field.field_type))
@@ -144,15 +145,13 @@ impl Content {
             values.retain(|value| field_type.validate(value).is_ok());
             true
         });
-        let terms = self.referenced_terms(fields).await?;
+        let references = self.references(fields).await?;
         for field in &content_type.fields {
-            if let (Some(vocabulary), Some(values)) =
-                (field.term_vocabulary(), fields.get_mut(&field.name))
-            {
-                values.retain(|value| is_term(value, vocabulary, &terms));
+            if let Some(values) = fields.get_mut(&field.name) {
+                values.retain(|value| references.allow(field, value));
             }
         }
-        Ok(terms)
+        Ok(references)
     }
 
     pub async fn load(&self, id: EntityId) -> Result<Option<Node>> {
@@ -268,16 +267,15 @@ impl Content {
         }
         let content_type = self.content_type(&node.content_type).await?;
         content_type.validate_node(&node, &self.field_types)?;
-        let terms = self.referenced_terms(&node.fields).await?;
+        let references = self.references(&node.fields).await?;
         for field in &content_type.fields {
-            if let (Some(vocabulary), Some(values)) =
-                (field.term_vocabulary(), node.fields.get(&field.name))
-                && !values
-                    .iter()
-                    .all(|value| is_term(value, vocabulary, &terms))
-            {
+            let mut values = node.fields.get(&field.name).into_iter().flatten();
+            if !values.all(|value| references.allow(field, value)) {
                 let field = format!("fields.{}", field.name);
-                return Err(Error::invalid(&field, "Choose a term from the list."));
+                return Err(Error::invalid(
+                    &field,
+                    "This no longer exists. Choose another.",
+                ));
             }
         }
 
@@ -354,7 +352,7 @@ impl Content {
             }
         }
 
-        index_terms(&mut tx, &content_type, Some(id)).await?;
+        index_references(&mut tx, &content_type, Some(id)).await?;
         node.id = Some(EntityId(id));
         invalidate(&mut tx, &changed_tags(&node)).await?;
         tx.commit().await?;
@@ -377,12 +375,6 @@ impl Content {
         tx.commit().await?;
         Ok(())
     }
-}
-
-fn is_term(value: &FieldValue, vocabulary: &str, terms: &[Term]) -> bool {
-    terms
-        .iter()
-        .any(|term| *value == FieldValue::Ref(term.id) && term.vocabulary == vocabulary)
 }
 
 fn changed_tags(node: &Node) -> Vec<String> {

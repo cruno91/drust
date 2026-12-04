@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Link } from '@inertiajs/svelte';
   import FieldValues from './FieldValues.svelte';
+  import MediaView from './MediaView.svelte';
   import type { ShownField } from './types';
 
   let { fields }: { fields: ShownField[] } = $props();
@@ -13,6 +14,8 @@
       <p class="row">
         {#each field.terms as term (term.url)}<Link href={term.url}>{term.name}</Link>{/each}
       </p>
+    {:else if field.media.length}
+      {#each field.media as item (item.id)}<MediaView {item} />{/each}
     {:else}
       <FieldValues formatter={field.formatter} values={field.values} />
     {/if}

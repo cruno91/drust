@@ -9,12 +9,13 @@ use axum::{
 use rustpal_core::{Access, CacheMetadata, EntityId, FieldValue, Renderable};
 use rustpal_entity::{
     ACCESS_CONTENT, ContentType, Error as EntityError, Fields, NODE_LIST_TAG, Node, Operation,
-    Revision, Term,
+    References, Revision, Term,
 };
+use rustpal_media::Media;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{App, Error, Result, taxonomy, views, visitor::Visitor};
+use crate::{App, Error, Result, media, taxonomy, views, visitor::Visitor};
 
 pub(crate) fn url(node: &Node) -> String {
     match (&node.alias, node.id) {
@@ -101,13 +102,14 @@ impl Renderable for NodePage {
     }
 }
 
-/// The node's values, ready to show, and the terms among them.
+/// The node's values, ready to show, and the cache tags of what they refer to.
 async fn field_props(
     app: &App,
     content_type: &ContentType,
     node: &mut Node,
-) -> Result<(Vec<Value>, Vec<Term>)> {
-    let terms = app.content.fit(content_type, &mut node.fields).await?;
+) -> Result<(Vec<Value>, Vec<String>)> {
+    let References { terms, media } = app.content.fit(content_type, &mut node.fields).await?;
+    let media = app.media.by_ids(&media).await?;
     let fields = content_type
         .fields
         .iter()
@@ -122,15 +124,25 @@ async fn field_props(
                 .filter_map(|value| terms.iter().find(|term| *value == FieldValue::Ref(term.id)))
                 .map(|term| json!({ "name": term.name, "url": taxonomy::url(term) }))
                 .collect();
+            let files: Vec<_> = values
+                .iter()
+                .filter_map(|value| media.iter().find(|item| *value == FieldValue::Ref(item.id)))
+                .map(media::props)
+                .collect();
             Some(json!({
                 "label": field.label,
                 "formatter": formatter,
                 "values": values,
                 "terms": links,
+                "media": files,
             }))
         })
         .collect();
-    Ok((fields, terms))
+    let tags = terms
+        .iter()
+        .map(Term::cache_tag)
+        .chain(media.iter().map(Media::cache_tag));
+    Ok((fields, tags.collect()))
 }
 
 async fn show_node(app: &App, visitor: &Visitor, mut node: Node) -> Result<Response> {
@@ -146,14 +158,11 @@ async fn show_node(app: &App, visitor: &Visitor, mut node: Node) -> Result<Respo
         return Err(Error::Denied);
     }
     let content_type = app.content.content_type(&node.content_type).await?;
-    let (fields, terms) = field_props(app, &content_type, &mut node).await?;
+    let (fields, mut tags) = field_props(app, &content_type, &mut node).await?;
+    tags.push(content_type.cache_tag());
     visitor.show(&NodePage {
         node,
-        tags: terms
-            .iter()
-            .map(Term::cache_tag)
-            .chain([content_type.cache_tag()])
-            .collect(),
+        tags,
         fields,
         view,
         update,
@@ -221,6 +230,22 @@ fn form_url(node: &Node) -> String {
 }
 
 async fn form_props(app: &App, content_type: &ContentType, node: &Node) -> Result<Value> {
+    let chosen: Vec<_> = node
+        .fields
+        .values()
+        .flatten()
+        .filter_map(|value| match value {
+            FieldValue::Ref(id) => Some(*id),
+            _ => None,
+        })
+        .collect();
+    let chosen: Vec<_> = app
+        .media
+        .by_ids(&chosen)
+        .await?
+        .iter()
+        .map(media::props)
+        .collect();
     let mut fields = Vec::new();
     for field in &content_type.fields {
         let Some(field_type) = app.content.field_types.get(&field.field_type) else {
@@ -246,6 +271,7 @@ async fn form_props(app: &App, content_type: &ContentType, node: &Node) -> Resul
     Ok(json!({
         "action": form_url(node),
         "type": { "label": content_type.label, "fields": fields },
+        "media": chosen,
         "node": {
             "id": node.id,
             "title": node.title,
