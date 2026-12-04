@@ -1,9 +1,10 @@
 <script lang="ts">
+  import Title from '../lib/Title.svelte';
   import { router } from '@inertiajs/svelte';
   import MediaBrowser from '../lib/MediaBrowser.svelte';
 </script>
 
-<svelte:head><title>Media | Rustpal</title></svelte:head>
+<Title text="Media" />
 
 <h1>Media</h1>
 <MediaBrowser onpick={(item) => router.visit(`/admin/media/${item.id}`)} />

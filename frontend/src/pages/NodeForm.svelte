@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Title from '../lib/Title.svelte';
   import { router } from '@inertiajs/svelte';
   import { untrack } from 'svelte';
   import Field from '../lib/Field.svelte';
@@ -57,7 +58,7 @@
   }
 </script>
 
-<svelte:head><title>{node.id ? 'Edit' : 'Add'} {type.label} | Rustpal</title></svelte:head>
+<Title text={`${node.id ? 'Edit' : 'Add'} ${type.label}`} />
 
 <h1>{node.id ? 'Edit' : 'Add'} {type.label.toLowerCase()}</h1>
 <form onsubmit={save}>

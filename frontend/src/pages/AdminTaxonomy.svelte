@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Title from '../lib/Title.svelte';
   import { Link, useForm } from '@inertiajs/svelte';
   import Field from '../lib/Field.svelte';
   import type { Vocabulary } from '../lib/types';
@@ -12,7 +13,7 @@
   }
 </script>
 
-<svelte:head><title>Taxonomy | Rustpal</title></svelte:head>
+<Title text="Taxonomy" />
 
 <h1>Taxonomy</h1>
 <ul>

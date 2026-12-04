@@ -138,6 +138,7 @@ impl App {
                 "/admin/blocks",
                 get(layout::blocks).post(layout::save_blocks),
             )
+            .route("/admin/site", get(layout::site).post(layout::save_site))
             .route("/admin/menus/{id}", get(layout::menu))
             .route("/admin/menus/{id}/delete", post(layout::delete_menu))
             .route("/admin/content", get(admin::content))

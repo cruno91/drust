@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Title from '../lib/Title.svelte';
   import { Link, router } from '@inertiajs/svelte';
   import Field from '../lib/Field.svelte';
   import type { Menu } from '../lib/menus';
@@ -14,7 +15,7 @@
   }
 </script>
 
-<svelte:head><title>Menus | Rustpal</title></svelte:head>
+<Title text="Menus" />
 
 <h1>Menus</h1>
 <ul>

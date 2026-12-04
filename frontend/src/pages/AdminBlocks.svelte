@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Title from '../lib/Title.svelte';
   import { router } from '@inertiajs/svelte';
   import { untrack } from 'svelte';
   import type { BlockOptions, Option, PlacedBlock } from '../lib/blocks';
@@ -56,7 +57,7 @@
   }
 </script>
 
-<svelte:head><title>Blocks | Rustpal</title></svelte:head>
+<Title text="Blocks" />
 
 {#snippet choices(label: string, from: Option[], chosen: string[])}
   <fieldset class="field">

@@ -23,6 +23,7 @@
       {#if user.canManageViews}<Link href="/admin/views">Views</Link>{/if}
       {#if user.canManageMenus}<Link href="/admin/menus">Menus</Link>{/if}
       {#if user.canManageBlocks}<Link href="/admin/blocks">Blocks</Link>{/if}
+      {#if user.canManageSite}<Link href="/admin/site">Settings</Link>{/if}
       {#if user.canManagePeople}<Link href="/admin/people">People</Link>{/if}
       {#if user.canManagePermissions}<Link href="/admin/permissions">Permissions</Link>{/if}
       <span class="spacer"></span>
@@ -34,7 +35,7 @@
 {#if blocks}
   <header>
     <nav aria-label="Site">
-      <Link href="/" class="brand">Rustpal</Link>
+      <Link href="/" class="brand">{page.props.site.name}</Link>
       <Blocks {blocks} region="header" />
       <span class="spacer"></span>
       {#if !user}<Link href="/user/login">Log in</Link>{/if}

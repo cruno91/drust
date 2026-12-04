@@ -1,10 +1,11 @@
 <script lang="ts">
+  import Title from '../lib/Title.svelte';
   import { Link } from '@inertiajs/svelte';
 
   let { types }: { types: { id: string; label: string }[] } = $props();
 </script>
 
-<svelte:head><title>Add content | Rustpal</title></svelte:head>
+<Title text="Add content" />
 
 <h1>Add content</h1>
 <ul>

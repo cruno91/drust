@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Title from '../lib/Title.svelte';
   import { router } from '@inertiajs/svelte';
   import { untrack } from 'svelte';
   import Field from '../lib/Field.svelte';
@@ -108,7 +109,7 @@
   }
 </script>
 
-<svelte:head><title>{original ? 'Edit' : 'Add'} view | Rustpal</title></svelte:head>
+<Title text={`${original ? 'Edit' : 'Add'} view`} />
 
 <h1>{original ? 'Edit' : 'Add'} view</h1>
 <form onsubmit={save}>

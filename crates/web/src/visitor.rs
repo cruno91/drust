@@ -10,7 +10,7 @@ use rustpal_auth::{
 };
 use rustpal_core::{CacheMetadata, Renderable};
 use rustpal_entity::{ADMINISTER_CONTENT_TYPES, can_manage_terms};
-use rustpal_layout::{ADMINISTER_BLOCKS, ADMINISTER_MENUS, BuiltBlock};
+use rustpal_layout::{ADMINISTER_BLOCKS, ADMINISTER_MENUS, ADMINISTER_SITE, BuiltBlock, Site};
 use rustpal_media::can_browse;
 use rustpal_views::ADMINISTER_VIEWS;
 use serde_json::{Value, json};
@@ -31,6 +31,7 @@ pub(crate) struct Visitor {
     pub permissions: AccountPermissions,
     pub assets: Arc<Assets>,
     pub url: String,
+    pub site: Site,
     /// What surrounds the content. Administration pages have nothing.
     pub blocks: Option<Arc<(Vec<BuiltBlock>, CacheMetadata)>>,
     /// Type of the content that the page shows.
@@ -65,7 +66,7 @@ impl Visitor {
     /// Shows a page that can be cached.
     pub fn show(&self, page: &impl Renderable) -> Result<Response> {
         let mut response = self.page(page.component(), page.props()?);
-        let mut cache = page.cache_metadata();
+        let mut cache = page.cache_metadata().with_tag(Site::CACHE_TAG);
         if let Some(blocks) = &self.blocks {
             cache = cache.merge(blocks.1.clone());
         }
@@ -81,6 +82,7 @@ impl Visitor {
         errors: &BTreeMap<String, String>,
     ) -> Response {
         props["errors"] = json!(errors);
+        props["site"] = json!({ "name": self.site.name });
         props["blocks"] = json!(self.blocks.as_ref().map(|blocks| {
             let is_shown = |block: &&BuiltBlock| {
                 let types = &block.content_types;
@@ -100,6 +102,7 @@ impl Visitor {
             "canBrowseMedia": can_browse(&self.permissions),
             "canManageMenus": self.permissions.has(&ADMINISTER_MENUS),
             "canManageBlocks": self.permissions.has(&ADMINISTER_BLOCKS),
+            "canManageSite": self.permissions.has(&ADMINISTER_SITE),
             "canManagePermissions": self.permissions.has(&ADMINISTER_PERMISSIONS),
             "canManagePeople": self.permissions.has(&ADMINISTER_USERS),
         })));

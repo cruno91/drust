@@ -164,6 +164,7 @@ pub(crate) async fn identify(
     };
     let visitor = Visitor {
         permissions,
+        site: app.layout.site().await?,
         blocks,
         content_type: None,
         user,

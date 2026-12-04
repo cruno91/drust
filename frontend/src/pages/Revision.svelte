@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Title from '../lib/Title.svelte';
   import { Link, router } from '@inertiajs/svelte';
   import Fields from '../lib/Fields.svelte';
   import type { NodeSummary, RevisionSummary, ShownField } from '../lib/types';
@@ -12,7 +13,7 @@
   let { node, fields, revision, canRestore }: Props = $props();
 </script>
 
-<svelte:head><title>Earlier version of {node.title} | Rustpal</title></svelte:head>
+<Title text={`Earlier version of ${node.title}`} />
 
 <p><Link href={`/node/${node.id}/history`}>History</Link></p>
 <article>

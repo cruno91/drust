@@ -5,8 +5,12 @@ mod block_types;
 mod layout;
 mod link;
 mod menu;
+mod site;
 
 pub use block::{Block, BlockContent, BlockType, BuiltBlock, Region, Visibility};
-pub use layout::{ADMINISTER_BLOCKS, ADMINISTER_MENUS, Layout, Viewer, permissions};
+pub use layout::{
+    ADMINISTER_BLOCKS, ADMINISTER_MENUS, ADMINISTER_SITE, Layout, Viewer, permissions,
+};
 pub use link::{Link, LinkTarget};
 pub use menu::{Menu, MenuLink};
+pub use site::Site;

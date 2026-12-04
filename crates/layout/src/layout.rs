@@ -13,10 +13,13 @@ pub const ADMINISTER_MENUS: PermissionId = PermissionId::new("administer menus")
 
 pub const ADMINISTER_BLOCKS: PermissionId = PermissionId::new("administer blocks");
 
+pub const ADMINISTER_SITE: PermissionId = PermissionId::new("administer site");
+
 pub fn permissions() -> Vec<Permission> {
     [
         (ADMINISTER_MENUS, "Manage menus"),
         (ADMINISTER_BLOCKS, "Manage blocks"),
+        (ADMINISTER_SITE, "Manage site settings"),
     ]
     .map(|(id, title)| Permission {
         id,

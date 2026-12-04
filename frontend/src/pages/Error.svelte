@@ -1,10 +1,11 @@
 <script lang="ts">
+  import Title from '../lib/Title.svelte';
   import { Link, page } from '@inertiajs/svelte';
 
   let { status, message }: { status: number; message: string } = $props();
 </script>
 
-<svelte:head><title>{message} | Rustpal</title></svelte:head>
+<Title text={`${message}`} />
 
 <h1>{message}</h1>
 {#if status === 403 && !page.props.user}

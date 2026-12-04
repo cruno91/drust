@@ -402,9 +402,18 @@ dialog::backdrop {
   color: inherit;
 }
 
+.admin-bar nav {
+  max-width: none;
+  gap: 0.25rem 1rem;
+}
+
 .columns {
   max-width: 60rem;
   margin: 0 auto;
+}
+
+.columns > main {
+  width: 100%;
 }
 
 @media (min-width: 48rem) {

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Title from '../lib/Title.svelte';
   import { router, useForm } from '@inertiajs/svelte';
   import Field from '../lib/Field.svelte';
   import type { Role } from '../lib/types';
@@ -26,7 +27,7 @@
   }
 </script>
 
-<svelte:head><title>Permissions | Rustpal</title></svelte:head>
+<Title text="Permissions" />
 
 <h1>Permissions</h1>
 <p class="muted">Changes apply immediately. Everyone who is logged in has the authenticated role.</p>

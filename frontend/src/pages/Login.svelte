@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Title from '../lib/Title.svelte';
   import { useForm } from '@inertiajs/svelte';
   import Field from '../lib/Field.svelte';
 
@@ -10,7 +11,7 @@
   }
 </script>
 
-<svelte:head><title>Log in | Rustpal</title></svelte:head>
+<Title text="Log in" />
 
 <h1>Log in</h1>
 <form onsubmit={submit}>

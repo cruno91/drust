@@ -8,7 +8,9 @@ use axum::{
 use rustpal_auth::Roles;
 use rustpal_core::EntityId;
 use rustpal_entity::{Error as EntityError, Operation};
-use rustpal_layout::{ADMINISTER_BLOCKS, ADMINISTER_MENUS, Block, LinkTarget, Menu};
+use rustpal_layout::{
+    ADMINISTER_BLOCKS, ADMINISTER_MENUS, ADMINISTER_SITE, Block, LinkTarget, Menu, Site,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -185,4 +187,40 @@ pub(crate) async fn save_blocks(
         Err(error) => return Err(error.into()),
     };
     Ok(visitor.invalid("AdminBlocks", block_props(&app).await?, &errors))
+}
+
+async fn site_props(app: &App) -> Result<Value> {
+    let site = app.layout.site().await?;
+    let links: Vec<_> = site.front_page.iter().collect();
+    Ok(json!({ "settings": site, "options": link_options(app, &links).await? }))
+}
+
+pub(crate) async fn site(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+) -> Result<Response> {
+    visitor.require(&ADMINISTER_SITE)?;
+    Ok(visitor.page("AdminSite", site_props(&app).await?))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct SiteChange {
+    /// The settings as they were when the form was opened.
+    original: Site,
+    changed: Site,
+}
+
+pub(crate) async fn save_site(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+    Json(SiteChange { original, changed }): Json<SiteChange>,
+) -> Result<Response> {
+    visitor.require(&ADMINISTER_SITE)?;
+    let errors = match app.layout.save_site(&original, &changed).await {
+        Ok(()) => return Ok(Redirect::to("/admin/site").into_response()),
+        Err(EntityError::Invalid(errors)) => errors,
+        Err(EntityError::Conflict) => conflict("page"),
+        Err(error) => return Err(error.into()),
+    };
+    Ok(visitor.invalid("AdminSite", site_props(&app).await?, &errors))
 }

@@ -11,6 +11,7 @@ use rustpal_entity::{
     ACCESS_CONTENT, ContentType, Error as EntityError, Fields, NODE_LIST_TAG, Node, Operation,
     References, Revision, Term, referenced_ids,
 };
+use rustpal_layout::LinkTarget;
 use rustpal_media::Media;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -48,7 +49,27 @@ impl Renderable for Home {
 pub(crate) async fn home(
     State(app): State<App>,
     Extension(visitor): Extension<Visitor>,
+    uri: Uri,
 ) -> Result<Response> {
+    // What was chosen can be gone or closed by now. Then the newest content is
+    // shown instead.
+    match &visitor.site.front_page {
+        Some(LinkTarget::Node(id)) => {
+            if let Some(node) = app.content.load(*id).await?
+                && can_view(&visitor, &node)
+            {
+                return show_node(&app, &visitor, node).await;
+            }
+        }
+        Some(LinkTarget::View(id)) => match app.views.get(id).await {
+            Ok(view) if view.access(&visitor.permissions).is_allowed() => {
+                return views::show(&app, &visitor, view, &uri).await;
+            }
+            Ok(_) | Err(EntityError::NotFound) => {}
+            Err(error) => return Err(error.into()),
+        },
+        _ => {}
+    }
     let access = visitor.permissions.check(&ACCESS_CONTENT);
     if !access.is_allowed() {
         return Err(Error::Denied);

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Title from '../lib/Title.svelte';
   import { Link, router } from '@inertiajs/svelte';
   import TypeForm from '../lib/TypeForm.svelte';
   import type { ContentType, Errors, Vocabulary } from '../lib/types';
@@ -12,7 +13,7 @@
   let { types, fieldTypes, vocabularies, errors }: Props = $props();
 </script>
 
-<svelte:head><title>Content types | Rustpal</title></svelte:head>
+<Title text="Content types" />
 
 <h1>Content types</h1>
 <ul>

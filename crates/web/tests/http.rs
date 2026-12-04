@@ -197,6 +197,7 @@ async fn pages_are_closed_without_permission(db: PgPool) {
             "/admin/add-view",
             "/admin/menus",
             "/admin/blocks",
+            "/admin/site",
             "/admin/menus/main",
             "/admin/permissions",
             "/admin/people",
@@ -899,4 +900,43 @@ async fn blocks_surround_public_pages(db: PgPool) {
         ["All", "Articles"]
     );
     assert_eq!(titles(visitor.get("/missing").await.props()), ["All"]);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn the_front_page_can_be_chosen(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    admin
+        .post("/node/add/article", article("Welcome", None))
+        .await;
+    let node = admin.get("/hello").await.props()["node"].take();
+    assert_eq!(visitor.get("/").await.props()["site"]["name"], "Rustpal");
+
+    let original = admin.get("/admin/site").await.props()["settings"].take();
+    let front_page = json!({ "kind": "node", "value": node["id"] });
+    let changed = json!({ "name": "Fjord News", "front_page": front_page });
+    let change = json!({ "original": original, "changed": changed });
+    assert_eq!(
+        visitor.post("/admin/site", change.clone()).await.status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        admin.post("/admin/site", change).await.status,
+        StatusCode::SEE_OTHER
+    );
+    let page = visitor.get("/").await.props();
+    assert_eq!(
+        (&page["site"]["name"], &page["node"]["title"]),
+        (&json!("Fjord News"), &json!("Welcome"))
+    );
+
+    // Without its content, the front page shows what is newest.
+    admin
+        .post(&format!("/node/{}/delete", node["id"]), json!({}))
+        .await;
+    let page = visitor.get("/").await;
+    assert_eq!(
+        (page.status, &page.props()["nodes"]),
+        (StatusCode::OK, &json!([]))
+    );
 }

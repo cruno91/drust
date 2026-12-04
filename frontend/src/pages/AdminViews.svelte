@@ -1,11 +1,12 @@
 <script lang="ts">
+  import Title from '../lib/Title.svelte';
   import { Link } from '@inertiajs/svelte';
   import type { View } from '../lib/views';
 
   let { views }: { views: View[] } = $props();
 </script>
 
-<svelte:head><title>Views | Rustpal</title></svelte:head>
+<Title text="Views" />
 
 <div class="row">
   <h1>Views</h1>

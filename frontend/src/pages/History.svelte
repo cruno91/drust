@@ -1,11 +1,12 @@
 <script lang="ts">
+  import Title from '../lib/Title.svelte';
   import { Link } from '@inertiajs/svelte';
   import type { NodeSummary, RevisionSummary } from '../lib/types';
 
   let { node, revisions }: { node: NodeSummary; revisions: RevisionSummary[] } = $props();
 </script>
 
-<svelte:head><title>History of {node.title} | Rustpal</title></svelte:head>
+<Title text={`History of ${node.title}`} />
 
 <p><Link href={node.url}>{node.title}</Link></p>
 <h1>History</h1>

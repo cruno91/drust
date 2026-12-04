@@ -47,4 +47,5 @@ cargo sqlx prepare --workspace -- --all-targets
 | `entity` | Content types, nodes and taxonomy |
 | `media` | Uploaded images and documents |
 | `views` | Lists of content, built from filters and sorting |
+| `layout` | Menus, blocks and site settings |
 | `web` | HTTP routes, and the `rustpal` command |

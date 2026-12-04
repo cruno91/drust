@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Title from '../lib/Title.svelte';
   import { Link, router, useForm } from '@inertiajs/svelte';
   import { untrack } from 'svelte';
   import Field from '../lib/Field.svelte';
@@ -30,7 +31,7 @@
   }
 </script>
 
-<svelte:head><title>{item.name} | Rustpal</title></svelte:head>
+<Title text={`${item.name}`} />
 
 <p><Link href="/admin/media">Media</Link></p>
 <h1>{item.name}</h1>

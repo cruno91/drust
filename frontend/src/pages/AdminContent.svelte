@@ -1,11 +1,12 @@
 <script lang="ts">
+  import Title from '../lib/Title.svelte';
   import { Link } from '@inertiajs/svelte';
   import type { NodeSummary } from '../lib/types';
 
   let { nodes }: { nodes: NodeSummary[] } = $props();
 </script>
 
-<svelte:head><title>Content | Rustpal</title></svelte:head>
+<Title text="Content" />
 
 <div class="row">
   <h1>Content</h1>

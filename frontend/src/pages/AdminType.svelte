@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Title from '../lib/Title.svelte';
   import { router } from '@inertiajs/svelte';
   import { untrack } from 'svelte';
   import TypeForm from '../lib/TypeForm.svelte';
@@ -21,7 +22,7 @@
   }
 </script>
 
-<svelte:head><title>Edit {type.label} | Rustpal</title></svelte:head>
+<Title text={`Edit ${type.label}`} />
 
 <h1>Edit {type.label.toLowerCase()}</h1>
 <TypeForm type={original} {fieldTypes} {vocabularies} {errors} onsave={save} />

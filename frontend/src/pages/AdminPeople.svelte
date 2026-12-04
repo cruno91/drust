@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Title from '../lib/Title.svelte';
   import { router, useForm } from '@inertiajs/svelte';
   import Field from '../lib/Field.svelte';
   import type { Role } from '../lib/types';
@@ -34,7 +35,7 @@
   }
 </script>
 
-<svelte:head><title>People | Rustpal</title></svelte:head>
+<Title text="People" />
 
 <h1>People</h1>
 <div class="scroll">

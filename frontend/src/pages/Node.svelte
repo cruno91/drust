@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Title from '../lib/Title.svelte';
   import { Link, router } from '@inertiajs/svelte';
   import { formatDate } from '../lib/date';
   import Fields from '../lib/Fields.svelte';
@@ -20,7 +21,7 @@
   }
 </script>
 
-<svelte:head><title>{node.title} | Rustpal</title></svelte:head>
+<Title text={`${node.title}`} />
 
 <article>
   <h1>{node.title}</h1>

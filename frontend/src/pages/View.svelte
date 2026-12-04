@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Title from '../lib/Title.svelte';
   import { Link } from '@inertiajs/svelte';
   import Teasers from '../lib/Teasers.svelte';
   import type { NodeSummary } from '../lib/types';
@@ -13,7 +14,7 @@
   let { label, nodes, page, pages, path }: Props = $props();
 </script>
 
-<svelte:head><title>{label} | Rustpal</title></svelte:head>
+<Title text={`${label}`} />
 
 <h1>{label}</h1>
 <Teasers {nodes} />
