@@ -3,6 +3,7 @@
 mod admin;
 mod assets;
 mod error;
+mod layout;
 mod media;
 mod middleware;
 mod node;
@@ -24,6 +25,7 @@ use axum::{
 use object_store::ObjectStore;
 use rustpal_cache::Cache;
 use rustpal_entity::Content;
+use rustpal_layout::Layout;
 use rustpal_media::MediaLibrary;
 use rustpal_views::Views;
 use sqlx::PgPool;
@@ -42,6 +44,7 @@ pub struct App {
     content: Arc<Content>,
     media: MediaLibrary,
     views: Views,
+    layout: Layout,
     pages: Cache<middleware::CachedPage>,
     assets: Arc<Assets>,
     secure_cookies: bool,
@@ -59,9 +62,11 @@ impl App {
         secure_cookies: bool,
     ) -> Result<Self> {
         let content = Arc::new(Content::new(db.clone())?);
+        let views = Views::new(db.clone(), content.clone());
         Ok(Self {
             media: MediaLibrary::new(db.clone(), files),
-            views: Views::new(db.clone(), content.clone()),
+            layout: Layout::new(db.clone(), content.clone(), views.clone()),
+            views,
             content,
             pages: Cache::new(db.clone(), CACHED_PAGES),
             assets: Arc::new(assets),
@@ -126,6 +131,10 @@ impl App {
             )
             .route("/admin/media/{id}", get(media::show).post(media::update))
             .route("/admin/media/{id}/delete", post(media::delete))
+            .route("/admin/content-search", get(layout::search_content))
+            .route("/admin/menus", get(layout::menus).post(layout::save_menu))
+            .route("/admin/menus/{id}", get(layout::menu))
+            .route("/admin/menus/{id}/delete", post(layout::delete_menu))
             .route("/admin/content", get(admin::content))
             .route("/admin/types", get(admin::types).post(admin::create_type))
             .route(

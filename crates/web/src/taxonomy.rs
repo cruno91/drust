@@ -14,10 +14,6 @@ use serde_json::{Value, json};
 
 use crate::{App, Error, Result, views, visitor::Visitor};
 
-pub(crate) fn url(term: &Term) -> String {
-    format!("/taxonomy/{}", term.id)
-}
-
 /// Content that has the term.
 pub(crate) async fn show(
     State(app): State<App>,
@@ -88,7 +84,7 @@ async fn show_terms(
     let terms = app.content.terms(&vocabulary.id).await?;
     let terms: Vec<_> = terms
         .iter()
-        .map(|term| json!({ "id": term.id, "name": term.name, "url": url(term) }))
+        .map(|term| json!({ "id": term.id, "name": term.name, "url": term.url() }))
         .collect();
     let props = json!({ "vocabulary": vocabulary, "terms": terms });
     if errors.is_empty() {

@@ -43,6 +43,17 @@ impl Node {
     }
 }
 
+impl Node {
+    /// Where the node is shown.
+    pub fn url(&self) -> String {
+        match (&self.alias, self.id) {
+            (Some(alias), _) => alias.clone(),
+            (None, Some(id)) => format!("/node/{id}"),
+            (None, None) => "/".to_owned(),
+        }
+    }
+}
+
 impl Entity for Node {
     fn id(&self) -> Option<EntityId> {
         self.id

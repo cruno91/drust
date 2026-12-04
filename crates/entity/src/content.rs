@@ -150,6 +150,22 @@ impl Content {
         self.load_many(&ids).await
     }
 
+    /// The newest nodes with the text in their title.
+    pub async fn search(&self, text: &str, limit: i64) -> Result<Vec<Node>> {
+        let ids = sqlx::query_scalar!(
+            "SELECT entity.id FROM entity
+            JOIN revision_translation ON revision_id = current_revision AND langcode = $1
+            WHERE entity_type = 'node' AND strpos(lower(title), lower($2)) > 0
+            ORDER BY entity.id DESC LIMIT $3",
+            LANGCODE,
+            text.trim(),
+            limit
+        )
+        .fetch_all(&self.db)
+        .await?;
+        self.load_many(&ids).await
+    }
+
     /// Loads nodes in the order given, skipping any that do not exist.
     pub async fn load_many(&self, ids: &[i64]) -> Result<Vec<Node>> {
         let rows = sqlx::query!(

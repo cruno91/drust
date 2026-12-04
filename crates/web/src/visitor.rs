@@ -10,6 +10,7 @@ use rustpal_auth::{
 };
 use rustpal_core::Renderable;
 use rustpal_entity::{ADMINISTER_CONTENT_TYPES, can_manage_terms};
+use rustpal_layout::ADMINISTER_MENUS;
 use rustpal_media::can_browse;
 use rustpal_views::ADMINISTER_VIEWS;
 use serde_json::{Value, json};
@@ -78,6 +79,7 @@ impl Visitor {
             "canManageTerms": can_manage_terms(&self.permissions),
             "canManageViews": self.permissions.has(&ADMINISTER_VIEWS),
             "canBrowseMedia": can_browse(&self.permissions),
+            "canManageMenus": self.permissions.has(&ADMINISTER_MENUS),
             "canManagePermissions": self.permissions.has(&ADMINISTER_PERMISSIONS),
             "canManagePeople": self.permissions.has(&ADMINISTER_USERS),
         })));

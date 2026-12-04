@@ -6,9 +6,8 @@ use axum::{
     http::{StatusCode, Uri},
     response::{IntoResponse, Redirect, Response},
 };
-use rustpal_auth::PermissionId;
 use rustpal_core::{Access, CacheMetadata, Renderable};
-use rustpal_entity::{ACCESS_CONTENT, Error as EntityError, NODE_LIST_TAG};
+use rustpal_entity::{Error as EntityError, NODE_LIST_TAG};
 use rustpal_views::{ADMINISTER_VIEWS, Results, View};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -36,19 +35,13 @@ impl Renderable for ViewPage {
         }))
     }
     fn cache_metadata(&self) -> CacheMetadata {
-        let mut cache = self.access.cache.clone().with_tag(NODE_LIST_TAG);
-        cache.tags.extend(self.view.cache_tags());
-        cache
+        self.access.cache.clone().with_tag(NODE_LIST_TAG)
     }
 }
 
 /// Shows the page of the view that the address asks for.
 pub(crate) async fn show(app: &App, visitor: &Visitor, view: View, uri: &Uri) -> Result<Response> {
-    let mut access = visitor.permissions.check(&ACCESS_CONTENT);
-    if let Some(permission) = &view.permission {
-        let permission = PermissionId::from(permission.clone());
-        access = access.and(visitor.permissions.check(&permission));
-    }
+    let access = view.access(&visitor.permissions);
     if !access.is_allowed() {
         return Err(Error::Denied);
     }
@@ -74,7 +67,8 @@ pub(crate) async fn list(
     Ok(visitor.page("AdminViews", json!({ "views": app.views.list().await? })))
 }
 
-async fn form_props(app: &App, view: Option<&View>) -> Result<Value> {
+/// Every term, for choosing one.
+pub(crate) async fn term_options(app: &App) -> Result<Vec<Value>> {
     let mut terms = Vec::new();
     for vocabulary in app.content.vocabularies().await? {
         for term in app.content.terms(&vocabulary.id).await? {
@@ -82,6 +76,11 @@ async fn form_props(app: &App, view: Option<&View>) -> Result<Value> {
             terms.push(json!({ "id": term.id, "name": name }));
         }
     }
+    Ok(terms)
+}
+
+async fn form_props(app: &App, view: Option<&View>) -> Result<Value> {
+    let terms = term_options(app).await?;
     let permissions = defined_permissions(app).await?;
     let permissions: Vec<_> = permissions
         .iter()

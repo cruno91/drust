@@ -14,6 +14,7 @@ rustpal-cache = { path = "crates/cache" }
 rustpal-core = { path = "crates/core" }
 rustpal-db = { path = "crates/db" }
 rustpal-entity = { path = "crates/entity" }
+rustpal-layout = { path = "crates/layout" }
 rustpal-media = { path = "crates/media" }
 rustpal-views = { path = "crates/views" }
 ammonia = "4"

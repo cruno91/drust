@@ -195,6 +195,8 @@ async fn pages_are_closed_without_permission(db: PgPool) {
             "/admin/types/page",
             "/admin/views",
             "/admin/add-view",
+            "/admin/menus",
+            "/admin/menus/main",
             "/admin/permissions",
             "/admin/people",
             "/node/add/article",
@@ -800,4 +802,46 @@ async fn images_in_text_follow_the_library(db: PgPool) {
     assert!(body(visitor.get("/hello").await.props()).contains("Blue water"));
     admin.post(&format!("{manage}/delete"), json!({})).await;
     assert_eq!(body(visitor.get("/hello").await.props()), "<p>Look:</p>");
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn menus_are_changed_by_those_who_may(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    let menu = json!({ "id": "footer", "label": "Footer", "links": [] });
+    let create = json!({ "original": null, "changed": menu });
+    assert_eq!(
+        visitor.post("/admin/menus", create.clone()).await.status,
+        StatusCode::FORBIDDEN
+    );
+    let reply = admin.post("/admin/menus", create).await;
+    assert_eq!(reply.location.as_deref(), Some("/admin/menus/footer"));
+
+    admin
+        .post("/node/add/article", article("First", None))
+        .await;
+    let found = admin.get("/admin/content-search?text=FIR").await.body;
+    let id = serde_json::from_str::<Value>(&found).unwrap()[0]["id"].take();
+    let mut changed = menu.clone();
+    let target = json!({ "kind": "node", "value": id });
+    changed["links"] = json!([{ "label": "Read", "target": target, "children": [] }]);
+    let change = json!({ "original": menu, "changed": changed });
+    assert_eq!(
+        admin.post("/admin/menus", change.clone()).await.status,
+        StatusCode::SEE_OTHER
+    );
+    let props = admin.get("/admin/menus/footer").await.props();
+    assert_eq!(props["options"]["nodes"][0]["title"], "First");
+    assert!(admin.post("/admin/menus", change).await.props()["errors"]["form"].is_string());
+
+    let delete = "/admin/menus/footer/delete";
+    assert_eq!(
+        visitor.post(delete, json!({})).await.status,
+        StatusCode::FORBIDDEN
+    );
+    admin.post(delete, json!({})).await;
+    assert_eq!(
+        admin.get("/admin/menus/footer").await.status,
+        StatusCode::NOT_FOUND
+    );
 }

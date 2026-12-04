@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 
-use rustpal_core::{EntityId, FieldValue};
-use rustpal_entity::{Content, Error, FieldDefinition, Result, Term};
+use rustpal_auth::{AccountPermissions, PermissionId};
+use rustpal_core::{Access, CacheMetadata, EntityId, FieldValue};
+use rustpal_entity::{ACCESS_CONTENT, Content, Error, FieldDefinition, Result, Term};
 use serde::{Deserialize, Serialize};
 
 /// A list of published content at its own path.
@@ -78,6 +79,22 @@ impl View {
             },
             page_size: 20,
         }
+    }
+
+    /// Whether the account may see the list.
+    pub fn access(&self, permissions: &AccountPermissions) -> Access {
+        let access = permissions.check(&ACCESS_CONTENT);
+        let access = match &self.permission {
+            Some(permission) => {
+                access.and(permissions.check(&PermissionId::from(permission.clone())))
+            }
+            None => access,
+        };
+        let tags = self.cache_tags().collect();
+        access.with_cache(CacheMetadata {
+            tags,
+            ..CacheMetadata::default()
+        })
     }
 
     /// The tags to invalidate when the view, or a term it uses, changes.

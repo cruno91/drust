@@ -32,6 +32,11 @@ pub struct Term {
 }
 
 impl Term {
+    /// Where content with this term is listed.
+    pub fn url(&self) -> String {
+        format!("/taxonomy/{}", self.id)
+    }
+
     /// The tag to invalidate when this term changes.
     pub fn cache_tag(&self) -> String {
         format!("term:{}", self.id)
@@ -135,7 +140,7 @@ impl Content {
             .ok_or(Error::NotFound)
     }
 
-    pub(crate) async fn terms_by_id(&self, ids: &[i64]) -> Result<Vec<Term>> {
+    pub async fn terms_by_id(&self, ids: &[i64]) -> Result<Vec<Term>> {
         let rows = sqlx::query!(
             "SELECT entity.id, bundle, title FROM entity
             JOIN revision_translation ON revision_id = current_revision AND langcode = $1

@@ -15,21 +15,13 @@ use rustpal_media::Media;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{App, Error, Result, media, taxonomy, views, visitor::Visitor};
-
-pub(crate) fn url(node: &Node) -> String {
-    match (&node.alias, node.id) {
-        (Some(alias), _) => alias.clone(),
-        (None, Some(id)) => format!("/node/{id}"),
-        (None, None) => "/".to_owned(),
-    }
-}
+use crate::{App, Error, Result, media, views, visitor::Visitor};
 
 pub(crate) fn summary(node: &Node) -> Value {
     json!({
         "id": node.id,
         "title": node.title,
-        "url": url(node),
+        "url": node.url(),
         "type": node.content_type,
         "published": node.published,
         "created": node.created,
@@ -122,7 +114,7 @@ async fn field_props(
             let links: Vec<_> = values
                 .iter()
                 .filter_map(|value| terms.iter().find(|term| *value == FieldValue::Ref(term.id)))
-                .map(|term| json!({ "name": term.name, "url": taxonomy::url(term) }))
+                .map(|term| json!({ "name": term.name, "url": term.url() }))
                 .collect();
             let files: Vec<_> = values
                 .iter()
@@ -288,7 +280,7 @@ async fn save(app: &App, visitor: &Visitor, node: Node) -> Result<Response> {
     let errors = match app.content.save(node.clone(), visitor.account.id()).await {
         Ok(id) => {
             let saved = app.content.load(id).await?.ok_or(Error::NotFound)?;
-            return Ok(Redirect::to(&url(&saved)).into_response());
+            return Ok(Redirect::to(&saved.url()).into_response());
         }
         Err(EntityError::Invalid(errors)) => errors,
         Err(error @ EntityError::Conflict) => {

@@ -131,6 +131,7 @@ pub(crate) async fn defined_permissions(app: &App) -> Result<PermissionRegistry>
         .chain(rustpal_entity::permissions(&types, &vocabularies))
         .chain(rustpal_views::permissions())
         .chain(rustpal_media::permissions())
+        .chain(rustpal_layout::permissions())
     {
         defined.register(permission)?;
     }
