@@ -1,0 +1,520 @@
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use rustpal_auth::{PermissionId, PermissionRegistry, Role, RoleId, Roles};
+use rustpal_core::EntityId;
+use rustpal_entity::{
+    Content, ContentType, Error as EntityError, LANGCODE, NODE_LIST_TAG, Vocabulary, config,
+    index_references, insert_term,
+};
+use rustpal_layout::{Block, Known as KnownLayout, Layout, Menu, Site};
+use rustpal_views::{Known as KnownContent, View};
+use serde::{Deserialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+use sqlx::{PgConnection, PgPool};
+
+use crate::{
+    Change, Items, Report, Result, Snapshot,
+    references::{Kind, replace_references},
+    snapshot::{fill_defaults, is_known},
+};
+
+/// Every site has these, so files without them are not a whole site.
+const REQUIRED: [&str; 4] = ["blocks", "role.anonymous", "role.authenticated", "site"];
+
+/// Every permission on a site with these content types and vocabularies.
+pub fn defined_permissions(
+    types: &[ContentType],
+    vocabularies: &[Vocabulary],
+) -> rustpal_auth::Result<PermissionRegistry> {
+    let mut defined = PermissionRegistry::default();
+    for permission in rustpal_auth::permissions()
+        .into_iter()
+        .chain(rustpal_entity::permissions(types, vocabularies))
+        .chain(rustpal_views::permissions())
+        .chain(rustpal_media::permissions())
+        .chain(rustpal_layout::permissions())
+    {
+        defined.register(permission)?;
+    }
+    Ok(defined)
+}
+
+#[derive(Deserialize)]
+struct RoleItem {
+    label: String,
+    is_admin: bool,
+    permissions: Vec<String>,
+}
+
+/// Makes the setup of the site the same as the items, and deletes what is not
+/// among them. Only saves anything if the result is what was `confirmed`, so
+/// passing `None` shows what would happen. Returns whether it was saved.
+pub async fn import(
+    db: &PgPool,
+    content: &Content,
+    layout: &Layout,
+    items: &Items,
+    confirmed: Option<&Report>,
+) -> Result<(Report, bool)> {
+    let mut items = items.clone();
+    for (name, item) in &mut items {
+        fill_defaults(name, item);
+    }
+    let items = &items;
+    let mut tx = db.begin().await?;
+    // Nobody else changes the setup in the meantime.
+    sqlx::query!("LOCK TABLE config, roles IN SHARE ROW EXCLUSIVE MODE")
+        .execute(&mut *tx)
+        .await?;
+    let current = Snapshot::take(&mut tx).await?.items;
+    let mut report = compare(&mut tx, &current, items).await?;
+    if report.problems.is_empty() && report.has_changes() {
+        apply(&mut tx, content, layout, &current, items, &mut report).await?;
+    }
+    if report.problems.is_empty() && confirmed == Some(&report) {
+        tx.commit().await?;
+        return Ok((report, true));
+    }
+    tx.rollback().await?;
+    Ok((report, false))
+}
+
+async fn compare(db: &mut PgConnection, current: &Items, items: &Items) -> Result<Report> {
+    let mut report = Report::default();
+    for name in REQUIRED {
+        if !items.contains_key(name) {
+            report.problems.push(format!(
+                "{name}.json is missing, so this is not a whole site."
+            ));
+        }
+    }
+    for (name, item) in items {
+        if !is_known(name) {
+            report.problems.push(format!(
+                "{name}.json is not something that can be imported."
+            ));
+        } else if let Some(old) = current.get(name) {
+            if old != item {
+                let details = details(name, old, item);
+                report.changed.push(Change {
+                    name: name.clone(),
+                    details,
+                });
+            }
+        } else {
+            let details = details(name, &Value::Null, item);
+            report.added.push(Change {
+                name: name.clone(),
+                details,
+            });
+        }
+    }
+    for name in current.keys().filter(|name| !items.contains_key(*name)) {
+        let mut details = Vec::new();
+        if let Some(role) = name.strip_prefix("role.") {
+            let people = sqlx::query_scalar!(
+                r#"SELECT count(*) AS "people!" FROM user_roles WHERE role_id = $1"#,
+                role
+            )
+            .fetch_one(&mut *db)
+            .await?;
+            details.extend((people > 0).then(|| format!("people who lose it: {people}")));
+        }
+        for (prefix, kind, what) in [
+            ("content_type.", "node", "content"),
+            ("vocabulary.", "term", "terms"),
+        ] {
+            let Some(bundle) = name.strip_prefix(prefix) else {
+                continue;
+            };
+            let left = sqlx::query_scalar!(
+                r#"SELECT count(*) AS "left!" FROM entity WHERE entity_type = $1 AND bundle = $2"#,
+                kind,
+                bundle
+            )
+            .fetch_one(&mut *db)
+            .await?;
+            if left > 0 {
+                report.problems.push(format!(
+                    "{name} is not in the files, but still has {what} ({left}). Delete that first."
+                ));
+            }
+        }
+        report.deleted.push(Change {
+            name: name.clone(),
+            details,
+        });
+    }
+    Ok(report)
+}
+
+/// The parts of a change that take something away or let someone do more.
+fn details(name: &str, old: &Value, new: &Value) -> Vec<String> {
+    let list = |item: &Value, key: &str, name: fn(&Value) -> &Value| -> BTreeSet<String> {
+        let items = item[key].as_array().into_iter().flatten();
+        items
+            .filter_map(|item| name(item).as_str())
+            .map(str::to_owned)
+            .collect()
+    };
+    let mut details = Vec::new();
+    if name.starts_with("role.") {
+        if old["is_admin"] != json!(true) && new["is_admin"] == json!(true) {
+            details.push("gains every permission".to_owned());
+        }
+        let [old, new] = [old, new].map(|item| list(item, "permissions", |item| item));
+        details.extend(
+            new.difference(&old)
+                .map(|permission| format!("gains: {permission}")),
+        );
+        details.extend(
+            old.difference(&new)
+                .map(|permission| format!("loses: {permission}")),
+        );
+    } else if name.starts_with("content_type.") {
+        let [old, new] = [old, new].map(|item| list(item, "fields", |field| &field["name"]));
+        details.extend(
+            old.difference(&new)
+                .map(|field| format!("removes the field: {field}")),
+        );
+    }
+    details
+}
+
+/// Items that are ready to check and store.
+struct Parser<'a> {
+    items: &'a Items,
+    problems: &'a mut Vec<String>,
+}
+
+impl Parser<'_> {
+    fn one<T: DeserializeOwned>(&mut self, name: &str) -> Option<T> {
+        match serde_json::from_value(self.items.get(name)?.clone()) {
+            Ok(item) => Some(item),
+            Err(error) => {
+                self.problems.push(format!("{name}: {error}"));
+                None
+            }
+        }
+    }
+
+    /// All items whose name starts with the prefix. The rest of the name is
+    /// their ID.
+    fn all<T: DeserializeOwned>(&mut self, prefix: &str) -> Vec<T> {
+        let names: Vec<_> = self
+            .items
+            .keys()
+            .filter(|name| name.starts_with(prefix))
+            .cloned()
+            .collect();
+        let mut parsed = Vec::new();
+        for name in names {
+            if self.items[&name]["id"].as_str() != name.strip_prefix(prefix) {
+                self.problems
+                    .push(format!("{name}: the ID and the file name are different."));
+            }
+            parsed.extend(self.one(&name));
+        }
+        parsed
+    }
+}
+
+async fn apply(
+    db: &mut PgConnection,
+    content: &Content,
+    layout: &Layout,
+    current: &Items,
+    items: &Items,
+    report: &mut Report,
+) -> Result<()> {
+    let had_administrator = has_administrator(db).await?;
+    let written: BTreeSet<String> = report
+        .added
+        .iter()
+        .chain(&report.changed)
+        .map(|change| change.name.clone())
+        .collect();
+
+    // Terms can only be created once their vocabulary exists.
+    let vocabularies: Vec<Vocabulary> = Parser {
+        items,
+        problems: &mut report.problems,
+    }
+    .all("vocabulary.");
+    for vocabulary in &vocabularies {
+        let name = format!("vocabulary.{}", vocabulary.id);
+        match vocabulary.check() {
+            Ok(()) if written.contains(&name) => config::put(db, &name, &items[&name]).await?,
+            Ok(()) => {}
+            Err(error) => report.problems.push(format!("{name}: {error}")),
+        }
+    }
+    if !report.problems.is_empty() {
+        return Ok(());
+    }
+
+    let mut known = KnownLayout::default();
+    let mut items = resolve(db, items, &mut known, report).await?;
+    let mut parser = Parser {
+        items: &items,
+        problems: &mut report.problems,
+    };
+    let types: Vec<ContentType> = parser.all("content_type.");
+    let views: Vec<View> = parser.all("view.");
+    let menus: Vec<Menu> = parser.all("menu.");
+    let blocks: Option<Vec<Block>> = parser.one("blocks");
+    let site: Option<Site> = parser.one("site");
+    let permissions = defined_permissions(&types, &vocabularies)?;
+
+    let problems = &mut report.problems;
+    let mut add_errors = |name: String, errors: BTreeMap<String, String>| {
+        problems.extend(errors.into_values().map(|error| format!("{name}: {error}")));
+    };
+    let before = content.types().await?;
+    for content_type in &types {
+        let old = before.iter().find(|old| old.id == content_type.id);
+        let result = content_type
+            .check(&content.field_types, &vocabularies)
+            .and_then(|()| old.map_or(Ok(()), |old| old.check_change(content_type)));
+        match result {
+            Ok(()) => {}
+            Err(EntityError::Invalid(errors)) => {
+                add_errors(format!("content_type.{}", content_type.id), errors);
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+    let known_content = KnownContent {
+        field_types: &content.field_types,
+        types: &types,
+        terms: &known.terms,
+    };
+    for view in &views {
+        add_errors(
+            format!("view.{}", view.id),
+            view.errors(&known_content, &permissions),
+        );
+    }
+    known.views = views.iter().map(|view| view.id.clone()).collect();
+    known.menus = menus.iter().map(|menu| menu.id.clone()).collect();
+    for menu in &menus {
+        add_errors(format!("menu.{}", menu.id), menu.errors(&known));
+    }
+    if let Some(mut blocks) = blocks {
+        add_errors("blocks".into(), layout.check_blocks(&mut blocks, &known));
+        // The check also cleaned them.
+        items.insert("blocks".into(), json!(blocks));
+    }
+    if let Some(site) = &site {
+        add_errors("site".into(), site.errors(&known));
+    }
+    let roles = read_roles(&items, &permissions, problems)?;
+    if !report.problems.is_empty() {
+        return Ok(());
+    }
+
+    for name in written.iter().filter(|name| !name.starts_with("role.")) {
+        config::put(db, name, &items[name]).await?;
+    }
+    for change in report
+        .deleted
+        .iter()
+        .filter(|change| !change.name.starts_with("role."))
+    {
+        config::delete(db, &change.name).await?;
+    }
+    roles.store(db).await?;
+    for content_type in &types {
+        if written.contains(&format!("content_type.{}", content_type.id)) {
+            index_references(db, content_type, None).await?;
+        }
+    }
+    store_paths(db, &views, &mut report.problems).await?;
+    if had_administrator && !has_administrator(db).await? {
+        report
+            .problems
+            .push("Nobody would be an administrator any more.".into());
+    }
+
+    let names = current.keys().chain(items.keys());
+    let mut tags: Vec<_> = names.map(|name| name.replacen('.', ":", 1)).collect();
+    tags.push(NODE_LIST_TAG.to_owned());
+    rustpal_cache::invalidate(db, &tags).await?;
+    Ok(())
+}
+
+/// Replaces references with the IDs on this site, and creates missing terms.
+async fn resolve(
+    db: &mut PgConnection,
+    items: &Items,
+    known: &mut KnownLayout,
+    report: &mut Report,
+) -> Result<Items> {
+    let mut uuids = BTreeSet::new();
+    let mut terms = BTreeSet::new();
+    for item in items.values() {
+        replace_references(&mut item.clone(), &mut |_, reference| {
+            match (reference.as_str(), term_name(reference)) {
+                (Some(uuid), _) => drop(uuids.insert(uuid.to_owned())),
+                (None, Some(term)) => drop(terms.insert(term)),
+                (None, None) => {}
+            }
+            Some(reference.clone())
+        });
+    }
+
+    let uuids: Vec<_> = uuids.into_iter().collect();
+    let rows = sqlx::query!(
+        r#"SELECT id, uuid::text AS "uuid!", entity_type FROM entity WHERE uuid::text = ANY($1)"#,
+        &uuids
+    )
+    .fetch_all(&mut *db)
+    .await?;
+    let found: HashMap<_, _> = rows
+        .into_iter()
+        .map(|row| (row.uuid, (row.id, row.entity_type)))
+        .collect();
+
+    let mut term_ids = HashMap::new();
+    for (vocabulary, name) in terms {
+        let id = sqlx::query_scalar!(
+            "SELECT entity.id FROM entity
+            JOIN revision_translation ON revision_id = current_revision AND langcode = $1
+            WHERE entity_type = 'term' AND bundle = $2 AND lower(title) = lower($3)",
+            LANGCODE,
+            vocabulary,
+            name
+        )
+        .fetch_optional(&mut *db)
+        .await?;
+        let id = match id {
+            Some(id) => EntityId(id),
+            None => match insert_term(db, &vocabulary, &name).await {
+                Ok(id) => {
+                    report
+                        .notes
+                        .push(format!("creates the term {name} in {vocabulary}"));
+                    id
+                }
+                Err(EntityError::Invalid(_) | EntityError::NotFound) => {
+                    let problem = format!("The term {name} cannot be added to {vocabulary}.");
+                    report.problems.push(problem);
+                    continue;
+                }
+                Err(error) => return Err(error.into()),
+            },
+        };
+        known.terms.push(id);
+        term_ids.insert((vocabulary, name), id);
+    }
+
+    let mut items = items.clone();
+    for (name, item) in &mut items {
+        replace_references(item, &mut |kind, reference| {
+            let expected = match kind {
+                Kind::Term | Kind::FilterTerm => {
+                    return term_ids.get(&term_name(reference)?).map(|id| json!(id));
+                }
+                Kind::Node => "node",
+                Kind::Image => "media",
+            };
+            let found = reference.as_str().and_then(|uuid| found.get(uuid));
+            let Some((id, _)) = found.filter(|(_, entity_type)| entity_type == expected) else {
+                let what = if kind == Kind::Image {
+                    "an image"
+                } else {
+                    "a link to content"
+                };
+                report.notes.push(format!(
+                    "{name}: leaves out {what} that is not on this site"
+                ));
+                return None;
+            };
+            if kind == Kind::Image {
+                return Some(json!(id.to_string()));
+            }
+            known.nodes.push(EntityId(*id));
+            Some(json!(id))
+        });
+    }
+    Ok(items)
+}
+
+fn term_name(reference: &Value) -> Option<(String, String)> {
+    let part = |key: &str| Some(reference[key].as_str()?.to_owned());
+    Some((part("vocabulary")?, part("name")?))
+}
+
+fn read_roles(
+    items: &Items,
+    permissions: &PermissionRegistry,
+    problems: &mut Vec<String>,
+) -> Result<Roles> {
+    let mut roles = Roles::default();
+    let names: Vec<_> = items
+        .keys()
+        .filter(|name| name.starts_with("role."))
+        .collect();
+    for name in names {
+        let Some(item) = (Parser { items, problems }).one::<RoleItem>(name) else {
+            continue;
+        };
+        let result = RoleId::new(name.trim_start_matches("role.")).and_then(|id| {
+            if item.is_admin {
+                return roles.add(Role::administrator(id, item.label)?);
+            }
+            if !id.is_built_in() {
+                roles.add(Role::new(id.clone(), item.label))?;
+            }
+            for permission in item.permissions {
+                roles.grant(&id, &PermissionId::from(permission), permissions)?;
+            }
+            Ok(())
+        });
+        if let Err(error) = result {
+            problems.push(format!("{name}: {error}"));
+        }
+    }
+    Ok(roles)
+}
+
+async fn store_paths(
+    db: &mut PgConnection,
+    views: &[View],
+    problems: &mut Vec<String>,
+) -> Result<()> {
+    // All at once, so that two views can swap paths.
+    sqlx::query!("DELETE FROM path_alias WHERE view IS NOT NULL")
+        .execute(&mut *db)
+        .await?;
+    for view in views {
+        let added = sqlx::query!(
+            "INSERT INTO path_alias (alias, view) VALUES ($1, $2) ON CONFLICT (alias) DO NOTHING",
+            view.path,
+            view.id
+        )
+        .execute(&mut *db)
+        .await?;
+        if added.rows_affected() == 0 {
+            problems.push(format!(
+                "view.{}: something else uses {}.",
+                view.id, view.path
+            ));
+        }
+    }
+    Ok(())
+}
+
+async fn has_administrator(db: &mut PgConnection) -> Result<bool> {
+    let exists = sqlx::query_scalar!(
+        r#"SELECT EXISTS (
+            SELECT FROM users
+            JOIN user_roles ON user_id = users.id
+            JOIN roles ON roles.id = role_id
+            WHERE active AND is_admin
+        ) AS "exists!""#
+    )
+    .fetch_one(db)
+    .await?;
+    Ok(exists)
+}

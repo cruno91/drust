@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (\n            SELECT FROM users\n            JOIN user_roles ON user_id = users.id\n            JOIN roles ON roles.id = role_id\n            WHERE active AND is_admin\n        ) AS \"exists!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "exists!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "45d717baae2f5fec71d39db3f2eaf4d5be77fa50444aa69986c7bc36fd9ec3f5"
+}

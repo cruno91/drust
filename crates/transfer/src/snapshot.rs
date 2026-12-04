@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use rustpal_auth::{Grants, PermissionId, Roles};
-use rustpal_entity::LANGCODE;
+use rustpal_entity::{ContentType, LANGCODE};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 
@@ -27,6 +27,16 @@ pub(crate) fn is_known(name: &str) -> bool {
     matches!(name, "blocks" | "site") || prefixes.iter().any(|prefix| name.starts_with(prefix))
 }
 
+/// Fills in settings that did not exist yet when the item was saved, so that
+/// they do not look like a difference.
+pub(crate) fn fill_defaults(name: &str, item: &mut Value) {
+    if name.starts_with("content_type.")
+        && let Ok(content_type) = serde_json::from_value::<ContentType>(item.clone())
+    {
+        *item = json!(content_type);
+    }
+}
+
 impl Snapshot {
     pub async fn take(db: &mut PgConnection) -> Result<Self> {
         let rows = sqlx::query!("SELECT name, data FROM config")
@@ -37,6 +47,10 @@ impl Snapshot {
             .filter(|row| is_known(&row.name))
             .map(|row| (row.name, row.data))
             .collect();
+
+        for (name, item) in &mut items {
+            fill_defaults(name, item);
+        }
 
         // Finds out what is referred to, without changing anything.
         let mut ids = Vec::new();

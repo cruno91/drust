@@ -19,6 +19,19 @@ set `SSR_URL` in `.env`. Restart `ssr` after rebuilding the frontend.
 
 Uploads are kept in the `media` folder. Back it up together with the database.
 
+## Move a site's setup
+
+Content types, taxonomy vocabularies, views, menus, blocks, settings and roles can be moved to
+another site as files. Content, users and uploads stay where they are.
+
+```sh
+cargo run -- export config/
+cargo run -- import config/ --dry-run   # shows what would change
+cargo run -- import config/             # asks first; --yes skips the question
+```
+
+Import makes the site the same as the files, so it also deletes what is not in them.
+
 ## Work on it
 
 | Task | Command |
@@ -46,6 +59,7 @@ cargo sqlx prepare --workspace -- --all-targets
 | `auth` | Users, sessions, roles, permissions |
 | `entity` | Content types, nodes and taxonomy |
 | `media` | Uploaded images and documents |
+| `transfer` | Export and import of a site's setup |
 | `views` | Lists of content, built from filters and sorting |
 | `layout` | Menus, blocks and site settings |
 | `web` | HTTP routes, and the `rustpal` command |

@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM path_alias WHERE view IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "2056c49793dafd9b038c550e7fee58bb8ef50b3a63317188138c5d52e035f766"
+}

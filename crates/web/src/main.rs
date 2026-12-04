@@ -7,8 +7,12 @@ use std::{
 };
 
 use anyhow::{Context, bail};
-use object_store::local::LocalFileSystem;
-use rustpal_transfer::{Snapshot, write_folder};
+use object_store::{local::LocalFileSystem, memory::InMemory};
+use rustpal_entity::Content;
+use rustpal_layout::Layout;
+use rustpal_media::MediaLibrary;
+use rustpal_transfer::{Snapshot, read_folder, write_folder};
+use rustpal_views::Views;
 use rustpal_web::{App, Assets, Renderer, setup};
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
@@ -34,7 +38,12 @@ async fn main() -> anyhow::Result<()> {
             Ok(())
         }
         ["export", folder] => export(&db, Path::new(folder)).await,
-        _ => bail!("usage: rustpal [setup NAME | export FOLDER]"),
+        ["import", folder] => import(&db, Path::new(folder), Mode::Ask).await,
+        ["import", folder, "--dry-run"] => import(&db, Path::new(folder), Mode::DryRun).await,
+        ["import", folder, "--yes"] => import(&db, Path::new(folder), Mode::Yes).await,
+        _ => {
+            bail!("usage: rustpal [setup NAME | export FOLDER | import FOLDER [--dry-run | --yes]]")
+        }
     }
 }
 
@@ -49,6 +58,51 @@ async fn export(db: &sqlx::PgPool, folder: &Path) -> anyhow::Result<()> {
         snapshot.items.len(),
         folder.display()
     );
+    Ok(())
+}
+
+#[derive(PartialEq, Eq)]
+enum Mode {
+    DryRun,
+    Ask,
+    /// For scripts.
+    Yes,
+}
+
+async fn import(db: &sqlx::PgPool, folder: &Path, mode: Mode) -> anyhow::Result<()> {
+    let items = read_folder(folder)?;
+    let content = Arc::new(Content::new(db.clone())?);
+    let views = Views::new(db.clone(), content.clone());
+    // Importing does not touch uploads.
+    let media = MediaLibrary::new(db.clone(), Arc::new(InMemory::new()));
+    let layout = Layout::new(db.clone(), content.clone(), views, media)?;
+
+    let (report, _) = rustpal_transfer::import(db, &content, &layout, &items, None).await?;
+    print!("{report}");
+    if !report.problems.is_empty() {
+        bail!("nothing was imported");
+    }
+    if !report.has_changes() {
+        println!("The site is already the same as the files.");
+        return Ok(());
+    }
+    if mode == Mode::DryRun {
+        return Ok(());
+    }
+    if mode == Mode::Ask {
+        eprint!("Make these changes? Type yes to continue: ");
+        let mut answer = String::new();
+        stdin().read_line(&mut answer)?;
+        if answer.trim() != "yes" {
+            bail!("nothing was imported");
+        }
+    }
+    let confirmed = Some(&report);
+    let (_, saved) = rustpal_transfer::import(db, &content, &layout, &items, confirmed).await?;
+    if !saved {
+        bail!("the site changed in the meantime, so nothing was imported; try again");
+    }
+    println!("Imported.");
     Ok(())
 }
 

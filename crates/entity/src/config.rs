@@ -77,6 +77,20 @@ where
     Ok(())
 }
 
+/// Stores an item without comparing it to what was there. For changes that
+/// cover all configuration.
+pub async fn put(db: &mut PgConnection, name: &str, item: &serde_json::Value) -> Result<()> {
+    sqlx::query!(
+        "INSERT INTO config (name, data) VALUES ($1, $2)
+        ON CONFLICT (name) DO UPDATE SET data = excluded.data",
+        name,
+        item
+    )
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 pub async fn delete(db: &mut PgConnection, name: &str) -> Result<()> {
     sqlx::query!("DELETE FROM config WHERE name = $1", name)
         .execute(db)

@@ -1,0 +1,251 @@
+#![allow(clippy::unwrap_used)]
+
+use std::sync::Arc;
+
+use object_store::memory::InMemory;
+use rustpal_auth::{Role, RoleId, Roles, User};
+use rustpal_entity::{Content, ContentType, Node, State, Vocabulary};
+use rustpal_layout::{Layout, LinkTarget, MenuLink};
+use rustpal_media::MediaLibrary;
+use rustpal_transfer::{Items, Report, Snapshot, import};
+use rustpal_views::Views;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+
+struct Site {
+    db: PgPool,
+    content: Arc<Content>,
+    layout: Layout,
+}
+
+impl Site {
+    /// A site with a content type, a vocabulary and an administrator.
+    async fn new(db: PgPool) -> Self {
+        let content = Arc::new(Content::new(db.clone()).unwrap());
+        let views = Views::new(db.clone(), content.clone());
+        let media = MediaLibrary::new(db.clone(), Arc::new(InMemory::new()));
+        let layout = Layout::new(db.clone(), content.clone(), views, media).unwrap();
+        let tags = Vocabulary {
+            id: "tags".into(),
+            label: "Tags".into(),
+        };
+        content.create_vocabulary(&tags).await.unwrap();
+        let page = ContentType {
+            id: "page".into(),
+            label: "Page".into(),
+            moderated: false,
+            fields: vec![],
+        };
+        content.create_type(&page).await.unwrap();
+        let admin = RoleId::new("administrator").unwrap();
+        let role = Role::administrator(admin.clone(), "Administrator").unwrap();
+        Roles::update(&db, |roles| roles.add(role)).await.unwrap();
+        User::create(&db, "ada", "correct horse", &[admin])
+            .await
+            .unwrap();
+        Self {
+            db,
+            content,
+            layout,
+        }
+    }
+
+    async fn items(&self) -> Items {
+        Snapshot::take(&mut self.db.acquire().await.unwrap())
+            .await
+            .unwrap()
+            .items
+    }
+
+    async fn check(&self, items: &Items) -> Report {
+        let result = import(&self.db, &self.content, &self.layout, items, None)
+            .await
+            .unwrap();
+        assert!(!result.1);
+        result.0
+    }
+
+    async fn import(&self, items: &Items) -> Report {
+        let report = self.check(items).await;
+        let confirmed = Some(&report);
+        let result = import(&self.db, &self.content, &self.layout, items, confirmed)
+            .await
+            .unwrap();
+        assert!(result.1, "{report}");
+        report
+    }
+}
+
+fn view(term: Value) -> Value {
+    json!({
+        "id": "news",
+        "label": "News",
+        "path": "/news",
+        "permission": null,
+        "content_type": "page",
+        "filters": [{ "test": "tagged", "term": term }],
+        "sort": { "by": "created", "descending": true },
+        "page_size": 10,
+    })
+}
+
+fn names(changes: &[rustpal_transfer::Change]) -> Vec<&str> {
+    changes.iter().map(|change| change.name.as_str()).collect()
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_site_becomes_the_same_as_the_files(db: PgPool) {
+    let site = Site::new(db).await;
+    let mut items = site.items().await;
+    let rust = json!({ "vocabulary": "tags", "name": "Rust" });
+    items.insert("view.news".into(), view(rust));
+    let editor =
+        json!({ "label": "Editor", "is_admin": false, "permissions": ["edit any page content"] });
+    items.insert("role.editor".into(), editor);
+    items.remove("menu.main");
+    items.insert("blocks".into(), json!([]));
+
+    let report = site.check(&items).await;
+    assert_eq!(
+        site.layout.menus().await.unwrap().len(),
+        1,
+        "a dry run changed the site"
+    );
+    assert_eq!(names(&report.added), ["role.editor", "view.news"]);
+    assert_eq!(report.added[0].details, ["gains: edit any page content"]);
+    assert_eq!(names(&report.changed), ["blocks"]);
+    assert_eq!(names(&report.deleted), ["menu.main"]);
+    assert_eq!(report.notes, ["creates the term Rust in tags"]);
+
+    site.import(&items).await;
+    assert_eq!(site.items().await, items);
+    assert!(!site.check(&items).await.has_changes());
+    assert_eq!(site.content.terms("tags").await.unwrap().len(), 1);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn links_lead_to_the_same_content_or_are_left_out(db: PgPool) {
+    let site = Site::new(db).await;
+    let mut node = Node::new("page", None);
+    node.title = "About".into();
+    node.state = State::Published;
+    let id = site.content.save(node, None).await.unwrap();
+    let main = site.layout.menu("main").await.unwrap();
+    let mut changed = main.clone();
+    let target = LinkTarget::Node(id);
+    changed.links.push(MenuLink {
+        label: "About".into(),
+        target,
+        children: vec![],
+    });
+    site.layout.save_menu(Some(&main), &changed).await.unwrap();
+    let items = site.items().await;
+
+    site.layout.save_menu(Some(&changed), &main).await.unwrap();
+    assert!(site.import(&items).await.notes.is_empty());
+    assert_eq!(site.layout.menu("main").await.unwrap(), changed);
+
+    let node = site.content.load(id).await.unwrap().unwrap();
+    site.content.delete(&node).await.unwrap();
+    assert_eq!(site.import(&items).await.notes.len(), 1);
+    assert_eq!(site.layout.menu("main").await.unwrap(), main);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn nothing_is_saved_if_anything_is_wrong(db: PgPool) {
+    let site = Site::new(db).await;
+    let before = site.items().await;
+    let mut items = before.clone();
+    items.insert(
+        "menu.new".into(),
+        json!({ "id": "new", "label": "New", "links": [] }),
+    );
+    let mut wrong = view(json!({ "vocabulary": "tags", "name": "Rust" }));
+    wrong["content_type"] = json!("missing");
+    items.insert("view.news".into(), wrong);
+    items.insert("package".into(), json!({}));
+    let report = site.check(&items).await;
+    assert_eq!(report.problems.len(), 1);
+    items.remove("package");
+    let report = site.check(&items).await;
+    assert_eq!(report.problems, ["view.news: Choose a content type."]);
+    let result = import(&site.db, &site.content, &site.layout, &items, Some(&report))
+        .await
+        .unwrap();
+    assert!(!result.1);
+    assert_eq!(site.items().await, before);
+    assert!(site.content.terms("tags").await.unwrap().is_empty());
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn content_and_administrators_are_protected(db: PgPool) {
+    let site = Site::new(db).await;
+    let mut node = Node::new("page", None);
+    node.title = "About".into();
+    site.content.save(node, None).await.unwrap();
+    let items = site.items().await;
+    let without = |name: &str| {
+        let mut items = items.clone();
+        items.remove(name);
+        items
+    };
+    for (name, problem) in [
+        ("content_type.page", "still has content (1)"),
+        ("role.administrator", "Nobody would be an administrator"),
+        ("site", "not a whole site"),
+    ] {
+        let report = site.check(&without(name)).await;
+        assert!(
+            report.problems.iter().any(|found| found.contains(problem)),
+            "{name}: {report}"
+        );
+    }
+    assert_eq!(site.check(&Items::new()).await.problems.len(), 5);
+    assert_eq!(
+        names(&site.import(&without("vocabulary.tags")).await.deleted),
+        ["vocabulary.tags"]
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn only_what_was_confirmed_is_saved(db: PgPool) {
+    let site = Site::new(db).await;
+    let mut items = site.items().await;
+    items.insert("blocks".into(), json!([]));
+    let confirmed = site.check(&items).await;
+    let menu = rustpal_layout::Menu {
+        id: "new".into(),
+        label: "New".into(),
+        links: vec![],
+    };
+    site.layout.save_menu(None, &menu).await.unwrap();
+    let (report, saved) = import(
+        &site.db,
+        &site.content,
+        &site.layout,
+        &items,
+        Some(&confirmed),
+    )
+    .await
+    .unwrap();
+    assert!(!saved);
+    assert_eq!(names(&report.deleted), ["menu.new"]);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn settings_from_before_an_update_are_not_a_change(db: PgPool) {
+    let site = Site::new(db).await;
+    let mut items = site.items().await;
+    let page = items
+        .get_mut("content_type.page")
+        .unwrap()
+        .as_object_mut()
+        .unwrap();
+    page.remove("moderated").unwrap();
+    assert!(!site.check(&items).await.has_changes());
+    sqlx::query("UPDATE config SET data = data - 'moderated' WHERE name = 'content_type.page'")
+        .execute(&site.db)
+        .await
+        .unwrap();
+    assert!(!site.check(&items).await.has_changes());
+}

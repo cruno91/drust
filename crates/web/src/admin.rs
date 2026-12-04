@@ -162,17 +162,10 @@ pub(crate) async fn update_type(
 pub(crate) async fn defined_permissions(app: &App) -> Result<PermissionRegistry> {
     let types = app.content.types().await?;
     let vocabularies = app.content.vocabularies().await?;
-    let mut defined = PermissionRegistry::default();
-    for permission in rustpal_auth::permissions()
-        .into_iter()
-        .chain(rustpal_entity::permissions(&types, &vocabularies))
-        .chain(rustpal_views::permissions())
-        .chain(rustpal_media::permissions())
-        .chain(rustpal_layout::permissions())
-    {
-        defined.register(permission)?;
-    }
-    Ok(defined)
+    Ok(rustpal_transfer::defined_permissions(
+        &types,
+        &vocabularies,
+    )?)
 }
 
 async fn role_props(app: &App) -> Result<Vec<Value>> {
