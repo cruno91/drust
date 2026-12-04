@@ -19,8 +19,15 @@ const mediaImage = (thumbnail: (id: number) => string | null | undefined) =>
     addNodeView:
       () =>
       ({ node }) => {
+        const src = thumbnail(node.attrs.id);
+        if (!src) {
+          const dom = document.createElement('p');
+          dom.className = 'muted';
+          dom.textContent = 'Deleted image';
+          return { dom };
+        }
         const dom = document.createElement('img');
-        dom.src = thumbnail(node.attrs.id) ?? '';
+        dom.src = src;
         dom.alt = 'Image';
         return { dom };
       },

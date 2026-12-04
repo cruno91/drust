@@ -1105,3 +1105,45 @@ async fn a_live_page_can_be_archived_while_a_draft_waits(db: PgPool) {
     // The work on the draft is not lost.
     assert_eq!(admin.get("/hello").await.props()["node"]["title"], "Draft");
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn notes_and_the_review_list_are_for_the_team(db: PgPool) {
+    let (visitor, admin, ada) = moderated_site(&db).await;
+    admin.post("/node/add/article", article("Live", None)).await;
+    let page = ada.get("/hello").await.props();
+    let mut change = article("Changed", page["moderation"]["revision"].as_i64());
+    change["state"] = json!("review");
+    change["note"] = json!(" Check the dates ");
+    let draft = format!("/node/{}/draft", page["node"]["id"]);
+    ada.post(&format!("/node/{}/edit", page["node"]["id"]), change)
+        .await;
+
+    let list = admin.get("/admin/content?review=true").await.props();
+    assert_eq!(list["nodes"][0]["draft"], "review");
+    assert_eq!(
+        admin.get(&draft).await.props()["moderation"]["note"],
+        "Check the dates"
+    );
+    let publish = json!({
+        "state": "published",
+        "revision": admin.get(&draft).await.props()["moderation"]["revision"],
+        "note": "Dates are right",
+    });
+    admin
+        .post(&format!("/node/{}/state", page["node"]["id"]), publish)
+        .await;
+    assert_eq!(
+        admin.get("/admin/content?review=true").await.props()["nodes"],
+        json!([])
+    );
+    let history = admin
+        .get(&format!("/node/{}/history", page["node"]["id"]))
+        .await
+        .props();
+    assert_eq!(history["revisions"][0]["note"], "Dates are right");
+
+    assert!(!visitor.get("/hello").await.body.contains("Dates are right"));
+    User::create(&db, "member", PASSWORD, &[]).await.unwrap();
+    let member = visitor.log_in("member").await;
+    assert!(!member.get("/hello").await.body.contains("Dates are right"));
+}

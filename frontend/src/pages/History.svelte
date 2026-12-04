@@ -13,7 +13,7 @@
 <h1>History</h1>
 <div class="scroll">
   <table>
-    <thead><tr><th>Saved</th><th>By</th><th>Title</th><th>Status</th></tr></thead>
+    <thead><tr><th>Saved</th><th>By</th><th>Title</th><th>Status</th><th>Note</th></tr></thead>
     <tbody>
       {#each revisions as revision (revision.id)}
         <tr>
@@ -29,6 +29,7 @@
               ? ', current version'
               : ''}
           </td>
+          <td>{revision.note}</td>
         </tr>
       {/each}
     </tbody>

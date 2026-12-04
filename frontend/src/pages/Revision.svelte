@@ -22,6 +22,7 @@
     {revision.isCurrent ? 'Current version, saved' : 'Saved'}
     {new Date(revision.created * 1000).toLocaleString()} by {revision.author ?? 'unknown'}
   </p>
+  {#if revision.note}<p class="muted">Note: {revision.note}</p>{/if}
   <Fields {fields} />
 </article>
 {#if canRestore && !revision.isCurrent}

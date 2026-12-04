@@ -1,9 +1,12 @@
 <script lang="ts">
   import { Link, router } from '@inertiajs/svelte';
+  import Field from './Field.svelte';
   import { stateNames, type Moderation } from './states';
   import type { State } from './types';
 
   let { id, moderation }: { id: number; moderation: Moderation } = $props();
+
+  let note = $state('');
 
   const label = (state: State) => {
     if (state === 'published') return 'Publish';
@@ -14,7 +17,7 @@
 
   function change(state: State) {
     if (state === 'archived' && !confirm('Take this page offline?')) return;
-    router.post(`/node/${id}/state`, { state, revision: moderation.revision });
+    router.post(`/node/${id}/state`, { state, revision: moderation.revision, note });
   }
 </script>
 
@@ -29,6 +32,10 @@
         A newer version is waiting ({stateNames[moderation.draft].toLowerCase()}).
         <Link href={`/node/${id}/draft`}>View it</Link>
       </p>
+    {/if}
+    {#if moderation.note}<p class="muted">Note: {moderation.note}</p>{/if}
+    {#if moderation.changes.length}
+      <Field label="Note for the team (optional)"><input type="text" bind:value={note} /></Field>
     {/if}
     <div class="row">
       {#each moderation.changes as state (state)}

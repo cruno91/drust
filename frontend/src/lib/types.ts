@@ -32,6 +32,7 @@ export interface RevisionSummary {
   state: State;
   author: string | null;
   created: number;
+  note: string;
   isCurrent: boolean;
 }
 

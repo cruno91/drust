@@ -25,6 +25,8 @@ pub struct Revision {
     pub author: Option<String>,
     /// Unix time it was saved.
     pub created: i64,
+    /// Why it was saved. Not for visitors.
+    pub note: String,
     /// The node as it was.
     pub node: Node,
 }
@@ -150,6 +152,21 @@ impl Content {
         self.load_many(&ids).await
     }
 
+    /// Nodes whose newest version waits for someone to check it, longest first.
+    pub async fn in_review(&self, limit: i64) -> Result<Vec<Node>> {
+        let ids = sqlx::query_scalar!(
+            "SELECT entity.id FROM entity
+            JOIN revision_translation ON revision_id = latest_revision AND langcode = $1
+            WHERE entity_type = 'node' AND state = 'review'
+            ORDER BY latest_revision LIMIT $2",
+            LANGCODE,
+            limit
+        )
+        .fetch_all(&self.db)
+        .await?;
+        self.load_many(&ids).await
+    }
+
     /// The newest nodes with the text in their title.
     pub async fn search(&self, text: &str, limit: i64) -> Result<Vec<Node>> {
         let ids = sqlx::query_scalar!(
@@ -228,7 +245,7 @@ impl Content {
 
     async fn revisions(&self, node: &Node, id: Option<i64>) -> Result<Vec<Revision>> {
         let rows = sqlx::query!(
-            r#"SELECT revision.id, title, state AS "state: State", alias,
+            r#"SELECT revision.id, title, state AS "state: State", alias, note,
                 fields AS "fields: Json<Fields>",
                 users.name AS "author?",
                 extract(epoch FROM revision.created_at)::bigint AS "created!"
@@ -247,6 +264,7 @@ impl Content {
             id: row.id,
             author: row.author,
             created: row.created,
+            note: row.note,
             node: Node {
                 revision: Some(row.id),
                 title: row.title,
@@ -261,6 +279,16 @@ impl Content {
 
     /// Saves the node as a new revision and returns its ID.
     pub async fn save(&self, node: Node, author: Option<UserId>) -> Result<EntityId> {
+        self.save_with_note(node, author, "").await
+    }
+
+    /// Saves the node, with the reason for the history.
+    pub async fn save_with_note(
+        &self,
+        node: Node,
+        author: Option<UserId>,
+        note: &str,
+    ) -> Result<EntityId> {
         let mut event = NodePresave(node);
         self.presave.dispatch(&mut event).await?;
         let mut node = event.0;
@@ -341,9 +369,10 @@ impl Content {
             ));
         }
         let revision = sqlx::query_scalar!(
-            "INSERT INTO revision (entity_id, author_id) VALUES ($1, $2) RETURNING id",
+            "INSERT INTO revision (entity_id, author_id, note) VALUES ($1, $2, $3) RETURNING id",
             id,
-            author.map(|author| author.0)
+            author.map(|author| author.0),
+            note.trim()
         )
         .fetch_one(&mut *tx)
         .await?;

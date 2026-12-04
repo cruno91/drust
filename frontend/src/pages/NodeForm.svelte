@@ -34,6 +34,7 @@
       state: node.state,
       alias: node.alias,
       revision: node.revision,
+      note: '',
       fields: Object.fromEntries(
         type.fields.map((field) => {
           const values = node.fields[field.name];
@@ -88,6 +89,11 @@
   <Field label="Path (optional)" error={errors.alias}>
     <input type="text" placeholder="/about" bind:value={form.alias} />
   </Field>
+  {#if node.id || states}
+    <Field label="Note for the team (optional)">
+      <input type="text" placeholder="Please check the dates" bind:value={form.note} />
+    </Field>
+  {/if}
   {#if errors.state}<p class="error" role="alert">{errors.state}</p>{/if}
   {#if states}
     <div class="row">

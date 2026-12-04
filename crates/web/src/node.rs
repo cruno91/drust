@@ -189,12 +189,24 @@ fn next_states(visitor: &Visitor, node: &Node, can_edit: bool) -> Vec<ContentSta
 }
 
 /// What to show about moderation with a version of a node.
-fn moderation_props(visitor: &Visitor, node: &Node, can_edit: bool) -> Value {
-    json!({
+async fn moderation_props(
+    app: &App,
+    visitor: &Visitor,
+    node: &Node,
+    can_edit: bool,
+) -> Result<Value> {
+    let changes = next_states(visitor, node, can_edit);
+    // Notes are for the people who work on the content.
+    let revision = match node.revision {
+        Some(id) if can_edit || !changes.is_empty() => app.content.revision(node, id).await?,
+        _ => None,
+    };
+    Ok(json!({
         "revision": node.revision,
         "state": node.state,
-        "changes": next_states(visitor, node, can_edit),
-    })
+        "changes": changes,
+        "note": revision.map(|revision| revision.note),
+    }))
 }
 
 async fn node_page(
@@ -215,7 +227,7 @@ async fn node_page(
         return Err(Error::Denied);
     }
     let moderation = if content_type.moderated {
-        moderation_props(visitor, &node, update.is_allowed())
+        moderation_props(app, visitor, &node, update.is_allowed()).await?
     } else {
         Value::Null
     };
@@ -284,6 +296,8 @@ pub(crate) struct StateChange {
     state: ContentState,
     /// The revision that was being looked at.
     revision: i64,
+    #[serde(default)]
+    note: String,
 }
 
 /// Publishes a version, sends it back, and so on, without editing it.
@@ -328,9 +342,11 @@ pub(crate) async fn change_state(
     app.content.fit(&content_type, &mut node.fields).await?;
     if can_edit {
         // If something is wrong with it, they can fix it right away.
-        return save(&app, &visitor, node).await;
+        return save(&app, &visitor, node, &change.note).await;
     }
-    app.content.save(node, visitor.account.id()).await?;
+    app.content
+        .save_with_note(node, visitor.account.id(), &change.note)
+        .await?;
     Ok(Redirect::to(&format!("/node/{id}")).into_response())
 }
 
@@ -371,16 +387,20 @@ pub(crate) struct NodeForm {
     fields: Fields,
     /// The revision that was being edited.
     revision: Option<i64>,
+    #[serde(default)]
+    note: String,
 }
 
 impl NodeForm {
-    fn apply(self, node: &mut Node) {
+    /// Changes the node, and returns the note to save it with.
+    fn apply(self, node: &mut Node) -> String {
         let alias = self.alias.trim();
         node.alias = (!alias.is_empty()).then(|| alias.to_owned());
         node.title = self.title;
         node.state = self.state;
         node.fields = self.fields;
         node.revision = self.revision;
+        self.note
     }
 }
 
@@ -454,12 +474,16 @@ async fn form_props(
 
 /// Saves the node, if the visitor may give it the state it has. Everything that
 /// changes content goes through here, after checking access to the content.
-async fn save(app: &App, visitor: &Visitor, node: Node) -> Result<Response> {
+async fn save(app: &App, visitor: &Visitor, node: Node, note: &str) -> Result<Response> {
     let content_type = app.content.content_type(&node.content_type).await?;
     if content_type.moderated && !node.state.access(&visitor.permissions).is_allowed() {
         return Err(Error::Denied);
     }
-    let errors = match app.content.save(node.clone(), visitor.account.id()).await {
+    let errors = match app
+        .content
+        .save_with_note(node.clone(), visitor.account.id(), note)
+        .await
+    {
         Ok(id) => {
             let saved = app.content.load(id).await?.ok_or(Error::NotFound)?;
             let url = match saved.draft {
@@ -540,8 +564,8 @@ pub(crate) async fn create(
 ) -> Result<Response> {
     creatable(&app, &visitor, &type_id).await?;
     let mut node = Node::new(type_id, visitor.account.id());
-    form.apply(&mut node);
-    save(&app, &visitor, node).await
+    let note = form.apply(&mut node);
+    save(&app, &visitor, node, &note).await
 }
 
 async fn load_for(app: &App, visitor: &Visitor, id: i64, operation: Operation) -> Result<Node> {
@@ -595,8 +619,8 @@ pub(crate) async fn update(
     Json(form): Json<NodeForm>,
 ) -> Result<Response> {
     let (_, mut node) = load_version(&app, &visitor, id, Operation::Update).await?;
-    form.apply(&mut node);
-    save(&app, &visitor, node).await
+    let note = form.apply(&mut node);
+    save(&app, &visitor, node, &note).await
 }
 
 pub(crate) async fn delete(
@@ -616,6 +640,7 @@ fn revision_props(revision: &Revision, current: &Node) -> Value {
         "state": revision.node.state,
         "author": revision.author,
         "created": revision.created,
+        "note": revision.note,
         "isCurrent": current.revision == Some(revision.id),
     })
 }
@@ -641,7 +666,7 @@ pub(crate) async fn history(
 }
 
 /// An earlier version can be a draft that not everyone may see.
-fn can_view(visitor: &Visitor, node: &Node) -> bool {
+pub(crate) fn can_view(visitor: &Visitor, node: &Node) -> bool {
     node.access(Operation::View, &visitor.account, &visitor.permissions)
         .is_allowed()
 }
@@ -700,5 +725,5 @@ pub(crate) async fn restore(
     node.title = revision.node.title;
     node.fields = revision.node.fields;
     app.content.fit(&content_type, &mut node.fields).await?;
-    save(&app, &visitor, node).await
+    save(&app, &visitor, node, "").await
 }

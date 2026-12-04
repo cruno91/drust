@@ -482,3 +482,14 @@ header .block > nav > ul {
 .moderation p {
   margin: 0 0 0.5rem;
 }
+
+.moderation .field {
+  max-width: 30rem;
+  margin-bottom: 0.75rem;
+}
+
+[aria-current='page'] {
+  color: inherit;
+  font-weight: 600;
+  text-decoration: none;
+}

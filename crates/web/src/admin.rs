@@ -2,39 +2,76 @@ use std::collections::BTreeMap;
 
 use axum::{
     Extension, Json,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     response::{IntoResponse, Redirect, Response},
 };
 use rustpal_auth::{
     ADMINISTER_PERMISSIONS, ADMINISTER_USERS, Error as AuthError, Grants, PermissionId,
     PermissionRegistry, Role, RoleId, Roles, User, UserId,
 };
-use rustpal_entity::{ADMINISTER_CONTENT_TYPES, ContentType, Error as EntityError, Operation};
+use rustpal_entity::{
+    ADMINISTER_CONTENT_TYPES, ContentType, Error as EntityError, Node, Operation,
+    State as ContentState,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{App, Error, Result, node::summary, visitor::Visitor};
+use crate::{
+    App, Error, Result,
+    node::{can_view, summary},
+    visitor::Visitor,
+};
 
-/// Content the visitor can change.
+#[derive(Deserialize)]
+pub(crate) struct ContentFilter {
+    /// Only content that waits for someone to check it.
+    #[serde(default)]
+    review: bool,
+}
+
+/// Content the visitor can change or review.
 pub(crate) async fn content(
     State(app): State<App>,
     Extension(visitor): Extension<Visitor>,
+    Query(filter): Query<ContentFilter>,
 ) -> Result<Response> {
     if visitor.user.is_none() {
         return Err(Error::Denied);
     }
-    let nodes: Vec<_> = app
-        .content
-        .recent(false, 100)
-        .await?
+    let can_edit = |node: &Node| {
+        node.access(Operation::Update, &visitor.account, &visitor.permissions)
+            .is_allowed()
+    };
+    let nodes = if filter.review {
+        let mut nodes = app.content.in_review(100).await?;
+        nodes.retain(|node| {
+            can_view(
+                &visitor,
+                &Node {
+                    state: ContentState::Review,
+                    ..node.clone()
+                },
+            )
+        });
+        nodes
+    } else {
+        let mut nodes = app.content.recent(false, 100).await?;
+        nodes.retain(can_edit);
+        nodes
+    };
+    let nodes: Vec<_> = nodes
         .iter()
-        .filter(|node| {
-            node.access(Operation::Update, &visitor.account, &visitor.permissions)
-                .is_allowed()
+        .map(|node| {
+            let mut props = summary(node);
+            props["draft"] = json!(node.draft.map(|draft| draft.state));
+            props["canEdit"] = json!(can_edit(node));
+            props
         })
-        .map(summary)
         .collect();
-    Ok(visitor.page("AdminContent", json!({ "nodes": nodes })))
+    Ok(visitor.page(
+        "AdminContent",
+        json!({ "nodes": nodes, "review": filter.review }),
+    ))
 }
 
 async fn type_props(app: &App) -> Result<Value> {
