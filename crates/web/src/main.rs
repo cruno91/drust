@@ -1,7 +1,14 @@
-use std::{env, io::stdin, net::SocketAddr, path::PathBuf, sync::Arc};
+use std::{
+    env,
+    io::stdin,
+    net::SocketAddr,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use anyhow::{Context, bail};
 use object_store::local::LocalFileSystem;
+use rustpal_transfer::{Snapshot, write_folder};
 use rustpal_web::{App, Assets, Renderer, setup};
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
@@ -26,8 +33,23 @@ async fn main() -> anyhow::Result<()> {
             eprintln!("Created {name}.");
             Ok(())
         }
-        _ => bail!("usage: rustpal [setup NAME]"),
+        ["export", folder] => export(&db, Path::new(folder)).await,
+        _ => bail!("usage: rustpal [setup NAME | export FOLDER]"),
     }
+}
+
+async fn export(db: &sqlx::PgPool, folder: &Path) -> anyhow::Result<()> {
+    let snapshot = Snapshot::take(&mut *db.acquire().await?).await?;
+    if !snapshot.problems.is_empty() {
+        bail!("nothing was exported:\n{}", snapshot.problems.join("\n"));
+    }
+    write_folder(folder, &snapshot.items)?;
+    eprintln!(
+        "Exported {} items to {}.",
+        snapshot.items.len(),
+        folder.display()
+    );
+    Ok(())
 }
 
 async fn serve(db: sqlx::PgPool) -> anyhow::Result<()> {

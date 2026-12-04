@@ -1,0 +1,21 @@
+[package]
+name = "rustpal-transfer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rustpal-auth.workspace = true
+rustpal-entity.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+rustpal-core.workspace = true
+rustpal-db.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true
