@@ -1,11 +1,11 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT data AS \"data: Json<ContentType>\" FROM config WHERE name = $1 FOR UPDATE",
+  "query": "SELECT data AS \"data: Json<T>\" FROM config WHERE name = $1",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "data: Json<ContentType>",
+        "name": "data: Json<T>",
         "type_info": "Jsonb",
         "origin": {
           "Table": {
@@ -24,5 +24,5 @@
       false
     ]
   },
-  "hash": "6c34452e4c7ab310d6bf0b2c1d1d7350de7f2ff505032a2bf325a58f2d70703a"
+  "hash": "4edf7033f234cbee2518753315e8ebe46ec04bc3ab285311aa7ef53cb0a2c441"
 }

@@ -4,7 +4,7 @@ use rustpal_core::{Dispatcher, Entity, EntityId, FieldType, PluginRegistry};
 use sqlx::{PgPool, types::Json};
 
 use crate::{
-    ContentType, Error, NODE_LIST_TAG, Node, Result, field_types,
+    ContentType, Error, NODE_LIST_TAG, Node, Result, config, field_types,
     node::Fields,
     references::{References, index_references},
 };
@@ -46,71 +46,37 @@ impl Content {
     }
 
     pub async fn types(&self) -> Result<Vec<ContentType>> {
-        let types = sqlx::query_scalar!(
-            r#"SELECT data AS "data: Json<ContentType>" FROM config
-            WHERE starts_with(name, $1) ORDER BY name"#,
-            TYPE_PREFIX
-        )
-        .fetch_all(&self.db)
-        .await?;
-        Ok(types
-            .into_iter()
-            .map(|Json(content_type)| content_type)
-            .collect())
+        config::list(&self.db, TYPE_PREFIX).await
     }
 
     pub async fn content_type(&self, id: &str) -> Result<ContentType> {
-        sqlx::query_scalar!(
-            r#"SELECT data AS "data: Json<ContentType>" FROM config WHERE name = $1"#,
-            format!("{TYPE_PREFIX}{id}")
-        )
-        .fetch_optional(&self.db)
-        .await?
-        .map(|Json(content_type)| content_type)
-        .ok_or_else(|| Error::UnknownType(id.to_owned()))
+        config::get(&self.db, &format!("{TYPE_PREFIX}{id}"))
+            .await?
+            .ok_or_else(|| Error::UnknownType(id.to_owned()))
     }
 
     pub async fn create_type(&self, content_type: &ContentType) -> Result<()> {
         self.validate_type(content_type).await?;
-        let result = sqlx::query!(
-            "INSERT INTO config (name, data) VALUES ($1, $2) ON CONFLICT DO NOTHING",
-            format!("{TYPE_PREFIX}{}", content_type.id),
-            Json(content_type) as _
+        let mut db = self.db.acquire().await?;
+        config::create(
+            &mut db,
+            &format!("{TYPE_PREFIX}{}", content_type.id),
+            content_type,
         )
-        .execute(&self.db)
-        .await?;
-        if result.rows_affected() == 0 {
-            return Err(Error::invalid(
-                "id",
-                "Another content type already has this ID.",
-            ));
-        }
-        Ok(())
+        .await
     }
 
     /// Changes a content type. `original` is the version that was edited.
     pub async fn update_type(&self, original: &ContentType, changed: &ContentType) -> Result<()> {
         self.validate_type(changed).await?;
         original.validate_change(changed)?;
-        let name = format!("{TYPE_PREFIX}{}", original.id);
-
         let mut tx = self.db.begin().await?;
-        let Json(current) = sqlx::query_scalar!(
-            r#"SELECT data AS "data: Json<ContentType>" FROM config WHERE name = $1 FOR UPDATE"#,
-            name
+        config::update(
+            &mut tx,
+            &format!("{TYPE_PREFIX}{}", original.id),
+            original,
+            changed,
         )
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(|| Error::UnknownType(original.id.clone()))?;
-        if current != *original {
-            return Err(Error::Conflict);
-        }
-        sqlx::query!(
-            "UPDATE config SET data = $2 WHERE name = $1",
-            name,
-            Json(changed) as _
-        )
-        .execute(&mut *tx)
         .await?;
         index_references(&mut tx, changed, None).await?;
         invalidate(&mut tx, &[changed.cache_tag(), NODE_LIST_TAG.to_owned()]).await?;

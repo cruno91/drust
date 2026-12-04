@@ -1,6 +1,7 @@
 //! Content types and the content made from them.
 
 mod access;
+pub mod config;
 mod content;
 mod content_type;
 mod error;

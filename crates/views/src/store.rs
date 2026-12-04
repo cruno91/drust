@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use rustpal_auth::{Permission, PermissionId, PermissionRegistry};
 use rustpal_cache::invalidate;
-use rustpal_entity::{Content, Error, Result, id_error, path_error};
-use sqlx::{PgPool, types::Json};
+use rustpal_entity::{Content, Error, Result, config, id_error, path_error};
+use sqlx::PgPool;
 
 use crate::View;
 
@@ -33,25 +33,13 @@ impl Views {
     }
 
     pub async fn list(&self) -> Result<Vec<View>> {
-        let views = sqlx::query_scalar!(
-            r#"SELECT data AS "data: Json<View>" FROM config
-            WHERE starts_with(name, $1) ORDER BY name"#,
-            PREFIX
-        )
-        .fetch_all(&self.db)
-        .await?;
-        Ok(views.into_iter().map(|Json(view)| view).collect())
+        config::list(&self.db, PREFIX).await
     }
 
     pub async fn get(&self, id: &str) -> Result<View> {
-        sqlx::query_scalar!(
-            r#"SELECT data AS "data: Json<View>" FROM config WHERE name = $1"#,
-            format!("{PREFIX}{id}")
-        )
-        .fetch_optional(&self.db)
-        .await?
-        .map(|Json(view)| view)
-        .ok_or(Error::NotFound)
+        config::get(&self.db, &format!("{PREFIX}{id}"))
+            .await?
+            .ok_or(Error::NotFound)
     }
 
     pub async fn at_path(&self, path: &str) -> Result<View> {
@@ -102,35 +90,9 @@ impl Views {
 
         let name = format!("{PREFIX}{}", view.id);
         let mut tx = self.db.begin().await?;
-        if let Some(original) = original {
-            let Json(current) = sqlx::query_scalar!(
-                r#"SELECT data AS "data: Json<View>" FROM config WHERE name = $1 FOR UPDATE"#,
-                name
-            )
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or(Error::NotFound)?;
-            if current != *original {
-                return Err(Error::Conflict);
-            }
-            sqlx::query!(
-                "UPDATE config SET data = $2 WHERE name = $1",
-                name,
-                Json(view) as _
-            )
-            .execute(&mut *tx)
-            .await?;
-        } else {
-            let added = sqlx::query!(
-                "INSERT INTO config (name, data) VALUES ($1, $2) ON CONFLICT DO NOTHING",
-                name,
-                Json(view) as _
-            )
-            .execute(&mut *tx)
-            .await?;
-            if added.rows_affected() == 0 {
-                return Err(Error::invalid("id", "Another view already has this ID."));
-            }
+        match original {
+            Some(original) => config::update(&mut tx, &name, original, view).await?,
+            None => config::create(&mut tx, &name, view).await?,
         }
 
         sqlx::query!("DELETE FROM path_alias WHERE view = $1", view.id)
@@ -156,12 +118,7 @@ impl Views {
 
     pub async fn delete(&self, id: &str) -> Result<()> {
         let mut tx = self.db.begin().await?;
-        sqlx::query!(
-            "DELETE FROM config WHERE name = $1",
-            format!("{PREFIX}{id}")
-        )
-        .execute(&mut *tx)
-        .await?;
+        config::delete(&mut tx, &format!("{PREFIX}{id}")).await?;
         sqlx::query!("DELETE FROM path_alias WHERE view = $1", id)
             .execute(&mut *tx)
             .await?;

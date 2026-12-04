@@ -4,11 +4,11 @@ use rustpal_auth::{AccountPermissions, Permission, PermissionId};
 use rustpal_cache::invalidate;
 use rustpal_core::{Access, EntityId};
 use serde::{Deserialize, Serialize};
-use sqlx::{PgConnection, types::Json};
+use sqlx::PgConnection;
 
 use crate::{
-    Content, Error, Fields, Result, content::LANGCODE, content_type::id_error, create_entity,
-    update_entity,
+    Content, Error, Fields, Result, config, content::LANGCODE, content_type::id_error,
+    create_entity, update_entity,
 };
 
 pub const ADMINISTER_TAXONOMY: PermissionId = PermissionId::new("administer taxonomy");
@@ -80,24 +80,12 @@ pub(crate) fn permissions(vocabularies: &[Vocabulary]) -> Vec<Permission> {
 
 impl Content {
     pub async fn vocabularies(&self) -> Result<Vec<Vocabulary>> {
-        let vocabularies = sqlx::query_scalar!(
-            r#"SELECT data AS "data: Json<Vocabulary>" FROM config
-            WHERE starts_with(name, $1) ORDER BY name"#,
-            VOCABULARY_PREFIX
-        )
-        .fetch_all(&self.db)
-        .await?;
-        Ok(vocabularies
-            .into_iter()
-            .map(|Json(vocabulary)| vocabulary)
-            .collect())
+        config::list(&self.db, VOCABULARY_PREFIX).await
     }
 
     pub async fn vocabulary(&self, id: &str) -> Result<Vocabulary> {
-        let vocabularies = self.vocabularies().await?;
-        vocabularies
-            .into_iter()
-            .find(|vocabulary| vocabulary.id == id)
+        config::get(&self.db, &format!("{VOCABULARY_PREFIX}{id}"))
+            .await?
             .ok_or(Error::NotFound)
     }
 
@@ -112,20 +100,13 @@ impl Content {
         if !errors.is_empty() {
             return Err(Error::Invalid(errors));
         }
-        let result = sqlx::query!(
-            "INSERT INTO config (name, data) VALUES ($1, $2) ON CONFLICT DO NOTHING",
-            format!("{VOCABULARY_PREFIX}{}", vocabulary.id),
-            Json(vocabulary) as _
+        let mut db = self.db.acquire().await?;
+        config::create(
+            &mut db,
+            &format!("{VOCABULARY_PREFIX}{}", vocabulary.id),
+            vocabulary,
         )
-        .execute(&self.db)
-        .await?;
-        if result.rows_affected() == 0 {
-            return Err(Error::invalid(
-                "id",
-                "Another vocabulary already has this ID.",
-            ));
-        }
-        Ok(())
+        .await
     }
 
     /// The vocabulary's terms by name.
