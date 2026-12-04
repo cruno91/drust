@@ -1,6 +1,8 @@
+use std::collections::BTreeMap;
+
 use axum::{
     Json,
-    extract::rejection::QueryRejection,
+    extract::rejection::{JsonRejection, QueryRejection},
     http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
@@ -56,6 +58,34 @@ impl Problem {
         )
     }
 
+    /// Says what is wrong with each part of the content.
+    pub fn invalid(errors: BTreeMap<String, String>) -> Self {
+        let detail = "Some of the content is not valid.";
+        let mut problem = Self::new(StatusCode::UNPROCESSABLE_ENTITY, detail);
+        let errors = errors.into_iter().map(|(name, detail)| {
+            let name = if name == "alias" {
+                "path".to_owned()
+            } else {
+                name
+            };
+            InvalidPart {
+                pointer: format!("/{}", name.replace('.', "/")),
+                detail,
+            }
+        });
+        problem.errors = errors.collect();
+        problem
+    }
+
+    pub fn outdated() -> Self {
+        let detail = "There is a newer version. Read it with ?version=latest and try again.";
+        Self::new(StatusCode::PRECONDITION_FAILED, detail)
+    }
+
+    pub fn is_not_found(&self) -> bool {
+        self.status == StatusCode::NOT_FOUND
+    }
+
     fn internal(error: impl std::fmt::Debug) -> Self {
         // The details are for the log, not for clients.
         tracing::error!(?error, "API request failed");
@@ -94,6 +124,9 @@ impl From<EntityError> for Problem {
     fn from(error: EntityError) -> Self {
         match error {
             EntityError::NotFound | EntityError::UnknownType(_) => Self::not_found(),
+            EntityError::Invalid(errors) => Self::invalid(errors),
+            EntityError::Conflict => Self::outdated(),
+            EntityError::Denied => Self::new(StatusCode::FORBIDDEN, error.to_string()),
             error => Self::internal(error),
         }
     }
@@ -111,6 +144,12 @@ impl From<MediaError> for Problem {
 impl From<QueryRejection> for Problem {
     fn from(error: QueryRejection) -> Self {
         Self::new(StatusCode::BAD_REQUEST, error.body_text())
+    }
+}
+
+impl From<JsonRejection> for Problem {
+    fn from(error: JsonRejection) -> Self {
+        Self::new(error.status(), error.body_text())
     }
 }
 

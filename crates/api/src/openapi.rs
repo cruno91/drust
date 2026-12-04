@@ -93,6 +93,74 @@ fn field_schema(field: &FieldDefinition) -> Value {
     describe(item)
 }
 
+/// What can be sent to create or change content.
+fn input_schema(content_type: &ContentType, is_new: bool) -> Value {
+    let fields: Map<_, _> = content_type
+        .fields
+        .iter()
+        .map(|field| (field.name.clone(), field_schema(field)))
+        .collect();
+    let required = if is_new { vec!["title"] } else { vec![] };
+    json!({
+        "type": "object",
+        "required": required,
+        "properties": {
+            "title": { "type": "string" },
+            "state": reference("State"),
+            "path": nullable("string"),
+            "fields": { "type": "object", "properties": fields },
+        },
+    })
+}
+
+fn body(media_type: &str, schema: &Value) -> Value {
+    json!({ "required": true, "content": { media_type: { "schema": schema } } })
+}
+
+/// Adds the operations that change content.
+fn add_changes(content_type: &ContentType, list: &mut Value, item: &mut Value) {
+    let (id, label) = (&content_type.id, &content_type.label);
+    let content = reference(&format!("content.{id}"));
+    let security = json!([{ "token": [] }]);
+    let mut created = responses("It was created", &content);
+    if let Some(response) = created.as_object_mut().and_then(|map| map.remove("200")) {
+        created["201"] = response;
+    }
+    list["post"] = json!({
+        "operationId": format!("create_{id}"),
+        "summary": format!("Create: {label}"),
+        "description": "New content is a draft, unless you send another state.",
+        "security": security,
+        "requestBody": body("application/json", &input_schema(content_type, true)),
+        "responses": created,
+    });
+    item["patch"] = json!({
+        "operationId": format!("update_{id}"),
+        "summary": format!("Change: {label}"),
+        "description": "Send only what changes (RFC 7396). Null clears a field. If a draft \
+            is waiting, this changes the draft.",
+        "security": security,
+        "parameters": [{
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "description": "The ETag of the version you are changing.",
+            "schema": { "type": "string" },
+        }],
+        "requestBody": body("application/merge-patch+json", &input_schema(content_type, false)),
+        "responses": responses("The new version", &content),
+    });
+    item["delete"] = json!({
+        "operationId": format!("delete_{id}"),
+        "summary": format!("Delete: {label}"),
+        "security": security,
+        "responses": {
+            "204": { "description": "It was deleted" },
+            "default": { "$ref": "#/components/responses/Problem" },
+        },
+    });
+}
+
 fn content_schema(content_type: &ContentType) -> Value {
     let fields: Map<_, _> = content_type
         .fields
@@ -141,13 +209,21 @@ fn build(types: &[ContentType], vocabularies: &[Vocabulary]) -> Value {
                 "schema": { "allOf": [reference("State")], "default": "published" },
             }));
         }
-        paths.insert(format!("/content/{id}"), json!({ "get": list }));
+        let mut list = json!({ "get": list });
         let get = json!({
             "operationId": format!("get_{id}"),
             "summary": format!("Read: {label}"),
+            "parameters": [{
+                "name": "version",
+                "in": "query",
+                "description": "`latest` can be a draft that is not live yet.",
+                "schema": { "type": "string", "enum": ["live", "latest"], "default": "live" },
+            }],
             "responses": responses(label, &reference(&name)),
         });
-        let item = json!({ "parameters": [id_parameter()], "get": get });
+        let mut item = json!({ "parameters": [id_parameter()], "get": get });
+        add_changes(content_type, &mut list, &mut item);
+        paths.insert(format!("/content/{id}"), list);
         paths.insert(format!("/content/{id}/{{id}}"), item);
         schemas.insert(name, content_schema(content_type));
     }

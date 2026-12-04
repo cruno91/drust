@@ -6,6 +6,7 @@ mod library;
 mod openapi;
 mod problem;
 mod rate_limit;
+mod write;
 
 use std::sync::Arc;
 
@@ -49,8 +50,13 @@ impl Api {
             .expose_headers(Any);
         Router::new()
             .route("/openapi.json", get(openapi::document))
-            .route("/content/{type}", get(content::list))
-            .route("/content/{type}/{id}", get(content::show))
+            .route("/content/{type}", get(content::list).post(write::create))
+            .route(
+                "/content/{type}/{id}",
+                get(content::show)
+                    .patch(write::update)
+                    .delete(write::delete),
+            )
             .route("/terms/{vocabulary}", get(library::terms))
             .route("/media", get(library::media_list))
             .route("/media/{id}", get(library::media))

@@ -19,6 +19,18 @@ set `SSR_URL` in `.env`. Restart `ssr` after rebuilding the frontend.
 
 Uploads are kept in the `media` folder. Back it up together with the database.
 
+## Use the API
+
+`/api/v1/openapi.json` describes the API for your content types. Published content can be read
+without a token. For the rest, create a token on your account page.
+
+```sh
+curl http://127.0.0.1:3000/api/v1/content/article
+curl http://127.0.0.1:3000/api/v1/content/article \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"title": "Hello", "fields": {"body": "<p>Hi</p>"}}'
+```
+
 ## Move a site's setup
 
 Content types, taxonomy vocabularies, views, menus, blocks, settings and roles can be moved to
@@ -55,6 +67,7 @@ cargo sqlx prepare --workspace -- --all-targets
 |---|---|
 | `core` | Shared types: entities, fields, plugins, events, access, cache metadata |
 | `db` | Connection and migrations |
+| `api` | REST API |
 | `cache` | In-memory cache, invalidated by tag |
 | `auth` | Users, sessions, roles, permissions |
 | `entity` | Content types, nodes and taxonomy |

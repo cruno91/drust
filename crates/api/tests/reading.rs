@@ -1,147 +1,30 @@
 #![allow(clippy::unwrap_used)]
 
-use std::{net::IpAddr, sync::Arc};
+mod common;
 
-use axum::{
-    Extension, Router,
-    body::{Body, to_bytes},
-    http::{Request, StatusCode},
-};
-use object_store::memory::InMemory;
-use rustpal_api::{Api, ClientAddress};
-use rustpal_auth::{PermissionRegistry, RoleId, Roles};
-use rustpal_core::FieldValue;
-use rustpal_entity::{
-    ACCESS_CONTENT, Content, ContentType, FieldDefinition, Node, State, Vocabulary, permissions,
-};
-use rustpal_media::{MediaLibrary, Upload};
+use axum::http::StatusCode;
+use common::Site;
+use rustpal_core::{EntityId, FieldValue};
+use rustpal_entity::State;
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use tower::ServiceExt;
-
-struct Site {
-    db: PgPool,
-    content: Arc<Content>,
-    media: MediaLibrary,
-    router: Router,
-}
-
-impl Site {
-    async fn new(db: PgPool) -> Self {
-        let content = Arc::new(Content::new(db.clone()).unwrap());
-        let tags = Vocabulary {
-            id: "tags".into(),
-            label: "Tags".into(),
-        };
-        content.create_vocabulary(&tags).await.unwrap();
-        let field = |name: &str, field_type: &str, multiple| FieldDefinition {
-            name: name.into(),
-            label: name.into(),
-            field_type: field_type.into(),
-            required: false,
-            multiple,
-            vocabulary: (field_type == "term").then(|| "tags".into()),
-        };
-        let article = ContentType {
-            id: "article".into(),
-            label: "Article".into(),
-            moderated: false,
-            fields: vec![
-                field("body", "rich_text", false),
-                field("seats", "integer", false),
-                field("tags", "term", true),
-                field("photo", "media", false),
-            ],
-        };
-        content.create_type(&article).await.unwrap();
-        let media = MediaLibrary::new(db.clone(), Arc::new(InMemory::new()));
-        let address = ClientAddress(IpAddr::from([192, 0, 2, 1]));
-        let api = Api::new(db.clone(), content.clone(), media.clone());
-        let site = Self {
-            router: api.router().layer(Extension(address)),
-            db,
-            content,
-            media,
-        };
-        site.open(true).await;
-        site
-    }
-
-    /// Lets everyone see published content, or nobody.
-    async fn open(&self, open: bool) {
-        let mut defined = PermissionRegistry::default();
-        for permission in permissions(&[], &[]) {
-            defined.register(permission).unwrap();
-        }
-        Roles::update(&self.db, |roles| {
-            if open {
-                roles.grant(&RoleId::anonymous(), &ACCESS_CONTENT, &defined)
-            } else {
-                roles.revoke(&RoleId::anonymous(), &ACCESS_CONTENT)
-            }
-        })
-        .await
-        .unwrap();
-    }
-
-    async fn add(&self, title: &str, state: State, fields: &[(&str, FieldValue)]) {
-        let mut node = Node::new("article", None);
-        node.title = title.into();
-        node.state = state;
-        for (name, value) in fields {
-            node.fields
-                .entry((*name).into())
-                .or_default()
-                .push(value.clone());
-        }
-        self.content.save(node, None).await.unwrap();
-    }
-
-    async fn get(&self, url: &str) -> (StatusCode, Value) {
-        let request = Request::get(url).body(Body::empty()).unwrap();
-        let response = self.router.clone().oneshot(request).await.unwrap();
-        let status = response.status();
-        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-        (status, serde_json::from_slice(&body).unwrap())
-    }
-
-    /// Checks that a response is what the OpenAPI document promises.
-    async fn check(&self, path: &str, response: &Value) {
-        let (_, document) = self.get("/openapi.json").await;
-        let operation = &document["paths"][path]["get"]["responses"]["200"];
-        let mut schema = operation["content"]["application/json"]["schema"].clone();
-        assert!(schema.is_object(), "{path} is not in the document");
-        schema["components"] = document["components"].clone();
-        let validator = jsonschema::validator_for(&schema).unwrap();
-        let errors: Vec<_> = validator
-            .iter_errors(response)
-            .map(|e| e.to_string())
-            .collect();
-        assert!(errors.is_empty(), "{path}: {errors:?}");
-    }
-}
 
 #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
 async fn responses_keep_to_the_contract(db: PgPool) {
     let site = Site::new(db).await;
     let tags = site.content.vocabulary("tags").await.unwrap();
     let rust = site.content.add_term(&tags, "Rust").await.unwrap();
-    let mut png = std::io::Cursor::new(Vec::new());
-    image::RgbImage::new(9, 9)
-        .write_to(&mut png, image::ImageFormat::Png)
+    let photo_uuid = site.add_photo().await;
+    let photo: i64 = sqlx::query_scalar("SELECT entity_id FROM media_file")
+        .fetch_one(&site.db)
+        .await
         .unwrap();
-    let file = Upload {
-        file_name: "a.png".into(),
-        bytes: png.into_inner(),
-        alt: "Sea".into(),
-    };
-    let photo = site.media.upload(file, None).await.unwrap();
     let text = format!("<p>Hi</p><img data-media=\"{photo}\">");
     let fields = [
         ("body", FieldValue::Html(text.into())),
         ("seats", FieldValue::Int(5)),
         ("tags", FieldValue::Ref(rust)),
-        ("photo", FieldValue::Ref(photo)),
+        ("photo", FieldValue::Ref(EntityId(photo))),
     ];
     site.add("Full", State::Published, &fields).await;
     site.add("Empty", State::Published, &[]).await;
@@ -166,6 +49,7 @@ async fn responses_keep_to_the_contract(db: PgPool) {
     site.check("/terms/tags", &terms).await;
     assert_eq!(full["fields"]["tags"], json!([terms["data"][0]["id"]]));
     let photo = full["fields"]["photo"].as_str().unwrap();
+    assert_eq!(photo, photo_uuid);
     let (_, media) = site.get(&format!("/media/{photo}")).await;
     site.check("/media/{id}", &media).await;
     let body = full["fields"]["body"].as_str().unwrap();

@@ -1,4 +1,4 @@
-use rustpal_auth::UserId;
+use rustpal_auth::{Account, AccountPermissions, UserId};
 use rustpal_cache::invalidate;
 use rustpal_core::{Dispatcher, Entity, EntityId, FieldType, PluginRegistry};
 use sqlx::{PgConnection, PgPool, types::Json};
@@ -265,6 +265,33 @@ impl Content {
             },
         });
         Ok(revisions.collect())
+    }
+
+    /// The content type of a node, and the version of it to continue from.
+    pub async fn version_to_edit(&self, node: Node) -> Result<(ContentType, Node)> {
+        let content_type = self.content_type(&node.content_type).await?;
+        let node = if content_type.moderated {
+            self.latest(node).await?
+        } else {
+            node
+        };
+        Ok((content_type, node))
+    }
+
+    /// Saves the node for someone, if they may give it the state it has. Their
+    /// access to the content itself has to be checked before.
+    pub async fn save_as(
+        &self,
+        node: Node,
+        account: &Account,
+        permissions: &AccountPermissions,
+        note: &str,
+    ) -> Result<EntityId> {
+        let content_type = self.content_type(&node.content_type).await?;
+        if content_type.moderated && !node.state.access(permissions).is_allowed() {
+            return Err(Error::Denied);
+        }
+        self.save_with_note(node, account.id(), note).await
     }
 
     /// Saves the node as a new revision and returns its ID.

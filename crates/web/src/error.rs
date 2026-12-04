@@ -38,7 +38,7 @@ impl Error {
         use rustpal_auth::Error as Auth;
         use rustpal_entity::Error as Entity;
         match self {
-            Self::Denied => StatusCode::FORBIDDEN,
+            Self::Denied | Self::Entity(Entity::Denied) => StatusCode::FORBIDDEN,
             Self::NotFound | Self::Entity(Entity::NotFound | Entity::UnknownType(_)) => {
                 StatusCode::NOT_FOUND
             }

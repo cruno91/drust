@@ -100,12 +100,31 @@ fn can_view(caller: &Caller, node: &Node) -> bool {
         .is_allowed()
 }
 
+#[derive(Deserialize)]
+pub(crate) struct Version {
+    #[serde(default)]
+    version: WhichVersion,
+}
+
+#[derive(Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum WhichVersion {
+    #[default]
+    Live,
+    /// Can be a draft that waits beside the live one.
+    Latest,
+}
+
 pub(crate) async fn show(
     State(api): State<Api>,
     caller: Caller,
     Path((content_type, id)): Path<(String, String)>,
+    version: Result<Query<Version>, QueryRejection>,
 ) -> Result<Response> {
-    let node = load(&api, &content_type, &id).await?;
+    let mut node = load(&api, &content_type, &id).await?;
+    if version?.version == WhichVersion::Latest {
+        node = api.content.latest(node).await?;
+    }
     if !can_view(&caller, &node) {
         return Err(caller.denied());
     }
@@ -113,16 +132,21 @@ pub(crate) async fn show(
     respond(&api, &content_type, node).await
 }
 
-async fn load(api: &Api, content_type: &str, uuid: &str) -> Result<Node> {
+pub(crate) async fn load(api: &Api, content_type: &str, uuid: &str) -> Result<Node> {
     let id = local_id(&api.db, uuid).await?;
     let node = api.content.load(id).await?;
     node.filter(|node| node.content_type == content_type)
         .ok_or_else(Problem::not_found)
 }
 
+/// Identifies a version of a node.
+pub(crate) fn etag(node: &Node) -> String {
+    format!("\"{}\"", node.revision.unwrap_or_default())
+}
+
 /// One node, with the version to send back when changing it.
-async fn respond(api: &Api, content_type: &ContentType, node: Node) -> Result<Response> {
-    let version = format!("\"{}\"", node.revision.unwrap_or_default());
+pub(crate) async fn respond(api: &Api, content_type: &ContentType, node: Node) -> Result<Response> {
+    let version = etag(&node);
     let mut data = represent(api, content_type, vec![node]).await?;
     let headers = [
         (header::ETAG, version),
@@ -147,10 +171,31 @@ pub(crate) async fn local_id(db: &PgPool, uuid: &str) -> Result<EntityId> {
     id.map(EntityId).ok_or_else(Problem::not_found)
 }
 
+pub(crate) async fn uuid(db: &PgPool, id: EntityId) -> Result<String> {
+    let uuid = sqlx::query_scalar!(
+        r#"SELECT uuid::text AS "uuid!" FROM entity WHERE id = $1"#,
+        id.0
+    )
+    .fetch_one(db)
+    .await?;
+    Ok(uuid)
+}
+
+/// When each revision was saved.
+async fn saved_at(db: &PgPool, revisions: &[i64]) -> Result<HashMap<i64, String>> {
+    let rows = sqlx::query!(
+        r#"SELECT id, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS "at!"
+        FROM revision WHERE id = ANY($1)"#,
+        revisions
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().map(|row| (row.id, row.at)).collect())
+}
+
 pub(crate) struct Details {
     pub uuid: String,
     created_at: String,
-    updated_at: String,
 }
 
 pub(crate) async fn details(db: &PgPool, ids: &[EntityId]) -> Result<HashMap<EntityId, Details>> {
@@ -158,11 +203,8 @@ pub(crate) async fn details(db: &PgPool, ids: &[EntityId]) -> Result<HashMap<Ent
     let rows = sqlx::query!(
         r#"SELECT entity.id, uuid::text AS "uuid!",
             to_char(entity.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
-                AS "created_at!",
-            to_char(revision.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
-                AS "updated_at!"
-        FROM entity JOIN revision ON revision.id = current_revision
-        WHERE entity.id = ANY($1)"#,
+                AS "created_at!"
+        FROM entity WHERE entity.id = ANY($1)"#,
         &ids
     )
     .fetch_all(db)
@@ -171,7 +213,6 @@ pub(crate) async fn details(db: &PgPool, ids: &[EntityId]) -> Result<HashMap<Ent
         let details = Details {
             uuid: row.uuid,
             created_at: row.created_at,
-            updated_at: row.updated_at,
         };
         (EntityId(row.id), details)
     });
@@ -189,6 +230,8 @@ async fn represent(
         ids.extend(node.id);
         ids.extend(referenced_ids(&node.fields));
     }
+    let revisions: Vec<_> = nodes.iter().filter_map(|node| node.revision).collect();
+    let saved_at = saved_at(&api.db, &revisions).await?;
     let details = details(&api.db, &ids).await?;
     let media = api.media.by_ids(&ids).await?;
 
@@ -209,15 +252,23 @@ async fn represent(
             };
             fields.insert(field.name.clone(), value);
         }
+        let is_waiting = node
+            .draft
+            .is_some_and(|draft| node.revision == Some(draft.revision));
+        let url = if is_waiting {
+            format!("/node/{}/draft", node.id?)
+        } else {
+            node.url()
+        };
         Some(json!({
             "id": about.uuid,
             "type": node.content_type,
             "title": node.title,
             "state": node.state,
             "path": node.alias,
-            "url": node.url(),
+            "url": url,
             "created_at": about.created_at,
-            "updated_at": about.updated_at,
+            "updated_at": saved_at.get(&node.revision?)?,
             "fields": fields,
         }))
     });

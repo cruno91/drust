@@ -9,6 +9,8 @@ pub enum Error {
     Invalid(BTreeMap<String, String>),
     #[error("content type `{0}` does not exist")]
     UnknownType(String),
+    #[error("You do not have access to this.")]
+    Denied,
     #[error("this content no longer exists")]
     NotFound,
     #[error("someone else has changed this content since you opened it")]

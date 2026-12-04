@@ -345,7 +345,7 @@ pub(crate) async fn change_state(
         return save(&app, &visitor, node, &change.note).await;
     }
     app.content
-        .save_with_note(node, visitor.account.id(), &change.note)
+        .save_as(node, &visitor.account, &visitor.permissions, &change.note)
         .await?;
     Ok(Redirect::to(&format!("/node/{id}")).into_response())
 }
@@ -476,12 +476,9 @@ async fn form_props(
 /// changes content goes through here, after checking access to the content.
 async fn save(app: &App, visitor: &Visitor, node: Node, note: &str) -> Result<Response> {
     let content_type = app.content.content_type(&node.content_type).await?;
-    if content_type.moderated && !node.state.access(&visitor.permissions).is_allowed() {
-        return Err(Error::Denied);
-    }
     let errors = match app
         .content
-        .save_with_note(node.clone(), visitor.account.id(), note)
+        .save_as(node.clone(), &visitor.account, &visitor.permissions, note)
         .await
     {
         Ok(id) => {
@@ -592,13 +589,7 @@ async fn load_version(
     operation: Operation,
 ) -> Result<(ContentType, Node)> {
     let node = load_for(app, visitor, id, operation).await?;
-    let content_type = app.content.content_type(&node.content_type).await?;
-    let node = if content_type.moderated {
-        app.content.latest(node).await?
-    } else {
-        node
-    };
-    Ok((content_type, node))
+    Ok(app.content.version_to_edit(node).await?)
 }
 
 pub(crate) async fn edit(

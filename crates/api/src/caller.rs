@@ -13,6 +13,8 @@ use crate::{
 pub(crate) struct Caller {
     pub account: Account,
     pub permissions: AccountPermissions,
+    /// Whether the token may only be used for reading.
+    pub read_only: bool,
 }
 
 impl Caller {
@@ -21,6 +23,19 @@ impl Caller {
             Ok(())
         } else {
             Err(self.denied())
+        }
+    }
+
+    /// Fails for anyone who can only read.
+    pub fn require_write(&self) -> Result<()> {
+        if self.account.id().is_some() && self.read_only {
+            let detail = "This access token can only be used for reading.";
+            return Err(Problem::new(StatusCode::FORBIDDEN, detail));
+        }
+        if self.read_only {
+            Err(self.denied())
+        } else {
+            Ok(())
         }
     }
 
@@ -36,8 +51,8 @@ impl FromRequestParts<Api> for Caller {
     type Rejection = Problem;
 
     async fn from_request_parts(parts: &mut Parts, api: &Api) -> Result<Self> {
-        let account = match parts.headers.get(header::AUTHORIZATION) {
-            None => Account::anonymous(),
+        let (account, read_only) = match parts.headers.get(header::AUTHORIZATION) {
+            None => (Account::anonymous(), true),
             Some(value) => {
                 let (scheme, token) = value
                     .to_str()
@@ -49,17 +64,18 @@ impl FromRequestParts<Api> for Caller {
                 } else {
                     None
                 };
-                let Some((user, _)) = found else {
+                let Some((user, read_only)) = found else {
                     let detail = "The access token does not work, or no longer works.";
                     return Err(Problem::new(StatusCode::UNAUTHORIZED, detail));
                 };
-                user.account
+                (user.account, read_only)
             }
         };
         let roles = Roles::load(&mut *api.db.acquire().await?).await?;
         Ok(Self {
             permissions: roles.permissions_for(&account),
             account,
+            read_only,
         })
     }
 }
