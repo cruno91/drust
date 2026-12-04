@@ -5,7 +5,7 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     /// What is wrong, by form field.
-    #[error("invalid input: {0:?}")]
+    #[error("{}", .0.values().cloned().collect::<Vec<_>>().join(" "))]
     Invalid(BTreeMap<String, String>),
     #[error("content type `{0}` does not exist")]
     UnknownType(String),

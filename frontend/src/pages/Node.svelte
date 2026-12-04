@@ -3,7 +3,8 @@
   import { Link, router } from '@inertiajs/svelte';
   import { formatDate } from '../lib/date';
   import Fields from '../lib/Fields.svelte';
-  import { stateNames } from '../lib/states';
+  import ModerationPanel from '../lib/Moderation.svelte';
+  import { stateNames, type Moderation } from '../lib/states';
   import type { NodeSummary, ShownField } from '../lib/types';
 
   interface Props {
@@ -12,8 +13,9 @@
     canEdit: boolean;
     canDelete: boolean;
     canViewHistory: boolean;
+    moderation: Moderation | null;
   }
-  let { node, fields, canEdit, canDelete, canViewHistory }: Props = $props();
+  let { node, fields, canEdit, canDelete, canViewHistory, moderation }: Props = $props();
 
   function remove() {
     if (confirm(`Delete “${node.title}”? This cannot be undone.`)) {
@@ -24,6 +26,7 @@
 
 <Title text={`${node.title}`} />
 
+{#if moderation}<ModerationPanel id={node.id} {moderation} />{/if}
 <article>
   <h1>{node.title}</h1>
   <p class="muted">

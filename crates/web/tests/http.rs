@@ -940,3 +940,168 @@ async fn the_front_page_can_be_chosen(db: PgPool) {
         (StatusCode::OK, &json!([]))
     );
 }
+
+/// Turns on moderation for articles, and adds someone who may only edit them.
+async fn moderated_site(db: &PgPool) -> (Client, Client, Client) {
+    let visitor = Client::site(db).await;
+    let admin = visitor.log_in("admin").await;
+    let url = "/admin/types/article";
+    let original = admin.get(url).await.props()["type"].take();
+    let mut changed = original.clone();
+    changed["moderated"] = json!(true);
+    admin
+        .post(url, json!({ "original": original, "changed": changed }))
+        .await;
+    admin
+        .post("/admin/roles", json!({ "id": "writer", "label": "Writer" }))
+        .await;
+    for permission in ["create article content", "edit any article content"] {
+        let grant = json!({ "role": "writer", "permission": permission, "granted": true });
+        admin.post("/admin/permissions", grant).await;
+    }
+    let writer = rustpal_auth::RoleId::new("writer").unwrap();
+    User::create(db, "ada", PASSWORD, &[writer]).await.unwrap();
+    let ada = visitor.log_in("ada").await;
+    (visitor, admin, ada)
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn writers_cannot_change_what_is_live(db: PgPool) {
+    let (visitor, admin, ada) = moderated_site(&db).await;
+    let post = "/node/add/article";
+    assert_eq!(
+        ada.post(post, article("Mine", None)).await.status,
+        StatusCode::FORBIDDEN
+    );
+    admin.post(post, article("Live", None)).await;
+    let id = visitor.get("/hello").await.props()["node"]["id"].to_string();
+    let edit = format!("/node/{id}/edit");
+    let form = ada.get(&edit).await.props();
+    assert_eq!(form["states"], json!(["draft", "review"]));
+
+    let revision = form["node"]["revision"].as_i64();
+    let mut change = article("Changed", revision);
+    assert_eq!(
+        ada.post(&edit, change.clone()).await.status,
+        StatusCode::FORBIDDEN
+    );
+    change["state"] = json!("archived");
+    assert_eq!(
+        ada.post(&edit, change.clone()).await.status,
+        StatusCode::FORBIDDEN
+    );
+    change["state"] = json!("review");
+    let draft = format!("/node/{id}/draft");
+    assert_eq!(
+        ada.post(&edit, change).await.location.as_deref(),
+        Some(draft.as_str())
+    );
+
+    // Visitors see neither the draft, nor that there is one.
+    let page = visitor.get("/hello").await.props();
+    assert_eq!(page["node"]["title"], "Live");
+    assert_eq!(page["moderation"]["draft"], Value::Null);
+    assert_eq!(visitor.get(&draft).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        ada.get("/hello").await.props()["moderation"]["draft"],
+        "review"
+    );
+
+    let revision = admin.get(&draft).await.props()["moderation"]["revision"].take();
+    let publish = json!({ "state": "published", "revision": revision });
+    let state = format!("/node/{id}/state");
+    assert_eq!(
+        visitor.post(&state, publish.clone()).await.status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        ada.post(&state, publish.clone()).await.status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        admin.post(&state, publish.clone()).await.status,
+        StatusCode::SEE_OTHER
+    );
+    assert_eq!(
+        visitor.get("/hello").await.props()["node"]["title"],
+        "Changed"
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn reviewers_can_publish_or_send_back_without_editing(db: PgPool) {
+    let (visitor, admin, ada) = moderated_site(&db).await;
+    let mut node = article("Draft", None);
+    node["state"] = json!("review");
+    let url = ada.post("/node/add/article", node).await.location.unwrap();
+    admin
+        .post(
+            "/admin/roles",
+            json!({ "id": "reviewer", "label": "Reviewer" }),
+        )
+        .await;
+    for permission in ["publish content", "view any unpublished content"] {
+        let grant = json!({ "role": "reviewer", "permission": permission, "granted": true });
+        admin.post("/admin/permissions", grant).await;
+    }
+    let role = rustpal_auth::RoleId::new("reviewer").unwrap();
+    User::create(&db, "grace", PASSWORD, &[role]).await.unwrap();
+    let grace = visitor.log_in("grace").await;
+
+    let page = grace.get(&url).await.props();
+    assert_eq!(
+        (&page["canEdit"], &page["moderation"]["changes"]),
+        (&json!(false), &json!(["draft", "published"]))
+    );
+    let state = format!("/node/{}/state", page["node"]["id"]);
+    let mut revision = page["moderation"]["revision"].clone();
+    let back = json!({ "state": "draft", "revision": revision });
+    assert_eq!(
+        grace.post(&state, back.clone()).await.status,
+        StatusCode::SEE_OTHER
+    );
+    // What they looked at has changed since.
+    assert_eq!(
+        grace
+            .post(
+                &state,
+                json!({ "state": "published", "revision": revision })
+            )
+            .await
+            .status,
+        StatusCode::CONFLICT
+    );
+    revision = grace.get(&url).await.props()["moderation"]["revision"].take();
+    grace
+        .post(
+            &state,
+            json!({ "state": "published", "revision": revision }),
+        )
+        .await;
+    assert_eq!(visitor.get(&url).await.status, StatusCode::OK);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_live_page_can_be_archived_while_a_draft_waits(db: PgPool) {
+    let (visitor, admin, ada) = moderated_site(&db).await;
+    admin.post("/node/add/article", article("Live", None)).await;
+    let page = admin.get("/hello").await.props();
+    let id = &page["node"]["id"];
+    let mut draft = article("Draft", page["moderation"]["revision"].as_i64());
+    draft["state"] = json!("draft");
+    ada.post(&format!("/node/{id}/edit"), draft).await;
+
+    let archive = json!({ "state": "archived", "revision": page["moderation"]["revision"] });
+    let state = format!("/node/{id}/state");
+    assert_eq!(
+        ada.post(&state, archive.clone()).await.status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        admin.post(&state, archive).await.status,
+        StatusCode::SEE_OTHER
+    );
+    assert_eq!(visitor.get("/hello").await.status, StatusCode::FORBIDDEN);
+    // The work on the draft is not lost.
+    assert_eq!(admin.get("/hello").await.props()["node"]["title"], "Draft");
+}

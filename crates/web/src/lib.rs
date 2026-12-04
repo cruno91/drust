@@ -104,6 +104,8 @@ impl App {
             .route("/node/{id}", get(node::show))
             .route("/node/{id}/edit", get(node::edit).post(node::update))
             .route("/node/{id}/delete", post(node::delete))
+            .route("/node/{id}/draft", get(node::show_draft))
+            .route("/node/{id}/state", post(node::change_state))
             .route("/node/{id}/history", get(node::history))
             .route("/node/{id}/history/{revision}", get(node::show_revision))
             .route("/node/{id}/history/{revision}/restore", post(node::restore))

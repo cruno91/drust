@@ -470,3 +470,15 @@ header .block > nav > ul {
 .block .prose > :first-child {
   margin-top: 0;
 }
+
+.moderation {
+  margin-bottom: 2rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 0.4rem;
+  background: var(--raised);
+}
+
+.moderation p {
+  margin: 0 0 0.5rem;
+}

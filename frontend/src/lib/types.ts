@@ -71,6 +71,7 @@ export interface Vocabulary {
 export interface ContentType {
   id: string;
   label: string;
+  moderated: boolean;
   fields: FieldDefinition[];
 }
 

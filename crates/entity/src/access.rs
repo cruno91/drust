@@ -1,13 +1,16 @@
 use rustpal_auth::{Account, AccountPermissions, Permission, PermissionId};
 use rustpal_core::{Access, CacheMetadata, Entity};
 
-use crate::{ContentType, Node, Vocabulary, taxonomy};
+use crate::{ContentType, Node, State, Vocabulary, taxonomy};
 
 pub const ACCESS_CONTENT: PermissionId = PermissionId::new("access content");
 pub const ADMINISTER_CONTENT_TYPES: PermissionId = PermissionId::new("administer content types");
 const BYPASS: PermissionId = PermissionId::new("bypass node access");
 const VIEW_REVISIONS: PermissionId = PermissionId::new("view all revisions");
 const REVERT_REVISIONS: PermissionId = PermissionId::new("revert all revisions");
+const VIEW_ANY_UNPUBLISHED: PermissionId = PermissionId::new("view any unpublished content");
+const PUBLISH: PermissionId = PermissionId::new("publish content");
+const ARCHIVE: PermissionId = PermissionId::new("archive content");
 const VIEW_OWN_UNPUBLISHED: PermissionId = PermissionId::new("view own unpublished content");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +49,7 @@ impl Node {
             // Anyone who can edit a draft can see it.
             Operation::View => self
                 .if_owner(account, permissions.check(&VIEW_OWN_UNPUBLISHED))
+                .or(permissions.check(&VIEW_ANY_UNPUBLISHED))
                 .or(self.change_access("edit", account, permissions)),
             Operation::Update => self.change_access("edit", account, permissions),
             Operation::Delete => self.change_access("delete", account, permissions),
@@ -76,6 +80,19 @@ impl Node {
         } else {
             Access::neutral("requires being the owner").with_cache(per_user)
         }
+    }
+}
+
+impl State {
+    /// Whether the account may give moderated content this state. Apart from
+    /// this, it needs access to the content itself.
+    pub fn access(self, permissions: &AccountPermissions) -> Access {
+        let needed = match self {
+            Self::Draft | Self::Review => return Access::allowed(),
+            Self::Published => &PUBLISH,
+            Self::Archived => &ARCHIVE,
+        };
+        permissions.check(&BYPASS).or(permissions.check(needed))
     }
 }
 
@@ -118,6 +135,13 @@ pub fn permissions(types: &[ContentType], vocabularies: &[Vocabulary]) -> Vec<Pe
             "View own unpublished content".into(),
             false,
         ),
+        define(
+            VIEW_ANY_UNPUBLISHED,
+            "View any unpublished content".into(),
+            false,
+        ),
+        define(PUBLISH, "Moderated content: publish".into(), false),
+        define(ARCHIVE, "Moderated content: archive".into(), false),
         define(VIEW_REVISIONS, "View content history".into(), false),
         define(
             REVERT_REVISIONS,

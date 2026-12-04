@@ -18,6 +18,7 @@
     untrack(() => ({
       id: type?.id ?? '',
       label: type?.label ?? '',
+      moderated: type?.moderated ?? false,
       fields: (type?.fields ?? []).map((field) => ({ ...field, saved: true })),
     })),
   );
@@ -41,8 +42,8 @@
 
   function save(event: SubmitEvent) {
     event.preventDefault();
-    const { id, label, fields } = $state.snapshot(form);
-    onsave({ id, label, fields: fields.map(({ saved, ...field }) => field) });
+    const { id, label, moderated, fields } = $state.snapshot(form);
+    onsave({ id, label, moderated, fields: fields.map(({ saved, ...field }) => field) });
   }
 </script>
 
@@ -52,6 +53,10 @@
   <Field label="ID" error={errors.id}>
     <input type="text" placeholder="event" disabled={!!type} bind:value={form.id} />
   </Field>
+  <label class="check">
+    <input type="checkbox" bind:checked={form.moderated} />
+    Changes need approval before they go live
+  </label>
   {#each form.fields as field, index (field)}
     <fieldset class="card">
       <legend>Field {index + 1}</legend>

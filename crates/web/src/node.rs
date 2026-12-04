@@ -89,6 +89,7 @@ struct NodePage {
     update: Access,
     delete: Access,
     history: Access,
+    moderation: Value,
 }
 
 impl Renderable for NodePage {
@@ -102,6 +103,7 @@ impl Renderable for NodePage {
             "canEdit": self.update.is_allowed(),
             "canDelete": self.delete.is_allowed(),
             "canViewHistory": self.history.is_allowed(),
+            "moderation": self.moderation,
         }))
     }
     fn cache_metadata(&self) -> CacheMetadata {
@@ -168,7 +170,39 @@ async fn field_props(
     Ok((fields, tags.collect()))
 }
 
-async fn show_node(app: &App, visitor: &Visitor, mut node: Node) -> Result<Response> {
+/// The states that moderated content can go to from here, without editing it.
+fn next_states(visitor: &Visitor, node: &Node, can_edit: bool) -> Vec<ContentState> {
+    use ContentState::{Archived, Draft, Published, Review};
+    let can = |state: ContentState| state.access(&visitor.permissions).is_allowed();
+    let next = match node.state {
+        Draft => vec![Review, Published],
+        Review | Archived => vec![Draft, Published],
+        Published => vec![Archived],
+    };
+    next.into_iter()
+        .filter(|state| match state {
+            // Whoever can publish can also send something back.
+            Draft | Review => can_edit || can(Published),
+            Published | Archived => can(*state),
+        })
+        .collect()
+}
+
+/// What to show about moderation with a version of a node.
+fn moderation_props(visitor: &Visitor, node: &Node, can_edit: bool) -> Value {
+    json!({
+        "revision": node.revision,
+        "state": node.state,
+        "changes": next_states(visitor, node, can_edit),
+    })
+}
+
+async fn node_page(
+    app: &App,
+    visitor: &Visitor,
+    content_type: &ContentType,
+    mut node: Node,
+) -> Result<NodePage> {
     let access = |operation| node.access(operation, &visitor.account, &visitor.permissions);
     let [view, update, delete, history] = [
         Operation::View,
@@ -180,14 +214,14 @@ async fn show_node(app: &App, visitor: &Visitor, mut node: Node) -> Result<Respo
     if !view.is_allowed() {
         return Err(Error::Denied);
     }
-    let content_type = app.content.content_type(&node.content_type).await?;
-    let (fields, mut tags) = field_props(app, &content_type, &mut node).await?;
-    tags.push(content_type.cache_tag());
-    let visitor = Visitor {
-        content_type: Some(content_type.id),
-        ..visitor.clone()
+    let moderation = if content_type.moderated {
+        moderation_props(visitor, &node, update.is_allowed())
+    } else {
+        Value::Null
     };
-    visitor.show(&NodePage {
+    let (fields, mut tags) = field_props(app, content_type, &mut node).await?;
+    tags.push(content_type.cache_tag());
+    Ok(NodePage {
         node,
         tags,
         fields,
@@ -195,7 +229,109 @@ async fn show_node(app: &App, visitor: &Visitor, mut node: Node) -> Result<Respo
         update,
         delete,
         history,
+        moderation,
     })
+}
+
+async fn show_node(app: &App, visitor: &Visitor, node: Node) -> Result<Response> {
+    let content_type = app.content.content_type(&node.content_type).await?;
+    let draft = node.draft.filter(|draft| {
+        let draft = Node {
+            state: draft.state,
+            ..node.clone()
+        };
+        can_view(visitor, &draft)
+    });
+    let mut page = node_page(app, visitor, &content_type, node).await?;
+    if let (Some(draft), false) = (draft, page.moderation.is_null()) {
+        page.moderation["draft"] = json!(draft.state);
+    }
+    let visitor = Visitor {
+        content_type: Some(content_type.id),
+        ..visitor.clone()
+    };
+    visitor.show(&page)
+}
+
+/// The version that waits beside the live one.
+pub(crate) async fn show_draft(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+    Path(id): Path<i64>,
+) -> Result<Response> {
+    let node = app
+        .content
+        .load(EntityId(id))
+        .await?
+        .ok_or(Error::NotFound)?;
+    if node.draft.is_none() {
+        return Ok(Redirect::to(&node.url()).into_response());
+    }
+    let live = node.url();
+    let content_type = app.content.content_type(&node.content_type).await?;
+    let draft = app.content.latest(node).await?;
+    let mut page = node_page(&app, &visitor, &content_type, draft).await?;
+    page.moderation["live"] = json!(live);
+    let visitor = Visitor {
+        content_type: Some(content_type.id),
+        ..visitor
+    };
+    Ok(visitor.page(page.component(), page.props()?))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct StateChange {
+    state: ContentState,
+    /// The revision that was being looked at.
+    revision: i64,
+}
+
+/// Publishes a version, sends it back, and so on, without editing it.
+pub(crate) async fn change_state(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+    Path(id): Path<i64>,
+    Json(change): Json<StateChange>,
+) -> Result<Response> {
+    let live = app
+        .content
+        .load(EntityId(id))
+        .await?
+        .ok_or(Error::NotFound)?;
+    let content_type = app.content.content_type(&live.content_type).await?;
+    let can_edit = live
+        .access(Operation::Update, &visitor.account, &visitor.permissions)
+        .is_allowed();
+    let allowed = |node: &Node| {
+        content_type.moderated
+            && can_view(&visitor, node)
+            && next_states(&visitor, node, can_edit).contains(&change.state)
+    };
+    // The live page can be archived while a draft waits. The rest is about the
+    // draft.
+    let archives = change.state == ContentState::Archived && allowed(&live);
+    let live_revision = live.revision;
+    let mut node = app.content.latest(live).await?;
+    if !archives && !allowed(&node) {
+        return Err(Error::Denied);
+    }
+    // When archiving, what was looked at is the live page.
+    let seen = if archives {
+        live_revision
+    } else {
+        node.revision
+    };
+    if seen != Some(change.revision) {
+        return Err(EntityError::Conflict.into());
+    }
+    node.state = change.state;
+    app.content.fit(&content_type, &mut node.fields).await?;
+    if can_edit {
+        // If something is wrong with it, they can fix it right away.
+        return save(&app, &visitor, node).await;
+    }
+    app.content.save(node, visitor.account.id()).await?;
+    Ok(Redirect::to(&format!("/node/{id}")).into_response())
 }
 
 pub(crate) async fn show(
@@ -256,7 +392,21 @@ fn form_url(node: &Node) -> String {
     }
 }
 
-async fn form_props(app: &App, content_type: &ContentType, node: &Node) -> Result<Value> {
+async fn form_props(
+    app: &App,
+    visitor: &Visitor,
+    content_type: &ContentType,
+    node: &Node,
+) -> Result<Value> {
+    // The ways to save moderated content. Other content is published or not.
+    let states = content_type.moderated.then(|| {
+        use ContentState::{Draft, Published, Review};
+        let can = |state: &ContentState| state.access(&visitor.permissions).is_allowed();
+        [Draft, Review, Published]
+            .into_iter()
+            .filter(can)
+            .collect::<Vec<_>>()
+    });
     let chosen: Vec<_> = app
         .media
         .by_ids(&referenced_ids(&node.fields))
@@ -289,6 +439,7 @@ async fn form_props(app: &App, content_type: &ContentType, node: &Node) -> Resul
     Ok(json!({
         "action": form_url(node),
         "type": { "label": content_type.label, "fields": fields },
+        "states": states,
         "media": chosen,
         "node": {
             "id": node.id,
@@ -301,11 +452,21 @@ async fn form_props(app: &App, content_type: &ContentType, node: &Node) -> Resul
     }))
 }
 
+/// Saves the node, if the visitor may give it the state it has. Everything that
+/// changes content goes through here, after checking access to the content.
 async fn save(app: &App, visitor: &Visitor, node: Node) -> Result<Response> {
+    let content_type = app.content.content_type(&node.content_type).await?;
+    if content_type.moderated && !node.state.access(&visitor.permissions).is_allowed() {
+        return Err(Error::Denied);
+    }
     let errors = match app.content.save(node.clone(), visitor.account.id()).await {
         Ok(id) => {
             let saved = app.content.load(id).await?.ok_or(Error::NotFound)?;
-            return Ok(Redirect::to(&saved.url()).into_response());
+            let url = match saved.draft {
+                Some(_) => format!("/node/{id}/draft"),
+                None => saved.url(),
+            };
+            return Ok(Redirect::to(&url).into_response());
         }
         Err(EntityError::Invalid(errors)) => errors,
         Err(error @ EntityError::Conflict) => {
@@ -313,12 +474,11 @@ async fn save(app: &App, visitor: &Visitor, node: Node) -> Result<Response> {
         }
         Err(error) => return Err(error.into()),
     };
-    let content_type = app.content.content_type(&node.content_type).await?;
     let visitor = Visitor {
         url: form_url(&node),
         ..visitor.clone()
     };
-    let props = form_props(app, &content_type, &node).await?;
+    let props = form_props(app, &visitor, &content_type, &node).await?;
     Ok(visitor.invalid("NodeForm", props, &errors))
 }
 
@@ -368,7 +528,8 @@ pub(crate) async fn new(
     } else {
         ContentState::Published
     };
-    Ok(visitor.page("NodeForm", form_props(&app, &content_type, &node).await?))
+    let props = form_props(&app, &visitor, &content_type, &node).await?;
+    Ok(visitor.page("NodeForm", props))
 }
 
 pub(crate) async fn create(
@@ -399,15 +560,32 @@ async fn load_for(app: &App, visitor: &Visitor, id: i64, operation: Operation) -
     }
 }
 
+/// The version of a node to continue from.
+async fn load_version(
+    app: &App,
+    visitor: &Visitor,
+    id: i64,
+    operation: Operation,
+) -> Result<(ContentType, Node)> {
+    let node = load_for(app, visitor, id, operation).await?;
+    let content_type = app.content.content_type(&node.content_type).await?;
+    let node = if content_type.moderated {
+        app.content.latest(node).await?
+    } else {
+        node
+    };
+    Ok((content_type, node))
+}
+
 pub(crate) async fn edit(
     State(app): State<App>,
     Extension(visitor): Extension<Visitor>,
     Path(id): Path<i64>,
 ) -> Result<Response> {
-    let mut node = load_for(&app, &visitor, id, Operation::Update).await?;
-    let content_type = app.content.content_type(&node.content_type).await?;
+    let (content_type, mut node) = load_version(&app, &visitor, id, Operation::Update).await?;
     app.content.fit(&content_type, &mut node.fields).await?;
-    Ok(visitor.page("NodeForm", form_props(&app, &content_type, &node).await?))
+    let props = form_props(&app, &visitor, &content_type, &node).await?;
+    Ok(visitor.page("NodeForm", props))
 }
 
 pub(crate) async fn update(
@@ -416,7 +594,7 @@ pub(crate) async fn update(
     Path(id): Path<i64>,
     Json(form): Json<NodeForm>,
 ) -> Result<Response> {
-    let mut node = load_for(&app, &visitor, id, Operation::Update).await?;
+    let (_, mut node) = load_version(&app, &visitor, id, Operation::Update).await?;
     form.apply(&mut node);
     save(&app, &visitor, node).await
 }
@@ -508,15 +686,17 @@ pub(crate) async fn show_revision(
 }
 
 /// Brings back the title and fields. The path, and whether the node is
-/// published, stay as they are now.
+/// published, stay as they are now. Moderated content gets a new draft.
 pub(crate) async fn restore(
     State(app): State<App>,
     Extension(visitor): Extension<Visitor>,
     Path((id, revision)): Path<(i64, i64)>,
 ) -> Result<Response> {
-    let mut node = load_for(&app, &visitor, id, Operation::Restore).await?;
+    let (content_type, mut node) = load_version(&app, &visitor, id, Operation::Restore).await?;
     let revision = load_revision(&app, &visitor, &node, revision).await?;
-    let content_type = app.content.content_type(&node.content_type).await?;
+    if content_type.moderated {
+        node.state = ContentState::Draft;
+    }
     node.title = revision.node.title;
     node.fields = revision.node.fields;
     app.content.fit(&content_type, &mut node.fields).await?;
