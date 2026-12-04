@@ -24,6 +24,8 @@ pub enum Error {
     EmptyName,
     #[error("use at least {0} characters for the password")]
     ShortPassword(usize),
+    #[error("choose how long the token works")]
+    TokenLifetime,
     #[error("Too many attempts. Try again in a while.")]
     TooManyAttempts,
     #[error("could not process the password")]

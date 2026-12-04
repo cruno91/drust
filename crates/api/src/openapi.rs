@@ -229,8 +229,17 @@ fn build(types: &[ContentType], vocabularies: &[Vocabulary]) -> Value {
         "openapi": "3.1.0",
         "info": { "title": "Rustpal", "version": "1" },
         "servers": [{ "url": BASE_PATH }],
+        // A token is only needed for what is not public.
+        "security": [{}, { "token": [] }],
         "paths": paths,
         "components": {
+            "securitySchemes": {
+                "token": {
+                    "type": "http",
+                    "scheme": "bearer",
+                    "description": "Create one on your account page.",
+                },
+            },
             "schemas": schemas,
             "parameters": {
                 "limit": {

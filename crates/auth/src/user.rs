@@ -106,25 +106,16 @@ impl User {
     /// The user a session belongs to, or `None` if it is no longer valid.
     pub async fn from_session(db: &PgPool, token: &str) -> Result<Option<Self>> {
         let row = sqlx::query!(
-            r#"SELECT users.id, name,
-                ARRAY(SELECT role_id FROM user_roles WHERE user_id = users.id) AS "roles!"
-            FROM sessions JOIN users ON users.id = user_id
-            WHERE token_hash = $1 AND expires_at > now() AND active"#,
+            "SELECT users.id, name FROM sessions JOIN users ON users.id = user_id
+            WHERE token_hash = $1 AND expires_at > now() AND active",
             hash_token(token)
         )
         .fetch_optional(db)
         .await?;
-
-        let Some(row) = row else { return Ok(None) };
-        let roles = row
-            .roles
-            .into_iter()
-            .map(RoleId::new)
-            .collect::<Result<Vec<_>>>()?;
-        Ok(Some(Self {
-            name: row.name,
-            account: Account::user(UserId(row.id), roles),
-        }))
+        match row {
+            Some(row) => Ok(Some(load_roles(db, UserId(row.id), row.name).await?)),
+            None => Ok(None),
+        }
     }
 
     /// All users by name.
@@ -197,13 +188,27 @@ async fn set_roles(db: &mut PgConnection, user: i64, roles: &[RoleId]) -> Result
     Ok(())
 }
 
-fn new_token() -> String {
+pub(crate) async fn load_roles(db: &PgPool, id: UserId, name: String) -> Result<User> {
+    let roles = sqlx::query_scalar!("SELECT role_id FROM user_roles WHERE user_id = $1", id.0)
+        .fetch_all(db)
+        .await?;
+    let roles = roles
+        .into_iter()
+        .map(RoleId::new)
+        .collect::<Result<Vec<_>>>()?;
+    Ok(User {
+        name,
+        account: Account::user(id, roles),
+    })
+}
+
+pub(crate) fn new_token() -> String {
     let [a, b] = rand::random::<[u128; 2]>();
     format!("{a:032x}{b:032x}")
 }
 
 /// Sessions are stored by hash, so a leaked database cannot be used to log in.
-fn hash_token(token: &str) -> Vec<u8> {
+pub(crate) fn hash_token(token: &str) -> Vec<u8> {
     Sha256::digest(token).to_vec()
 }
 

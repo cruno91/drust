@@ -27,7 +27,7 @@
       {#if user.canManagePeople}<Link href="/admin/people">People</Link>{/if}
       {#if user.canManagePermissions}<Link href="/admin/permissions">Permissions</Link>{/if}
       <span class="spacer"></span>
-      <span class="muted">{user.name}</span>
+      <Link href="/user/account">{user.name}</Link>
       <Link href="/user/logout" method="post" as="button" class="plain">Log out</Link>
     </nav>
   </div>

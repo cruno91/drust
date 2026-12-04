@@ -1,5 +1,6 @@
 //! The website: HTTP routes, and the data behind each Svelte page.
 
+mod account;
 mod admin;
 mod assets;
 mod error;
@@ -106,6 +107,12 @@ impl App {
             .route("/", get(node::home))
             .route("/user/login", get(session::form).post(session::log_in))
             .route("/user/logout", post(session::log_out))
+            .route("/user/account", get(account::show))
+            .route("/user/account/tokens", post(account::create_token))
+            .route(
+                "/user/account/tokens/{id}/delete",
+                post(account::delete_token),
+            )
             .route("/node/add", get(node::choose_type))
             .route("/node/add/{type}", get(node::new).post(node::create))
             .route("/node/{id}", get(node::show))

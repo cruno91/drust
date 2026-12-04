@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT users.id, name,\n                ARRAY(SELECT role_id FROM user_roles WHERE user_id = users.id) AS \"roles!\"\n            FROM sessions JOIN users ON users.id = user_id\n            WHERE token_hash = $1 AND expires_at > now() AND active",
+  "query": "SELECT users.id, name FROM sessions JOIN users ON users.id = user_id\n            WHERE token_hash = $1 AND expires_at > now() AND active",
   "describe": {
     "columns": [
       {
@@ -24,12 +24,6 @@
             "name": "name"
           }
         }
-      },
-      {
-        "ordinal": 2,
-        "name": "roles!",
-        "type_info": "TextArray",
-        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -39,9 +33,8 @@
     },
     "nullable": [
       false,
-      false,
-      null
+      false
     ]
   },
-  "hash": "89e93f85dfba624db107473315005641b98b83c65b2c25faffa1f404ff642bc4"
+  "hash": "029d5a52a7488d5fe8028a237bb8257dfb76e085b977c265ad1be035278098bc"
 }

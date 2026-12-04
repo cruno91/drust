@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE api_token SET last_used_at = date_trunc('hour', now())\n            WHERE id = $1 AND last_used_at IS DISTINCT FROM date_trunc('hour', now())",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "404127cc50749071ce8deca43a1c6628286a22370e6578046f24e1e89b74bf40"
+}

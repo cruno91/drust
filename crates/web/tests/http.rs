@@ -1162,3 +1162,42 @@ async fn the_api_ignores_login_cookies(db: PgPool) {
         StatusCode::UNAUTHORIZED
     );
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn tokens_open_the_api_for_their_owner(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    let url = "/user/account/tokens";
+    let form = json!({ "name": "App", "read_only": true, "days": 30 });
+    assert_eq!(
+        visitor.post(url, form.clone()).await.status,
+        StatusCode::FORBIDDEN
+    );
+    let created: Value = serde_json::from_str(&admin.post(url, form).await.body).unwrap();
+    let token = created["token"].as_str().unwrap();
+    let read = async |value: String| {
+        let request = Request::get("/api/v1/media").header(header::AUTHORIZATION, value);
+        visitor
+            .send(request.body(Body::empty()).unwrap())
+            .await
+            .status
+    };
+    assert_eq!(read(format!("Bearer {token}")).await, StatusCode::OK);
+    assert_eq!(
+        read(format!("Basic {token}")).await,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        read("Bearer wrong".to_owned()).await,
+        StatusCode::UNAUTHORIZED
+    );
+
+    let account = admin.get("/user/account").await;
+    assert!(!account.body.contains(token));
+    let delete = format!("{url}/{}/delete", account.props()["tokens"][0]["id"]);
+    admin.post(&delete, json!({})).await;
+    assert_eq!(
+        read(format!("Bearer {token}")).await,
+        StatusCode::UNAUTHORIZED
+    );
+}

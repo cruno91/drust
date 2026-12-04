@@ -131,7 +131,10 @@ fn has_blocks(path: &str) -> bool {
     let parts: Vec<_> = path.split('/').skip(1).collect();
     !matches!(
         parts[..],
-        ["admin", ..] | ["node", "add", ..] | ["node", _, "edit" | "history" | "delete", ..]
+        ["admin", ..]
+            | ["user", "account", ..]
+            | ["node", "add", ..]
+            | ["node", _, "edit" | "history" | "delete", ..]
     )
 }
 
