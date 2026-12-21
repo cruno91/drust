@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT round(extract(epoch FROM expires_at - now()) / 3600)::int AS \"hours!\"\n        FROM account_links ORDER BY purpose",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "hours!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "caa124df64cc522b0141a38070648df5fc738f2b213e9e7e3fc3ab187795e46d"
+}

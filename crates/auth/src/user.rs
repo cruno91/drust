@@ -7,9 +7,13 @@ use argon2::{
 use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool};
 
-use crate::{Account, Error, Result, RoleId, UserId, login_limit};
+use crate::{
+    Account, AccountLink, Error, Purpose, Result, RoleId, UserId, account_link::Verified,
+    login_limit,
+};
 
 const MIN_PASSWORD_LENGTH: usize = 8;
+const MAX_EMAIL_LENGTH: usize = 254;
 
 /// A logged-in user.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,8 +27,23 @@ pub struct User {
 pub struct UserSummary {
     pub id: UserId,
     pub name: String,
+    pub email: Option<String>,
     pub active: bool,
+    /// Registered themselves, confirmed their email address, and wait for an
+    /// administrator to approve them.
+    pub awaiting_approval: bool,
     pub roles: Vec<RoleId>,
+}
+
+/// What it takes to add a user.
+pub struct NewUser<'a> {
+    pub name: &'a str,
+    pub email: Option<&'a str>,
+    pub password: &'a str,
+    pub roles: &'a [RoleId],
+    pub active: bool,
+    /// Whether the person still has to confirm their email address.
+    pub unverified: bool,
 }
 
 impl User {
@@ -34,28 +53,49 @@ impl User {
         password: &str,
         roles: &[RoleId],
     ) -> Result<UserId> {
-        if password.chars().count() < MIN_PASSWORD_LENGTH {
+        Self::create_with(
+            db,
+            NewUser {
+                name,
+                email: None,
+                password,
+                roles,
+                active: true,
+                unverified: false,
+            },
+        )
+        .await
+    }
+
+    pub async fn create_with(db: &PgPool, user: NewUser<'_>) -> Result<UserId> {
+        if user.password.chars().count() < MIN_PASSWORD_LENGTH {
             return Err(Error::ShortPassword(MIN_PASSWORD_LENGTH));
         }
-        let name = name.trim();
+        let name = user.name.trim();
         if name.is_empty() {
             return Err(Error::EmptyName);
         }
-        let hash = hash_password(password.to_owned()).await?;
+        if name.contains('@') {
+            return Err(Error::InvalidName);
+        }
+        let email = clean_email(user.email)?;
+        let hash = hash_password(user.password.to_owned()).await?;
+        let signup = user.unverified.then_some("unverified");
 
         let mut tx = db.begin().await?;
         let id = sqlx::query_scalar!(
-            "INSERT INTO users (name, password_hash) VALUES ($1, $2) RETURNING id",
+            "INSERT INTO users (name, email, password_hash, active, signup)
+            VALUES ($1, $2, $3, $4, $5) RETURNING id",
             name,
-            hash
+            email,
+            hash,
+            user.active,
+            signup
         )
         .fetch_one(&mut *tx)
         .await
-        .map_err(|error| match error.as_database_error() {
-            Some(cause) if cause.is_unique_violation() => Error::NameTaken(name.to_owned()),
-            _ => error.into(),
-        })?;
-        set_roles(&mut tx, id, roles).await?;
+        .map_err(|error| unique_error(error, name, email.as_deref()))?;
+        set_roles(&mut tx, id, user.roles).await?;
         tx.commit().await?;
         Ok(UserId(id))
     }
@@ -71,7 +111,8 @@ impl User {
         let name = name.trim();
         login_limit::start(db, name, address).await?;
         let user = sqlx::query!(
-            "SELECT id, password_hash FROM users WHERE lower(name) = lower($1) AND active",
+            "SELECT id, password_hash FROM users
+            WHERE (lower(name) = lower($1) OR lower(email) = lower($1)) AND active",
             name
         )
         .fetch_optional(db)
@@ -121,7 +162,7 @@ impl User {
     /// All users by name.
     pub async fn list(db: &PgPool) -> Result<Vec<UserSummary>> {
         let rows = sqlx::query!(
-            r#"SELECT id, name, active,
+            r#"SELECT id, name, email, active, coalesce(signup = 'pending', false) AS "awaiting_approval!",
                 ARRAY(SELECT role_id FROM user_roles WHERE user_id = users.id) AS "roles!"
             FROM users ORDER BY lower(name)"#
         )
@@ -132,7 +173,9 @@ impl User {
                 Ok(UserSummary {
                     id: UserId(row.id),
                     name: row.name,
+                    email: row.email,
                     active: row.active,
+                    awaiting_approval: row.awaiting_approval,
                     roles: row
                         .roles
                         .into_iter()
@@ -143,11 +186,159 @@ impl User {
             .collect()
     }
 
+    /// Blocks or unblocks someone. Unblocking also approves them.
     pub async fn set_active(db: &PgPool, id: UserId, active: bool) -> Result<()> {
-        sqlx::query!("UPDATE users SET active = $2 WHERE id = $1", id.0, active)
+        sqlx::query!(
+            "UPDATE users SET active = $2, signup = CASE WHEN $2 THEN NULL ELSE signup END
+            WHERE id = $1",
+            id.0,
+            active
+        )
+        .execute(db)
+        .await?;
+        Ok(())
+    }
+
+    /// Their email address and profile fields.
+    pub async fn profile(db: &PgPool, id: UserId) -> Result<(Option<String>, serde_json::Value)> {
+        let row = sqlx::query!(
+            r#"SELECT email, fields AS "fields: serde_json::Value" FROM users WHERE id = $1"#,
+            id.0
+        )
+        .fetch_one(db)
+        .await?;
+        Ok((row.email, row.fields))
+    }
+
+    /// Changes the email address. `None` or an empty one removes it.
+    pub async fn set_email(db: &PgPool, id: UserId, email: Option<&str>) -> Result<()> {
+        let email = clean_email(email)?;
+        sqlx::query!("UPDATE users SET email = $2 WHERE id = $1", id.0, email)
+            .execute(db)
+            .await
+            .map_err(|error| unique_error(error, "", email.as_deref()))?;
+        Ok(())
+    }
+
+    pub async fn set_fields(db: &PgPool, id: UserId, fields: &serde_json::Value) -> Result<()> {
+        sqlx::query!("UPDATE users SET fields = $2 WHERE id = $1", id.0, fields)
             .execute(db)
             .await?;
         Ok(())
+    }
+
+    /// Changes the password after checking the current one, and ends every
+    /// session but the one with the token `keep_session`.
+    pub async fn change_password(
+        db: &PgPool,
+        id: UserId,
+        current: &str,
+        new: &str,
+        keep_session: &str,
+    ) -> Result<()> {
+        if new.chars().count() < MIN_PASSWORD_LENGTH {
+            return Err(Error::ShortPassword(MIN_PASSWORD_LENGTH));
+        }
+        let hash = sqlx::query_scalar!("SELECT password_hash FROM users WHERE id = $1", id.0)
+            .fetch_one(db)
+            .await?;
+        if !verify_password(current.to_owned(), hash).await? {
+            return Err(Error::WrongPassword);
+        }
+        let hash = hash_password(new.to_owned()).await?;
+        let mut tx = db.begin().await?;
+        sqlx::query!(
+            "UPDATE users SET password_hash = $2 WHERE id = $1",
+            id.0,
+            hash
+        )
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query!(
+            "DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2",
+            id.0,
+            hash_token(keep_session)
+        )
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Sets a new password without asking for the old one, for someone who
+    /// followed a reset link. Ends all their sessions and forgets any other
+    /// reset links.
+    pub async fn reset_password(db: &PgPool, id: UserId, new: &str) -> Result<()> {
+        if new.chars().count() < MIN_PASSWORD_LENGTH {
+            return Err(Error::ShortPassword(MIN_PASSWORD_LENGTH));
+        }
+        let hash = hash_password(new.to_owned()).await?;
+        let mut tx = db.begin().await?;
+        sqlx::query!(
+            "UPDATE users SET password_hash = $2 WHERE id = $1",
+            id.0,
+            hash
+        )
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query!("DELETE FROM sessions WHERE user_id = $1", id.0)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query!(
+            "DELETE FROM account_links WHERE user_id = $1 AND purpose = 'reset'",
+            id.0
+        )
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Starts a password reset for the account with this email address, if
+    /// there is an active one. Returns where to send the link and the link's
+    /// token. Counts against the limit for `address` whether or not the account
+    /// exists, and the count is never cleared, so that this cannot be used to
+    /// flood someone with email.
+    pub async fn start_reset(
+        db: &PgPool,
+        email: &str,
+        address: IpAddr,
+    ) -> Result<Option<(String, String)>> {
+        let email = email.trim();
+        login_limit::start(db, &format!("reset:{email}"), address).await?;
+        let user = sqlx::query!(
+            "SELECT id, email AS \"email!\" FROM users WHERE lower(email) = lower($1) AND active",
+            email
+        )
+        .fetch_optional(db)
+        .await?;
+        let Some(user) = user else {
+            return Ok(None);
+        };
+        let token = AccountLink::create(db, UserId(user.id), Purpose::Reset).await?;
+        Ok(Some((user.email, token)))
+    }
+
+    /// What happens when someone follows the link in their verification email.
+    /// With `approval`, the account then waits for an administrator.
+    pub async fn verify(db: &PgPool, token: &str, approval: bool) -> Result<Verified> {
+        let Some(id) = AccountLink::redeem(db, token, Purpose::Verify).await? else {
+            return Ok(Verified::Invalid);
+        };
+        let signup = approval.then_some("pending");
+        let done = sqlx::query!(
+            "UPDATE users SET active = $2, signup = $3 WHERE id = $1 AND signup = 'unverified'",
+            id.0,
+            !approval,
+            signup
+        )
+        .execute(db)
+        .await?;
+        Ok(match (done.rows_affected(), approval) {
+            (0, _) => Verified::Invalid,
+            (_, true) => Verified::AwaitingApproval,
+            (_, false) => Verified::Active,
+        })
     }
 
     pub async fn set_roles(db: &PgPool, id: UserId, roles: &[RoleId]) -> Result<()> {
@@ -165,6 +356,36 @@ impl User {
         .execute(db)
         .await?;
         Ok(())
+    }
+}
+
+/// Trims an email address and checks that it looks like one. Empty means none.
+fn clean_email(email: Option<&str>) -> Result<Option<String>> {
+    let Some(email) = email.map(str::trim).filter(|email| !email.is_empty()) else {
+        return Ok(None);
+    };
+    let valid = email.chars().count() <= MAX_EMAIL_LENGTH
+        && !email.contains(char::is_whitespace)
+        && email.split_once('@').is_some_and(|(local, domain)| {
+            !local.is_empty() && !domain.is_empty() && !domain.contains('@')
+        });
+    if valid {
+        Ok(Some(email.to_owned()))
+    } else {
+        Err(Error::InvalidEmail)
+    }
+}
+
+fn unique_error(error: sqlx::Error, name: &str, email: Option<&str>) -> Error {
+    match error.as_database_error() {
+        Some(cause) if cause.is_unique_violation() => {
+            if cause.constraint() == Some("users_email") {
+                Error::EmailTaken(email.unwrap_or_default().to_owned())
+            } else {
+                Error::NameTaken(name.to_owned())
+            }
+        }
+        _ => error.into(),
     }
 }
 

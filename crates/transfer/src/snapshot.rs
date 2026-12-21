@@ -24,7 +24,8 @@ pub struct Snapshot {
 /// Whether this is the name of something that can be moved between sites.
 pub(crate) fn is_known(name: &str) -> bool {
     let prefixes = ["content_type.", "menu.", "role.", "view.", "vocabulary."];
-    matches!(name, "blocks" | "site") || prefixes.iter().any(|prefix| name.starts_with(prefix))
+    matches!(name, "accounts" | "blocks" | "site")
+        || prefixes.iter().any(|prefix| name.starts_with(prefix))
 }
 
 /// Fills in settings that did not exist yet when the item was saved, so that

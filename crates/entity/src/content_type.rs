@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use rustpal_core::{FieldType, PluginRegistry};
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, Node, Result, Vocabulary, field_types::TERM};
+use crate::{Error, Fields, Node, Result, Vocabulary, field_types::TERM};
 
 /// A kind of node, and the fields it has.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -110,21 +110,15 @@ impl ContentType {
         }
     }
 
-    pub(crate) fn validate_node(
+    /// What is wrong with the values of the fields, by `fields.<name>`.
+    pub fn check_fields(
         &self,
-        node: &Node,
+        fields: &Fields,
         field_types: &PluginRegistry<dyn FieldType>,
-    ) -> Result<()> {
+    ) -> BTreeMap<String, String> {
         let mut errors = BTreeMap::new();
-        if node.title.trim().is_empty() {
-            errors.insert("title".into(), "Enter a title.".into());
-        }
-        if let Some(error) = node.alias.as_deref().and_then(path_error) {
-            errors.insert("alias".into(), error.into());
-        }
         for field in &self.fields {
-            let values = node
-                .fields
+            let values = fields
                 .get(&field.name)
                 .map(Vec::as_slice)
                 .unwrap_or_default();
@@ -147,7 +141,7 @@ impl ContentType {
                 errors.insert(format!("fields.{}", field.name), error);
             }
         }
-        for name in node.fields.keys() {
+        for name in fields.keys() {
             if !self.fields.iter().any(|field| field.name == *name) {
                 errors.insert(
                     format!("fields.{name}"),
@@ -155,6 +149,22 @@ impl ContentType {
                 );
             }
         }
+        errors
+    }
+
+    pub(crate) fn validate_node(
+        &self,
+        node: &Node,
+        field_types: &PluginRegistry<dyn FieldType>,
+    ) -> Result<()> {
+        let mut errors = BTreeMap::new();
+        if node.title.trim().is_empty() {
+            errors.insert("title".into(), "Enter a title.".into());
+        }
+        if let Some(error) = node.alias.as_deref().and_then(path_error) {
+            errors.insert("alias".into(), error.into());
+        }
+        errors.extend(self.check_fields(&node.fields, field_types));
         if errors.is_empty() {
             Ok(())
         } else {

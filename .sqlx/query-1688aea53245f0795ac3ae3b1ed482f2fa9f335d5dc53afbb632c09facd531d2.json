@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO users (name, password_hash) VALUES ($1, $2) RETURNING id",
+  "query": "INSERT INTO users (name, email, password_hash, active, signup)\n            VALUES ($1, $2, $3, $4, $5) RETURNING id",
   "describe": {
     "columns": [
       {
@@ -18,6 +18,9 @@
     "parameters": {
       "Left": [
         "Text",
+        "Text",
+        "Text",
+        "Bool",
         "Text"
       ]
     },
@@ -25,5 +28,5 @@
       false
     ]
   },
-  "hash": "98cf2225aaa74a0e25150c23fa357ec41fd86601fdea7377e67e45aa9703fa62"
+  "hash": "1688aea53245f0795ac3ae3b1ed482f2fa9f335d5dc53afbb632c09facd531d2"
 }

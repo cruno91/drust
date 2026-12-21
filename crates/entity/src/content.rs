@@ -236,7 +236,7 @@ impl Content {
     async fn revisions(&self, node: &Node, id: Option<i64>) -> Result<Vec<Revision>> {
         let rows = sqlx::query!(
             r#"SELECT revision.id, title, state AS "state: State", alias, note,
-                fields AS "fields: Json<Fields>",
+                revision_translation.fields AS "fields: Json<Fields>",
                 users.name AS "author?",
                 extract(epoch FROM revision.created_at)::bigint AS "created!"
             FROM revision

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM account_links WHERE user_id = $1 AND purpose = 'reset'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ae8804a73e40b39e4b8925e25d9ae6bf2db3eee2715a08770e68c152dc8b0b6e"
+}
