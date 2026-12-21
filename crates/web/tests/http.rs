@@ -1859,3 +1859,86 @@ async fn restoring_a_version_brings_back_references_the_editor_cannot_view(db: P
     let form = admin.get(&edit).await.props();
     assert_eq!(form["node"]["fields"]["related"][0]["value"], secret);
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn views_show_tables_with_content_that_visitors_may_see(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    article_with_new_fields(&admin).await;
+    let hall = json!({ "title": "Hall", "state": "published", "alias": "/hall", "fields": {} });
+    assert_eq!(
+        admin.post("/node/add/page", hall).await.status,
+        StatusCode::SEE_OTHER
+    );
+    let hall_id = admin.get("/hall").await.props()["node"]["id"].clone();
+    let mut meetup = article("Meetup", None);
+    meetup["alias"] = json!("/meetup");
+    meetup["fields"] = json!({
+        "related": [{ "type": "ref", "value": hall_id }],
+        "day": [{ "type": "date", "value": "2026-12-04" }],
+    });
+    admin.post("/node/add/article", meetup).await;
+
+    let columns = json!([
+        { "kind": "title" },
+        { "kind": "field", "name": "day" },
+        { "kind": "referenced", "via": "related", "field": "title" },
+    ]);
+    let mut view = json!({
+        "id": "meetups", "label": "Meetups", "path": "/meetups", "permission": null,
+        "content_type": "article", "filters": [],
+        "sort": { "by": "title", "descending": false }, "page_size": 10,
+        "display": { "type": "table", "columns": columns },
+        "group_by": { "kind": "type" },
+    });
+    let preview = admin.post("/admin/view-preview", view.clone()).await;
+    let preview: Value = serde_json::from_str(&preview.body).unwrap();
+    assert_eq!(preview["rows"][0]["cells"][1]["value"], "2026-12-04");
+    let reply = admin
+        .post(
+            "/admin/views",
+            json!({ "original": null, "changed": view.clone() }),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+
+    let hall_cell = |page: &Value| page["rows"][0]["cells"][2].clone();
+    let page = visitor.get("/meetups").await.props();
+    assert_eq!(page["display"]["type"], "table");
+    assert_eq!(page["rows"][0]["group"], "Article");
+    assert_eq!(hall_cell(&page)["text"], "Hall");
+
+    // Changing the referenced content changes the cached page.
+    let edit = format!("/node/{hall_id}/edit");
+    let revision = admin.get(&edit).await.props()["node"]["revision"].clone();
+    let renamed = json!({
+        "title": "Big hall", "state": "published", "alias": "/hall", "fields": {},
+        "revision": revision,
+    });
+    admin.post(&edit, renamed.clone()).await;
+    let page = visitor.get("/meetups").await.props();
+    assert_eq!(hall_cell(&page)["text"], "Big hall");
+
+    // Visitors cannot see what is not published.
+    let revision = admin.get(&edit).await.props()["node"]["revision"].clone();
+    let mut hidden = renamed;
+    hidden["state"] = json!("draft");
+    hidden["revision"] = revision;
+    admin.post(&edit, hidden).await;
+    let page = visitor.get("/meetups").await.props();
+    assert_eq!(hall_cell(&page)["kind"], "empty");
+    assert_eq!(
+        hall_cell(&admin.get("/meetups").await.props())["text"],
+        "Big hall"
+    );
+
+    // A column that does not exist is refused, with a message by column.
+    view["display"]["columns"][1] = json!({ "kind": "field", "name": "nothing" });
+    let reply = admin.post("/admin/view-preview", view).await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let errors: Value = serde_json::from_str(&reply.body).unwrap();
+    assert_eq!(
+        errors["errors"]["columns.1"],
+        "Choose a field of the content type."
+    );
+}
