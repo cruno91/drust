@@ -24,6 +24,8 @@ pub enum Error {
     EmailTaken(String),
     #[error("Enter a valid email address.")]
     InvalidEmail,
+    #[error("Roles can be given once the account is confirmed.")]
+    Unconfirmed,
     #[error("Names cannot contain @.")]
     InvalidName,
     #[error("The current password is not correct.")]

@@ -66,7 +66,10 @@
           </th>
           <td>{user.email ?? ''}</td>
           <td>
-            {#each assignable as role (role.id)}
+            {#if user.unverified}
+              <span class="muted">Roles can be given once the account is confirmed.</span>
+            {/if}
+            {#each user.unverified ? [] : assignable as role (role.id)}
               <label class="check">
                 <input
                   type="checkbox"

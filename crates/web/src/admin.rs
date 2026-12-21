@@ -407,7 +407,9 @@ pub(crate) async fn update_user(
     }
     if let Some(email) = change.email {
         match User::set_email(&app.db, id, Some(&email)).await {
-            Ok(()) => {}
+            Ok(()) => {
+                tracing::info!(target: "audit", user = actor(&visitor), affected = id.0, "email address changed by an administrator");
+            }
             Err(error @ (AuthError::InvalidEmail | AuthError::EmailTaken(_))) => {
                 let errors = BTreeMap::from([("email".to_owned(), error.to_string())]);
                 return Ok(visitor.invalid(

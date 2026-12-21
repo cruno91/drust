@@ -252,10 +252,10 @@ pub(crate) async fn email_confirm(
     Extension(visitor): Extension<Visitor>,
     Path(token): Path<String>,
 ) -> Result<Response> {
-    let Some((old, new)) = User::confirm_email(&app.db, &token).await? else {
+    let Some((old, new, name)) = User::confirm_email(&app.db, &token).await? else {
         return Ok(invalid_link(&visitor, "/user/login", "Log in"));
     };
-    tracing::info!(target: "audit", "email address changed");
+    tracing::info!(target: "audit", user = %audit_name(&name), "email address changed");
     if let Some(old) = old {
         let name = &visitor.site.name;
         let text = format!(

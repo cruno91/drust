@@ -2488,10 +2488,33 @@ async fn creating_a_role_and_logging_in_are_audited(db: PgPool) {
         admin
             .post("/admin/roles", json!({ "id": "staff", "label": "Staff" }))
             .await;
+        // Changing someone's address is audited, without the address.
+        person(&db, "ada", "ada@example.com").await;
+        let ada = sqlx::query_scalar!("SELECT id FROM users WHERE name = 'ada'")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        admin
+            .post(
+                &format!("/admin/people/{ada}"),
+                json!({ "email": "new-address@example.com" }),
+            )
+            .await;
     })
     .await;
     let messages: Vec<_> = entries.iter().map(|entry| entry.message.as_str()).collect();
     assert_eq!(messages.iter().filter(|m| **m == "role created").count(), 1);
+    let changed: Vec<_> = entries
+        .iter()
+        .filter(|entry| entry.message == "email address changed by an administrator")
+        .collect();
+    assert_eq!(changed.len(), 1, "{messages:?}");
+    assert_eq!(changed[0].fields["user"], "admin");
+    assert!(
+        entries
+            .iter()
+            .all(|entry| !entry.fields.to_string().contains("example.com"))
+    );
     assert!(messages.contains(&"logged in"), "{messages:?}");
     assert!(entries.iter().all(|entry| entry.target == "audit"));
 }
@@ -2644,4 +2667,65 @@ async fn old_unconfirmed_accounts_and_links_are_deleted_by_a_scheduled_task(db: 
         .await
         .unwrap();
     assert_eq!(links, 1);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn confirming_a_new_address_is_audited_with_the_account_name(db: PgPool) {
+    let (visitor, outbox) = Client::site_with_mail(&db).await;
+    person(&db, "ada", "ada@example.com").await;
+    let entries = logged_while(&db, async {
+        let ada = visitor.log_in("ada").await;
+        change_email(&ada, "new@example.com", PASSWORD).await;
+        let path = link(&outbox, "new@example.com").await;
+        visitor.post(&path, json!({})).await;
+    })
+    .await;
+    let changed: Vec<_> = entries
+        .iter()
+        .filter(|entry| entry.message == "email address changed")
+        .collect();
+    assert_eq!(changed.len(), 1);
+    assert_eq!(changed[0].fields["user"], "ada");
+    assert!(
+        entries
+            .iter()
+            .all(|entry| !entry.fields.to_string().contains("example.com"))
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn roles_cannot_be_given_to_an_unconfirmed_account(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    sqlx::query!(
+        "INSERT INTO users (name, email, password_hash, active, signup)
+        VALUES ('eve', 'eve@example.com', 'x', false, 'unverified')"
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    let eve = sqlx::query_scalar!("SELECT id FROM users WHERE name = 'eve'")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    let reply = admin
+        .post(
+            &format!("/admin/people/{eve}"),
+            json!({ "roles": ["administrator"] }),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        reply
+            .body
+            .contains("Roles can be given once the account is confirmed.")
+    );
+    let roles = sqlx::query_scalar!(
+        r#"SELECT count(*) AS "n!" FROM user_roles WHERE user_id = $1"#,
+        eve
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(roles, 0);
 }

@@ -334,19 +334,20 @@ impl User {
     }
 
     /// Applies the change that a link from `start_email_change` holds. Returns
-    /// the old address, if there was one, and the new one. `None` if the link
+    /// the old address, if there was one, the new one and the account's name.
+    /// `None` if the link
     /// does not work, or the address was taken in the meantime.
     pub async fn confirm_email(
         db: &PgPool,
         token: &str,
-    ) -> Result<Option<(Option<String>, String)>> {
+    ) -> Result<Option<(Option<String>, String, String)>> {
         let Some((id, Some(email))) = AccountLink::redeem_with(db, token, Purpose::Email).await?
         else {
             return Ok(None);
         };
         let mut tx = db.begin().await?;
         let account = sqlx::query!(
-            "SELECT email, active FROM users WHERE id = $1 FOR UPDATE",
+            "SELECT email, name, active FROM users WHERE id = $1 FOR UPDATE",
             id.0
         )
         .fetch_one(&mut *tx)
@@ -375,7 +376,7 @@ impl User {
         }
         forget_links(&mut tx, id, &["reset", "verify", "email"]).await?;
         tx.commit().await?;
-        Ok(Some((old, email)))
+        Ok(Some((old, email, account.name)))
     }
 
     pub async fn set_fields(db: &PgPool, id: UserId, fields: &serde_json::Value) -> Result<()> {
@@ -555,8 +556,19 @@ impl User {
         new_token()
     }
 
+    /// Refused for an account that has not been confirmed yet, because the
+    /// owner of the address has not chosen to have it.
     pub async fn set_roles(db: &PgPool, id: UserId, roles: &[RoleId]) -> Result<()> {
         let mut tx = db.begin().await?;
+        let signing_up = sqlx::query_scalar!(
+            r#"SELECT coalesce(signup = 'unverified', false) AS "signing_up!" FROM users WHERE id = $1"#,
+            id.0
+        )
+        .fetch_optional(&mut *tx)
+        .await?;
+        if signing_up == Some(true) {
+            return Err(Error::Unconfirmed);
+        }
         set_roles(&mut tx, id.0, roles).await?;
         tx.commit().await?;
         Ok(())
