@@ -1,9 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use rustpal_core::{FieldType, PluginRegistry};
+use rustpal_core::{FieldType, FieldValue, PluginRegistry};
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, Node, Result, Vocabulary, field_types::TERM};
+use crate::{
+    Error, Node, Result, Vocabulary,
+    field_types::{CONTENT, LIST, TERM},
+};
 
 /// A kind of node, and the fields it has.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,6 +32,22 @@ pub struct FieldDefinition {
     /// Where a term field's terms come from.
     #[serde(default)]
     pub vocabulary: Option<String>,
+    /// What a list field offers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<ListOption>,
+    /// The content types that a content reference may refer to. Empty means
+    /// any type.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub content_types: Vec<String>,
+}
+
+/// One choice in a list field.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListOption {
+    /// What is stored. A machine name.
+    pub key: String,
+    /// What people see.
+    pub label: String,
 }
 
 impl FieldDefinition {
@@ -36,6 +55,15 @@ impl FieldDefinition {
         self.vocabulary
             .as_deref()
             .filter(|_| self.field_type == TERM)
+    }
+
+    /// Whether the value is one of the list's options. Other kinds of values
+    /// always are.
+    pub(crate) fn offers(&self, value: &FieldValue) -> bool {
+        match (self.field_type.as_str(), value) {
+            (LIST, FieldValue::Text(key)) => self.options.iter().any(|option| option.key == *key),
+            _ => true,
+        }
     }
 }
 
@@ -69,11 +97,13 @@ impl ContentType {
         }
     }
 
-    /// Checks the content type against what it can use.
+    /// Checks the content type against what it can use. `types` are all the
+    /// content types that the site will have, which can include this one.
     pub fn check(
         &self,
         field_types: &PluginRegistry<dyn FieldType>,
         vocabularies: &[Vocabulary],
+        types: &[ContentType],
     ) -> Result<()> {
         let mut errors = BTreeMap::new();
         if let Some(error) = id_error(&self.id) {
@@ -102,6 +132,15 @@ impl ContentType {
             if field_types.get(&field.field_type).is_none() {
                 error("field_type", "Choose a field type.");
             }
+            if field.field_type == LIST
+                && let Some(message) = options_error(&field.options)
+            {
+                error("options", message);
+            }
+            let known = |id: &String| *id == self.id || types.iter().any(|kind| kind.id == *id);
+            if field.field_type == CONTENT && !field.content_types.iter().all(known) {
+                error("content_types", "Choose content types that exist.");
+            }
         }
         if errors.is_empty() {
             Ok(())
@@ -128,10 +167,18 @@ impl ContentType {
                 .get(&field.name)
                 .map(Vec::as_slice)
                 .unwrap_or_default();
+            let refers_to_itself = field.field_type == CONTENT
+                && values
+                    .iter()
+                    .any(|value| matches!(value, FieldValue::Ref(id) if Some(*id) == node.id));
             let error = if field.required && values.is_empty() {
                 Some("This field is required.".to_owned())
             } else if !field.multiple && values.len() > 1 {
                 Some("Enter only one value.".to_owned())
+            } else if refers_to_itself {
+                Some("Content cannot refer to itself.".to_owned())
+            } else if values.iter().any(|value| !field.offers(value)) {
+                Some("Choose one of the options.".to_owned())
             } else if let Some(field_type) = field_types.get(&field.field_type) {
                 values
                     .iter()
@@ -160,6 +207,22 @@ impl ContentType {
         } else {
             Err(Error::Invalid(errors))
         }
+    }
+}
+
+/// What is wrong with the options of a list, if anything.
+fn options_error(options: &[ListOption]) -> Option<&'static str> {
+    let mut keys = BTreeSet::new();
+    if options.is_empty() {
+        Some("Add at least one option.")
+    } else if options.iter().any(|option| id_error(&option.key).is_some()) {
+        Some("Use lowercase letters, digits and underscores in the keys.")
+    } else if options.iter().any(|option| option.label.trim().is_empty()) {
+        Some("Enter a label for every option.")
+    } else if !options.iter().all(|option| keys.insert(&option.key)) {
+        Some("Every option needs its own key.")
+    } else {
+        None
     }
 }
 

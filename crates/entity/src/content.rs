@@ -87,7 +87,8 @@ impl Content {
     }
 
     async fn validate_type(&self, content_type: &ContentType) -> Result<()> {
-        content_type.check(&self.field_types, &self.vocabularies().await?)
+        let types = self.types().await?;
+        content_type.check(&self.field_types, &self.vocabularies().await?, &types)
     }
 
     /// Drops values that no longer fit the content type, such as those of

@@ -15,6 +15,7 @@ sqlx.workspace = true
 
 [dev-dependencies]
 rustpal-db.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

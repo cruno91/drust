@@ -67,29 +67,51 @@ fn id_parameter() -> Value {
 }
 
 fn field_schema(field: &FieldDefinition) -> Value {
-    let (kind, format) = match field.field_type.as_str() {
-        "integer" => ("integer", None),
-        "boolean" => ("boolean", None),
-        "term" | "media" => ("string", Some("uuid")),
-        _ => ("string", None),
+    let mut item = match field.field_type.as_str() {
+        "integer" => json!({ "type": "integer" }),
+        "decimal" => json!({ "type": "number" }),
+        "boolean" => json!({ "type": "boolean" }),
+        "term" | "media" | "content" => json!({ "type": "string", "format": "uuid" }),
+        "date" => json!({ "type": "string", "format": "date" }),
+        "date_time" => json!({ "type": "string", "format": "date-time" }),
+        "email" => json!({ "type": "string", "format": "email" }),
+        "list" => {
+            let keys: Vec<_> = field.options.iter().map(|option| &option.key).collect();
+            json!({ "type": "string", "enum": keys })
+        }
+        "link" => json!({
+            "type": "object",
+            "required": ["url"],
+            "additionalProperties": false,
+            "properties": {
+                "url": { "type": "string" },
+                "title": { "type": "string" },
+            },
+        }),
+        _ => json!({ "type": "string" }),
     };
     let describe = |mut schema: Value| {
         schema["description"] = json!(match field.field_type.as_str() {
             "rich_text" => format!("{} (HTML)", field.label),
             "term" => format!("{} (ID of a term)", field.label),
             "media" => format!("{} (ID of a file)", field.label),
+            "content" => format!("{} (ID of other content)", field.label),
+            "date" => format!("{} (a day, like 2026-12-04)", field.label),
+            "date_time" => format!("{} (UTC, like 2026-12-04T10:30:00Z)", field.label),
             _ => field.label.clone(),
         });
         schema
     };
-    let mut item = json!({ "type": kind });
-    if let Some(format) = format {
-        item["format"] = json!(format);
-    }
     if field.multiple {
         return describe(json!({ "type": "array", "items": item }));
     }
-    item["type"] = json!([kind, "null"]);
+    // A field without a value is null.
+    if let Value::String(kind) = item["type"].clone() {
+        item["type"] = json!([kind, "null"]);
+    }
+    if let Some(keys) = item.get_mut("enum").and_then(Value::as_array_mut) {
+        keys.push(Value::Null);
+    }
     describe(item)
 }
 

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use rustpal_auth::PermissionRegistry;
 use rustpal_core::{EntityId, FieldValue};
 use rustpal_entity::{Content, ContentType, Error, FieldDefinition, Node, State, Vocabulary};
-use rustpal_views::{Filter, Sort, SortBy, View, Views};
+use rustpal_views::{Bound, Filter, Sort, SortBy, View, Views};
 use sqlx::PgPool;
 
 fn event() -> ContentType {
@@ -16,6 +16,8 @@ fn event() -> ContentType {
         required: false,
         multiple: true,
         vocabulary: vocabulary.map(Into::into),
+        options: vec![],
+        content_types: vec![],
     };
     ContentType {
         moderated: false,
@@ -162,14 +164,14 @@ async fn filters_narrow_the_list(db: PgPool) {
         (
             Filter::AtLeast {
                 field: field("seats"),
-                value: 10,
+                value: Bound::Int(10),
             },
             vec!["Big conference"],
         ),
         (
             Filter::AtMost {
                 field: field("seats"),
-                value: 10,
+                value: Bound::Int(10),
             },
             vec!["Autumn meetup"],
         ),
@@ -184,7 +186,7 @@ async fn filters_narrow_the_list(db: PgPool) {
         Filter::TitleContains { text: "co".into() },
         Filter::AtLeast {
             field: field("seats"),
-            value: 10,
+            value: Bound::Int(10),
         },
     ];
     assert_eq!(site.titles(&view(both)).await, ["Big conference"]);
@@ -202,7 +204,7 @@ async fn values_cannot_change_the_query(db: PgPool) {
         },
         Filter::AtLeast {
             field: attack.into(),
-            value: 0,
+            value: Bound::Int(0),
         },
     ]);
     view.sort.by = SortBy::Field(attack.into());
@@ -301,7 +303,7 @@ async fn mistakes_are_reported_by_field(db: PgPool) {
     let mut wrong = view(vec![
         Filter::AtLeast {
             field: "place".into(),
-            value: 1,
+            value: Bound::Int(1),
         },
         Filter::Equals {
             field: "seats".into(),

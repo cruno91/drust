@@ -288,6 +288,9 @@ fn plain(
         FieldValue::Float(number) => json!(number),
         FieldValue::Bool(yes) => json!(yes),
         FieldValue::Ref(id) => json!(uuid(id)?),
+        FieldValue::Date(date) => json!(date),
+        FieldValue::DateTime(time) => json!(time),
+        FieldValue::Link(link) => json!({ "url": link.url, "title": link.title }),
         FieldValue::Html(html) => json!(html.fill_images(|id| {
             let html = media.iter().find(|item| item.id == id)?.html()?;
             // Clients can send this back to keep the image.

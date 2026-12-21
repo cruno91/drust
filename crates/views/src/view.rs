@@ -1,7 +1,10 @@
 use std::collections::BTreeMap;
 
 use rustpal_auth::{AccountPermissions, PermissionId, PermissionRegistry};
-use rustpal_core::{Access, CacheMetadata, EntityId, FieldType, FieldValue, PluginRegistry};
+use rustpal_core::{
+    Access, CacheMetadata, EntityId, FieldType, FieldValue, PluginRegistry,
+    is_date as is_date_text, is_date_time,
+};
 use rustpal_entity::{ACCESS_CONTENT, ContentType, FieldDefinition, Term, id_error, path_error};
 use serde::{Deserialize, Serialize};
 
@@ -48,12 +51,28 @@ pub enum Filter {
     },
     AtLeast {
         field: String,
-        value: i64,
+        value: Bound,
     },
     AtMost {
         field: String,
-        value: i64,
+        value: Bound,
     },
+}
+
+/// The limit of a range. Numbers compare as numbers and text, such as an ISO
+/// date, as text. Saved views only had whole numbers.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Bound {
+    Int(i64),
+    Float(f64),
+    Text(String),
+}
+
+impl Bound {
+    pub(crate) fn is_text(&self) -> bool {
+        matches!(self, Self::Text(_))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -146,11 +165,12 @@ impl View {
                         .find(|definition| definition.name == *field)
                         .and_then(|definition| known.field_types.get(&definition.field_type))
                         .is_some_and(|field_type| field_type.validate(value).is_ok());
-                    field_error(fields, field, &["text", "integer", "boolean"])
+                    let kinds = ["text", "integer", "boolean", "list", "email", "date"];
+                    field_error(fields, field, &kinds)
                         .or((!fits || value.is_blank()).then_some("Enter a value."))
                 }
-                Filter::AtLeast { field, .. } | Filter::AtMost { field, .. } => {
-                    field_error(fields, field, &["integer"])
+                Filter::AtLeast { field, value } | Filter::AtMost { field, value } => {
+                    bound_error(fields, field, value)
                 }
             };
             if let Some(error) = error {
@@ -158,7 +178,19 @@ impl View {
             }
         }
         if let SortBy::Field(field) = &self.sort.by
-            && let Some(error) = field_error(fields, field, &["text", "integer", "boolean"])
+            && let Some(error) = field_error(
+                fields,
+                field,
+                &[
+                    "text",
+                    "integer",
+                    "boolean",
+                    "date",
+                    "date_time",
+                    "decimal",
+                    "list",
+                ],
+            )
         {
             errors.insert("sort".into(), error.into());
         }
@@ -190,6 +222,29 @@ impl View {
         }
         errors
     }
+}
+
+/// Dates are limited by text and numbers by numbers.
+fn bound_error(fields: &[FieldDefinition], name: &str, bound: &Bound) -> Option<&'static str> {
+    let kinds: &[&str] = if bound.is_text() {
+        &["date", "date_time"]
+    } else {
+        &["integer", "decimal"]
+    };
+    field_error(fields, name, kinds).or_else(|| {
+        let Bound::Text(text) = bound else {
+            return None;
+        };
+        let is_date = fields
+            .iter()
+            .any(|field| field.name == name && field.field_type == "date");
+        let fits = if is_date {
+            is_date_text(text)
+        } else {
+            is_date_time(text)
+        };
+        (!fits).then_some("Enter a valid date or time.")
+    })
 }
 
 fn blank_error(text: &str) -> Option<&'static str> {

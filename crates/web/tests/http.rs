@@ -1201,3 +1201,152 @@ async fn tokens_open_the_api_for_their_owner(db: PgPool) {
         StatusCode::UNAUTHORIZED
     );
 }
+
+/// Adds a field of every new type to articles.
+async fn article_with_new_fields(admin: &Client) {
+    let url = "/admin/types/article";
+    let original = admin.get(url).await.props()["type"].take();
+    let mut changed = original.clone();
+    let field = |name: &str, field_type: &str, settings: Value| {
+        let mut field = json!({
+            "name": name, "label": name, "field_type": field_type,
+            "required": false, "multiple": false, "vocabulary": null,
+        });
+        field
+            .as_object_mut()
+            .unwrap()
+            .extend(settings.as_object().unwrap().clone());
+        field
+    };
+    let size = json!({ "options": [
+        { "key": "small", "label": "Small one" }, { "key": "large", "label": "Large one" },
+    ] });
+    for new in [
+        field("day", "date", json!({})),
+        field("start", "date_time", json!({})),
+        field("website", "link", json!({})),
+        field("size", "list", size),
+        field("contact", "email", json!({})),
+        field("price", "decimal", json!({})),
+        field("related", "content", json!({ "multiple": true })),
+    ] {
+        changed["fields"].as_array_mut().unwrap().push(new);
+    }
+    let reply = admin
+        .post(url, json!({ "original": original, "changed": changed }))
+        .await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn content_with_every_new_field_type_is_made_through_the_form(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    article_with_new_fields(&admin).await;
+    let other = admin
+        .post("/node/add/article", article("Other", None))
+        .await;
+    assert_eq!(other.status, StatusCode::SEE_OTHER);
+    let other = visitor.get("/hello").await.props()["node"]["id"].clone();
+
+    let mut node = article("Meetup", None);
+    node["alias"] = json!("/meetup");
+    node["fields"] = json!({
+        "day": [{ "type": "date", "value": "2026-12-04" }],
+        "start": [{ "type": "date_time", "value": "2026-12-04T10:30:00Z" }],
+        "website": [{ "type": "link", "value": { "url": "https://example.com", "title": "Docs" } }],
+        "size": [{ "type": "text", "value": "large" }],
+        "contact": [{ "type": "text", "value": "hi@example.com" }],
+        "price": [{ "type": "float", "value": 9.5 }],
+        "related": [{ "type": "ref", "value": other }],
+    });
+    let reply = admin.post("/node/add/article", node.clone()).await;
+    assert_eq!(reply.location.as_deref(), Some("/meetup"), "{}", reply.body);
+
+    let page = visitor.get("/meetup").await.props();
+    let shown = |name: &str| {
+        let field = page["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["label"] == name);
+        field.unwrap().clone()
+    };
+    assert_eq!(shown("day")["formatter"], "Date");
+    assert_eq!(shown("day")["values"][0]["value"], "2026-12-04");
+    assert_eq!(shown("start")["values"][0]["value"], "2026-12-04T10:30:00Z");
+    assert_eq!(
+        shown("website")["values"][0]["value"]["url"],
+        "https://example.com"
+    );
+    // The list shows the label of the option.
+    assert_eq!(shown("size")["values"][0]["value"], "Large one");
+    assert_eq!(shown("contact")["formatter"], "Email");
+    assert_eq!(shown("price")["values"][0]["value"], 9.5);
+    assert_eq!(shown("related")["nodes"][0]["url"], "/hello");
+
+    // The form offers the options, and the title of what is referred to.
+    let id = &page["node"]["id"];
+    let form = admin.get(&format!("/node/{id}/edit")).await.props();
+    let fields = form["type"]["fields"].as_array().unwrap();
+    let size = fields.iter().find(|field| field["name"] == "size").unwrap();
+    assert_eq!(size["widget"], "Select");
+    assert_eq!(size["choices"][1]["label"], "Large one");
+    assert_eq!(form["content"][0]["title"], "Other");
+    assert_eq!(form["node"]["fields"], node["fields"]);
+
+    // Mistakes are shown next to the field.
+    for (name, value) in [
+        ("day", json!({ "type": "date", "value": "2026-02-30" })),
+        (
+            "website",
+            json!({ "type": "link", "value": { "url": "javascript:alert(1)", "title": "" } }),
+        ),
+        ("size", json!({ "type": "text", "value": "huge" })),
+        ("contact", json!({ "type": "text", "value": "nobody" })),
+        ("related", json!({ "type": "ref", "value": 987_654 })),
+    ] {
+        let mut wrong = node.clone();
+        wrong["alias"] = json!("/wrong");
+        wrong["fields"][name] = json!([value]);
+        let reply = admin.post("/node/add/article", wrong).await;
+        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY, "{name}");
+        assert!(
+            reply.props()["errors"][format!("fields.{name}")].is_string(),
+            "{name}"
+        );
+    }
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn references_to_unpublished_content_are_not_shown_to_visitors(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    article_with_new_fields(&admin).await;
+    let mut secret = article("Secret", None);
+    secret["state"] = json!("draft");
+    secret["alias"] = json!("/secret");
+    let reply = admin.post("/node/add/article", secret).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    let secret = admin.get("/secret").await.props()["node"]["id"].clone();
+
+    let mut node = article("Meetup", None);
+    node["fields"] = json!({ "related": [{ "type": "ref", "value": secret }] });
+    admin.post("/node/add/article", node).await;
+    let related = |page: Value| page["fields"][0]["nodes"].clone();
+    let page = admin.get("/hello").await.props();
+    assert_eq!(related(page)[0]["title"], "Secret");
+    // The visitor sees the page, but not the title or the link.
+    let page = visitor.get("/hello").await.props();
+    assert_eq!(related(page.clone()), json!([]));
+    assert!(!page.to_string().contains("Secret"));
+
+    // The cached page changes when the referenced content is published.
+    let url = format!("/node/{secret}/edit");
+    let form = admin.get(&url).await.props();
+    let mut published = article("Secret", form["node"]["revision"].as_i64());
+    published["alias"] = json!("/secret");
+    admin.post(&url, published).await;
+    let page = visitor.get("/hello").await.props();
+    assert_eq!(related(page)[0]["title"], "Secret");
+}

@@ -1,4 +1,4 @@
-use rustpal_core::{CacheMetadata, EntityId};
+use rustpal_core::{CacheMetadata, EntityId, is_safe_url};
 use rustpal_entity::{ACCESS_CONTENT, Node, Operation, Result, Term};
 use rustpal_views::View;
 use serde::{Deserialize, Serialize};
@@ -146,46 +146,6 @@ impl Targets {
         match found {
             Some((access, url)) => (access.is_allowed().then_some(url), access.cache),
             None => (None, CacheMetadata::default()),
-        }
-    }
-}
-
-/// Whether the address leads to a page, and cannot run code.
-fn is_safe_url(url: &str) -> bool {
-    let is_path = url.starts_with('/') && !url.starts_with("//") && !url.contains('\\');
-    let schemes = ["https://", "http://", "mailto:", "tel:"];
-    let is_address = schemes
-        .iter()
-        .any(|scheme| url.len() > scheme.len() && url.starts_with(scheme));
-    (is_path || is_address) && !url.contains(|c: char| c.is_whitespace() || c.is_control())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn links_cannot_run_code_or_hide_where_they_lead() {
-        for url in [
-            "/",
-            "/about?x=1#top",
-            "https://example.com",
-            "mailto:a@example.com",
-        ] {
-            assert!(is_safe_url(url), "{url}");
-        }
-        for url in [
-            "",
-            "about",
-            "//evil.example",
-            "/\\evil.example",
-            "javascript:alert(1)",
-            "/a\tb",
-            " https://example.com",
-            "https://",
-            "data:text/html,x",
-        ] {
-            assert!(!is_safe_url(url), "{url}");
         }
     }
 }
