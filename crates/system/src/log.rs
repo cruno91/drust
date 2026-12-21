@@ -68,36 +68,51 @@ fn is_kept(level: &Level, target: &str) -> bool {
     *level <= Level::WARN || (*level == Level::INFO && target == AUDIT)
 }
 
+const MAX_MESSAGE: usize = 2_000;
+const MAX_VALUE: usize = 500;
+const MAX_FIELDS: usize = 20;
+
+/// Anyone can make the site log text of any size, so every piece is cut.
+fn cut(text: &str, max: usize) -> String {
+    match text.char_indices().nth(max) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text.to_owned(),
+    }
+}
+
 #[derive(Default)]
 struct Collect {
     message: String,
     fields: Map<String, Value>,
 }
 
+impl Collect {
+    fn insert(&mut self, field: &Field, value: Value) {
+        if self.fields.len() < MAX_FIELDS {
+            self.fields.insert(field.name().into(), value);
+        }
+    }
+}
+
 impl Visit for Collect {
     fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
-        if field.name() == "message" {
-            self.message = format!("{value:?}");
-        } else {
-            self.fields
-                .insert(field.name().into(), json!(format!("{value:?}")));
-        }
+        self.record_str(field, &format!("{value:?}"));
     }
     fn record_str(&mut self, field: &Field, value: &str) {
         if field.name() == "message" {
-            value.clone_into(&mut self.message);
+            self.message = cut(value, MAX_MESSAGE);
         } else {
-            self.fields.insert(field.name().into(), json!(value));
+            self.insert(field, json!(cut(value, MAX_VALUE)));
         }
     }
     fn record_i64(&mut self, field: &Field, value: i64) {
-        self.fields.insert(field.name().into(), json!(value));
+        self.insert(field, json!(value));
     }
     fn record_u64(&mut self, field: &Field, value: u64) {
-        self.fields.insert(field.name().into(), json!(value));
+        self.insert(field, json!(value));
     }
     fn record_bool(&mut self, field: &Field, value: bool) {
-        self.fields.insert(field.name().into(), json!(value));
+        self.insert(field, json!(value));
     }
 }
 
@@ -223,7 +238,7 @@ pub struct LogFilter {
 
 /// A page of the log, newest first, and whether there is a next page.
 pub async fn entries(db: &PgPool, filter: &LogFilter) -> Result<(Vec<LogEntry>, bool)> {
-    let offset = (filter.page.max(1) - 1) * PAGE_SIZE;
+    let offset = (filter.page.max(1) - 1).saturating_mul(PAGE_SIZE);
     let mut entries = sqlx::query_as!(
         LogEntry,
         r#"SELECT id, to_char(at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') AS "at!",

@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use async_trait::async_trait;
 use serde::Serialize;
 use sqlx::PgPool;
@@ -38,19 +40,19 @@ pub trait StatusCheck: Send + Sync {
 }
 
 /// The checks to run, starting with those every site has.
-pub struct StatusChecks(Vec<Box<dyn StatusCheck>>);
+pub struct StatusChecks(Vec<Arc<dyn StatusCheck>>);
 
 impl StatusChecks {
     pub fn new(db: &PgPool) -> Self {
         Self(vec![
-            Box::new(Database(db.clone())),
-            Box::new(Jobs(db.clone())),
-            Box::new(Tasks(db.clone())),
+            Arc::new(Database(db.clone())),
+            Arc::new(Jobs(db.clone())),
+            Arc::new(Tasks(db.clone())),
         ])
     }
 
     #[must_use]
-    pub fn with(mut self, check: Box<dyn StatusCheck>) -> Self {
+    pub fn with(mut self, check: Arc<dyn StatusCheck>) -> Self {
         self.0.push(check);
         self
     }

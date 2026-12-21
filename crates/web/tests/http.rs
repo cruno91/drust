@@ -1328,3 +1328,59 @@ async fn the_log_page_filters_and_searches(db: PgPool) {
         0
     );
 }
+
+/// Runs `action` while the log layer is installed, then returns what was logged.
+async fn logged_while(
+    db: &PgPool,
+    action: impl std::future::Future<Output = ()>,
+) -> Vec<rustpal_system::LogEntry> {
+    use tracing_subscriber::layer::SubscriberExt;
+    let (layer, writer) = rustpal_system::log_layer();
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let _guard = tracing::subscriber::set_default(tracing_subscriber::registry().with(layer));
+    action.await;
+    drop(_guard);
+    let writer = tokio::spawn(writer.run(db.clone(), stopped));
+    stop.send_replace(true);
+    writer.await.unwrap();
+    let filter = rustpal_system::LogFilter {
+        page: 1,
+        ..Default::default()
+    };
+    rustpal_system::log_entries(db, &filter).await.unwrap().0
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn creating_a_role_and_logging_in_are_audited(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let entries = logged_while(&db, async {
+        let admin = visitor.log_in("admin").await;
+        admin
+            .post("/admin/roles", json!({ "id": "staff", "label": "Staff" }))
+            .await;
+        // A name that already exists fails, and must not be reported as created.
+        admin
+            .post("/admin/roles", json!({ "id": "staff", "label": "Staff" }))
+            .await;
+    })
+    .await;
+    let messages: Vec<_> = entries.iter().map(|entry| entry.message.as_str()).collect();
+    assert_eq!(messages.iter().filter(|m| **m == "role created").count(), 1);
+    assert!(messages.contains(&"logged in"), "{messages:?}");
+    assert!(entries.iter().all(|entry| entry.target == "audit"));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_very_long_login_name_is_stored_cut_short(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let name = "x".repeat(100_000);
+    let entries = logged_while(&db, async {
+        visitor
+            .post("/user/login", json!({ "name": name, "password": "wrong" }))
+            .await;
+    })
+    .await;
+    assert_eq!(entries.len(), 1);
+    let stored = entries[0].fields["user"].as_str().unwrap();
+    assert_eq!(stored.len(), 100);
+}

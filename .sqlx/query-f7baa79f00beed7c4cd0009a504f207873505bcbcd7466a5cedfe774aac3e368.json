@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE jobs SET locked_until = now() + $1 * interval '1 minute', attempts = attempts + 1\n        WHERE id = (\n            SELECT id FROM jobs\n            WHERE run_at <= now() AND attempts < max_attempts\n                AND (locked_until IS NULL OR locked_until < now())\n            ORDER BY run_at, id\n            LIMIT 1\n            FOR UPDATE SKIP LOCKED\n        )\n        RETURNING id, kind, payload",
+  "query": "UPDATE jobs SET locked_until = now() + $1 * interval '1 minute', attempts = attempts + 1\n        WHERE id = (\n            SELECT id FROM jobs\n            WHERE run_at <= now() AND attempts < max_attempts\n                AND (locked_until IS NULL OR locked_until < now())\n            ORDER BY run_at, id\n            LIMIT 1\n            FOR UPDATE SKIP LOCKED\n        )\n        RETURNING id, kind, payload, attempts",
   "describe": {
     "columns": [
       {
@@ -35,6 +35,17 @@
             "name": "payload"
           }
         }
+      },
+      {
+        "ordinal": 3,
+        "name": "attempts",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "attempts"
+          }
+        }
       }
     ],
     "parameters": {
@@ -45,8 +56,9 @@
     "nullable": [
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "3f7880032543c4765a0ce79299431a7771235f3c8f18ed2d5e7c2bbfc2ffc3e9"
+  "hash": "f7baa79f00beed7c4cd0009a504f207873505bcbcd7466a5cedfe774aac3e368"
 }

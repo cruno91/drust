@@ -81,3 +81,40 @@ async fn the_log_is_paged_fifty_at_a_time(db: PgPool) {
     assert_eq!((third.len(), more), (20, false));
     assert_eq!(first[0].message, "entry 120");
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn huge_messages_and_values_are_cut(db: PgPool) {
+    let (layer, writer) = log_layer();
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let subscriber = tracing_subscriber::registry().with(layer);
+    let huge = "y".repeat(1_000_000);
+    tracing::subscriber::with_default(subscriber, || {
+        tracing::warn!(value = %huge, "{huge}");
+    });
+    let writer = tokio::spawn(writer.run(db.clone(), stopped));
+    stop.send_replace(true);
+    writer.await.unwrap();
+    let (entries, _) = log_entries(&db, &LogFilter::default()).await.unwrap();
+    assert!(entries[0].message.chars().count() <= 2_001);
+    assert!(entries[0].fields["value"].as_str().unwrap().chars().count() <= 501);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn pruning_keeps_the_newest_hundred_thousand_rows(db: PgPool) {
+    sqlx::query!(
+        "INSERT INTO log_entries (level, target, message)
+        SELECT 'WARN', 't', 'entry' FROM generate_series(1, 100005)"
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    rustpal_system::System::new(db.clone())
+        .tick()
+        .await
+        .unwrap();
+    let count = sqlx::query_scalar!("SELECT count(*) FROM log_entries")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(count, Some(100_000));
+}

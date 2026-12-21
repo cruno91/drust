@@ -97,6 +97,12 @@ pub(crate) async fn delete(
         check_version(&latest, expected)?;
     }
     api.content.delete(&node).await?;
+    tracing::info!(
+        target: "audit",
+        user = caller.account.id().map(|id| id.0),
+        node = %id,
+        "content deleted through the API"
+    );
     Ok(StatusCode::NO_CONTENT)
 }
 

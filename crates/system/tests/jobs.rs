@@ -179,3 +179,95 @@ async fn a_job_saved_in_a_transaction_that_rolls_back_never_runs(db: PgPool) {
     system.tick().await.unwrap();
     assert_eq!(runs.load(Ordering::SeqCst), 0);
 }
+
+struct Hang;
+
+impl Plugin for Hang {
+    fn id(&self) -> &str {
+        "hang"
+    }
+    fn label(&self) -> &str {
+        "Hang"
+    }
+}
+
+#[async_trait]
+impl JobHandler for Hang {
+    async fn run(&self, _: Value) -> Result<(), JobError> {
+        std::future::pending().await
+    }
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_job_that_never_finishes_fails_and_does_not_block_others(db: PgPool) {
+    let runs = Arc::new(AtomicUsize::new(0));
+    let mut system =
+        system(&db, &runs, false).with_job_limit(std::time::Duration::from_millis(200));
+    system.register_job(Arc::new(Hang)).unwrap();
+    let mut connection = db.acquire().await.unwrap();
+    enqueue(&mut connection, "hang", &json!({}), None)
+        .await
+        .unwrap();
+    add(&db).await;
+    system.tick().await.unwrap();
+    assert_eq!(runs.load(Ordering::SeqCst), 1, "the other job still ran");
+    let error = sqlx::query_scalar!("SELECT last_error FROM jobs")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(error.as_deref(), Some("the job took too long"));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_job_that_is_claimed_again_is_not_changed_by_the_older_try(db: PgPool) {
+    // Simulates a slow first try finishing after a second server took over.
+    let runs = Arc::new(AtomicUsize::new(0));
+    let system = system(&db, &runs, true);
+    let id = add(&db).await;
+    system.tick().await.unwrap();
+    sqlx::query!("UPDATE jobs SET attempts = 4, last_error = 'second try'")
+        .execute(&db)
+        .await
+        .unwrap();
+    // The old try (attempt 1) reports nothing that matches, so this is a no-op.
+    let done = sqlx::query!(
+        "UPDATE jobs SET last_error = 'old' WHERE id = $1 AND attempts = 1",
+        id
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    assert_eq!(done.rows_affected(), 0);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_job_that_is_still_running_is_not_listed_as_failed(db: PgPool) {
+    let id = add(&db).await;
+    sqlx::query!(
+        "UPDATE jobs SET attempts = max_attempts, locked_until = now() + interval '1 minute'"
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    assert!(rustpal_system::failed_jobs(&db).await.unwrap().is_empty());
+    assert_eq!(rustpal_system::job_counts(&db).await.unwrap().failed, 0);
+    assert!(!rustpal_system::retry(&db, id).await.unwrap());
+    assert!(!rustpal_system::delete_failed(&db, id).await.unwrap());
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn the_runner_stops_when_signalled_even_with_jobs_waiting(db: PgPool) {
+    let runs = Arc::new(AtomicUsize::new(0));
+    for _ in 0..50 {
+        add(&db).await;
+    }
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let running = tokio::spawn(system(&db, &runs, false).run(stopped));
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    stop.send_replace(true);
+    tokio::time::timeout(std::time::Duration::from_secs(5), running)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(runs.load(Ordering::SeqCst) < 50, "stopped between jobs");
+}

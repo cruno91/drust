@@ -267,22 +267,20 @@ pub(crate) async fn create_role(
 ) -> Result<Response> {
     visitor.require(&ADMINISTER_PERMISSIONS)?;
     let label = form.label.trim().to_owned();
+    let role_id = form.id.clone();
     let result = match RoleId::new(form.id) {
         Ok(_) if label.is_empty() => Err(("label", "Enter a name.".to_owned())),
-        Ok(id) => {
-            let role = id.as_str().to_owned();
-            match Roles::update(&app.db, |roles| roles.add(Role::new(id, label))).await {
-                Err(error @ AuthError::DuplicateRole(_)) => Err(("id", error.to_string())),
-                result => {
-                    tracing::info!(target: "audit", user = actor(&visitor), role, "role created");
-                    Ok(result?)
-                }
-            }
-        }
+        Ok(id) => match Roles::update(&app.db, |roles| roles.add(Role::new(id, label))).await {
+            Err(error @ AuthError::DuplicateRole(_)) => Err(("id", error.to_string())),
+            result => Ok(result?),
+        },
         Err(error) => Err(("id", error.to_string())),
     };
     Ok(match result {
-        Ok(()) => Redirect::to("/admin/permissions").into_response(),
+        Ok(()) => {
+            tracing::info!(target: "audit", user = actor(&visitor), role = %role_id, "role created");
+            Redirect::to("/admin/permissions").into_response()
+        }
         Err((field, message)) => visitor.invalid(
             "AdminPermissions",
             permission_props(&app).await?,

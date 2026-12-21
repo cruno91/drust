@@ -1,9 +1,9 @@
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use sqlx::PgPool;
 
-use crate::Result;
+use crate::{Result, error::describe};
 
 /// Work that repeats. Only one server runs it per interval.
 #[async_trait]
@@ -23,7 +23,7 @@ pub struct TaskStatus {
 }
 
 /// Runs the tasks that are due. Returns how many ran on this server.
-pub async fn run_due(db: &PgPool, tasks: &[Box<dyn ScheduledTask>]) -> Result<usize> {
+pub async fn run_due(db: &PgPool, tasks: &[Arc<dyn ScheduledTask>]) -> Result<usize> {
     let mut ran = 0;
     for task in tasks {
         sqlx::query!(
@@ -49,8 +49,8 @@ pub async fn run_due(db: &PgPool, tasks: &[Box<dyn ScheduledTask>]) -> Result<us
         let error = match task.run().await {
             Ok(()) => None,
             Err(error) => {
-                tracing::warn!(task = task.name(), %error, "scheduled task failed");
-                Some(error.to_string())
+                tracing::warn!(task = task.name(), ?error, "scheduled task failed");
+                Some(describe(&error))
             }
         };
         sqlx::query!(
@@ -99,10 +99,10 @@ impl ScheduledTask for Cleanup {
 }
 
 /// The tasks every site has: they keep tables from growing forever.
-pub fn built_in(db: &PgPool) -> Vec<Box<dyn ScheduledTask>> {
+pub fn built_in(db: &PgPool) -> Vec<Arc<dyn ScheduledTask>> {
     let hour = Duration::from_secs(60 * 60);
-    let cleanup = |name, every, sql| -> Box<dyn ScheduledTask> {
-        Box::new(Cleanup {
+    let cleanup = |name, every, sql| -> Arc<dyn ScheduledTask> {
+        Arc::new(Cleanup {
             name,
             every,
             pool: db.clone(),
@@ -127,8 +127,10 @@ pub fn built_in(db: &PgPool) -> Vec<Box<dyn ScheduledTask>> {
         ),
         cleanup(
             "delete old log entries",
-            hour,
-            "DELETE FROM log_entries WHERE at < now() - interval '30 days'",
+            hour / 6,
+            // Besides age, a row limit keeps a flood from filling the disk.
+            "DELETE FROM log_entries WHERE at < now() - interval '30 days'
+            OR id <= (SELECT id FROM log_entries ORDER BY id DESC OFFSET 100000 LIMIT 1)",
         ),
     ]
 }

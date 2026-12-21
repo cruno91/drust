@@ -31,7 +31,7 @@ impl ScheduledTask for Counter {
 
 fn system(db: &PgPool, runs: &Arc<AtomicUsize>) -> System {
     let mut system = System::new(db.clone());
-    system.add_task(Box::new(Counter(runs.clone())));
+    system.add_task(Arc::new(Counter(runs.clone())));
     system
 }
 

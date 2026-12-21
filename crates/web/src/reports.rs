@@ -9,6 +9,7 @@ use rustpal_system::{
 };
 use serde::Deserialize;
 use serde_json::json;
+use std::sync::Arc;
 
 use crate::{App, Error, Result, visitor::Visitor};
 
@@ -55,7 +56,10 @@ struct Uploads(std::sync::Arc<dyn ObjectStore>);
 #[async_trait::async_trait]
 impl StatusCheck for Uploads {
     async fn check(&self) -> Vec<CheckResult> {
-        let location = path::Path::from(".status-check");
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |time| time.as_nanos());
+        let location = path::Path::from(format!(".status-check-{nonce}"));
         let written = self.0.put(&location, "ok".into()).await;
         let removed = self.0.delete(&location).await;
         vec![if written.is_ok() && removed.is_ok() {
@@ -135,9 +139,9 @@ impl StatusCheck for Settings {
 
 async fn status_props(app: &App) -> Result<serde_json::Value> {
     let checks = StatusChecks::new(&app.db)
-        .with(Box::new(Uploads(app.files.clone())))
-        .with(Box::new(Rendering(app.renderer.clone())))
-        .with(Box::new(Settings {
+        .with(Arc::new(Uploads(app.files.clone())))
+        .with(Arc::new(Rendering(app.renderer.clone())))
+        .with(Arc::new(Settings {
             secure_cookies: app.secure_cookies,
             behind_proxy: app.behind_proxy,
         }));

@@ -26,7 +26,7 @@ async fn main() -> anyhow::Result<()> {
     let (log_layer, log_writer) = rustpal_system::log_layer();
     tracing_subscriber::registry()
         .with(tracing_subscriber::fmt::layer().with_filter(filter))
-        .with(log_layer)
+        .with(log_layer.with_filter(tracing_subscriber::filter::LevelFilter::INFO))
         .init();
 
     let url = env::var("DATABASE_URL").context("DATABASE_URL is not set")?;

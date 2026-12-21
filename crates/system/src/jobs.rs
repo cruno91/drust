@@ -5,7 +5,9 @@ use rustpal_core::{Plugin, PluginRegistry};
 use serde::Serialize;
 use sqlx::{PgConnection, PgPool};
 
-use crate::Result;
+use tokio::sync::watch;
+
+use crate::{Result, error::describe};
 
 /// How long a claimed job is kept from other servers.
 const LOCK_MINUTES: i32 = 5;
@@ -72,6 +74,7 @@ struct Claimed {
     id: i64,
     kind: String,
     payload: serde_json::Value,
+    attempts: i32,
 }
 
 /// Takes the next due job. `SKIP LOCKED` makes servers that ask at the same
@@ -88,30 +91,37 @@ async fn claim(db: &PgPool) -> Result<Option<Claimed>> {
             LIMIT 1
             FOR UPDATE SKIP LOCKED
         )
-        RETURNING id, kind, payload",
+        RETURNING id, kind, payload, attempts",
         f64::from(LOCK_MINUTES)
     )
     .fetch_optional(db)
     .await?)
 }
 
-async fn finish(db: &PgPool, id: i64, result: Result<(), JobError>) -> Result<()> {
+/// Records how a try went. Does nothing if the job was claimed again since,
+/// which can happen if this try ran longer than the lock lasts.
+async fn finish(db: &PgPool, id: i64, attempts: i32, result: Result<(), JobError>) -> Result<()> {
     match result {
         Ok(()) => {
-            sqlx::query!("DELETE FROM jobs WHERE id = $1", id)
-                .execute(db)
-                .await?;
+            sqlx::query!(
+                "DELETE FROM jobs WHERE id = $1 AND attempts = $2",
+                id,
+                attempts
+            )
+            .execute(db)
+            .await?;
         }
         Err(error) => {
-            tracing::warn!(job = id, %error, "job failed");
+            tracing::warn!(job = id, ?error, "job failed");
             // `attempts` already counts this try, so the wait grows 60, 120, ...
             sqlx::query!(
                 "UPDATE jobs SET last_error = $2, locked_until = NULL,
                     run_at = now() + $3 * interval '1 second' * power(2, attempts)
-                WHERE id = $1",
+                WHERE id = $1 AND attempts = $4",
                 id,
-                error.to_string(),
-                f64::from(BACKOFF_SECONDS)
+                describe(&error),
+                f64::from(BACKOFF_SECONDS),
+                attempts
             )
             .execute(db)
             .await?;
@@ -120,25 +130,38 @@ async fn finish(db: &PgPool, id: i64, result: Result<(), JobError>) -> Result<()
     Ok(())
 }
 
-/// Runs jobs that are due, one after the other, until none are left. Returns
-/// how many ran.
-pub async fn run_due(db: &PgPool, handlers: &PluginRegistry<dyn JobHandler>) -> Result<usize> {
+/// Runs jobs that are due, one after the other, until none are left or
+/// `shutdown` changes. A job that takes longer than `limit` fails. Returns how
+/// many ran.
+pub async fn run_due(
+    db: &PgPool,
+    handlers: &PluginRegistry<dyn JobHandler>,
+    limit: Duration,
+    shutdown: &watch::Receiver<bool>,
+) -> Result<usize> {
     let mut ran = 0;
-    while let Some(job) = claim(db).await? {
+    while !*shutdown.borrow() {
+        let Some(job) = claim(db).await? else { break };
         ran += 1;
         let result = match handlers.get(&job.kind) {
             None => Err(JobError::UnknownKind(job.kind)),
             Some(handler) => {
                 let handler: Arc<dyn JobHandler> = handler.clone();
                 // A separate task, so that a panic fails the job and nothing else.
-                tokio::spawn(async move { handler.run(job.payload).await })
-                    .await
-                    .unwrap_or_else(|_| {
+                let task = tokio::spawn(async move { handler.run(job.payload).await });
+                let abort = task.abort_handle();
+                match tokio::time::timeout(limit, task).await {
+                    Ok(finished) => finished.unwrap_or_else(|_| {
                         Err(JobError::Failed("the job stopped unexpectedly".into()))
-                    })
+                    }),
+                    Err(_) => {
+                        abort.abort();
+                        Err(JobError::Failed("the job took too long".into()))
+                    }
+                }
             }
         };
-        finish(db, job.id, result).await?;
+        finish(db, job.id, job.attempts, result).await?;
     }
     Ok(ran)
 }
@@ -147,7 +170,7 @@ pub async fn counts(db: &PgPool) -> Result<JobCounts> {
     let row = sqlx::query!(
         r#"SELECT
             count(*) FILTER (WHERE attempts < max_attempts) AS "waiting!",
-            count(*) FILTER (WHERE attempts >= max_attempts) AS "failed!"
+            count(*) FILTER (WHERE attempts >= max_attempts AND (locked_until IS NULL OR locked_until < now())) AS "failed!"
         FROM jobs"#
     )
     .fetch_one(db)
@@ -163,7 +186,8 @@ pub async fn failed(db: &PgPool) -> Result<Vec<JobSummary>> {
     Ok(sqlx::query_as!(
         JobSummary,
         "SELECT id, kind, attempts, last_error FROM jobs
-        WHERE attempts >= max_attempts ORDER BY id DESC LIMIT 100"
+        WHERE attempts >= max_attempts AND (locked_until IS NULL OR locked_until < now())
+        ORDER BY id DESC LIMIT 100"
     )
     .fetch_all(db)
     .await?)
@@ -173,7 +197,8 @@ pub async fn failed(db: &PgPool) -> Result<Vec<JobSummary>> {
 pub async fn retry(db: &PgPool, id: i64) -> Result<bool> {
     let done = sqlx::query!(
         "UPDATE jobs SET attempts = 0, run_at = now(), locked_until = NULL
-        WHERE id = $1 AND attempts >= max_attempts",
+        WHERE id = $1 AND attempts >= max_attempts
+            AND (locked_until IS NULL OR locked_until < now())",
         id
     )
     .execute(db)
@@ -184,7 +209,8 @@ pub async fn retry(db: &PgPool, id: i64) -> Result<bool> {
 /// Deletes a failed job. Returns whether there was one.
 pub async fn delete_failed(db: &PgPool, id: i64) -> Result<bool> {
     let done = sqlx::query!(
-        "DELETE FROM jobs WHERE id = $1 AND attempts >= max_attempts",
+        "DELETE FROM jobs WHERE id = $1 AND attempts >= max_attempts
+            AND (locked_until IS NULL OR locked_until < now())",
         id
     )
     .execute(db)

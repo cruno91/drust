@@ -30,7 +30,7 @@
 <h1>Status</h1>
 
 <ul class="plain">
-  {#each checks as check (check.title)}
+  {#each checks as check, index (index)}
     <li class="card">
       <strong>{check.title}: {words[check.severity]}</strong>
       <p class:error={check.severity === 'problem'}>{check.message}</p>
