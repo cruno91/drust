@@ -34,6 +34,7 @@ pub fn defined_permissions(
         .chain(rustpal_views::permissions())
         .chain(rustpal_media::permissions())
         .chain(rustpal_layout::permissions())
+        .chain(rustpal_system::permissions())
     {
         defined.register(permission)?;
     }

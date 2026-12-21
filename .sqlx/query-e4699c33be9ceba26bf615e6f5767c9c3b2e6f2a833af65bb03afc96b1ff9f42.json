@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO jobs (kind, payload, attempts, max_attempts, last_error)\n            VALUES ('mail', '{}', 5, 5, 'no server')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "e4699c33be9ceba26bf615e6f5767c9c3b2e6f2a833af65bb03afc96b1ff9f42"
+}

@@ -135,6 +135,7 @@ export interface CurrentUser {
   canManageSite: boolean;
   canManagePermissions: boolean;
   canManagePeople: boolean;
+  canViewReports: boolean;
 }
 
 /** Messages by form field. */

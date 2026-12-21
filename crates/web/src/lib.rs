@@ -9,6 +9,7 @@ mod media;
 mod middleware;
 mod node;
 mod renderer;
+mod reports;
 mod session;
 mod setup;
 mod taxonomy;
@@ -45,6 +46,7 @@ pub struct App {
     db: PgPool,
     content: Arc<Content>,
     media: MediaLibrary,
+    files: Arc<dyn ObjectStore>,
     views: Views,
     layout: Layout,
     pages: Cache<middleware::CachedPage>,
@@ -65,10 +67,11 @@ impl App {
     ) -> Result<Self> {
         let content = Arc::new(Content::new(db.clone())?);
         let views = Views::new(db.clone(), content.clone());
-        let media = MediaLibrary::new(db.clone(), files);
+        let media = MediaLibrary::new(db.clone(), files.clone());
         Ok(Self {
             layout: Layout::new(db.clone(), content.clone(), views.clone(), media.clone())?,
             media,
+            files,
             views,
             content,
             pages: Cache::new(db.clone(), CACHED_PAGES),
@@ -181,6 +184,10 @@ impl App {
             .route("/admin/roles/{id}/delete", post(admin::delete_role))
             .route("/admin/people", get(admin::people).post(admin::create_user))
             .route("/admin/people/{id}", post(admin::update_user))
+            .route("/admin/reports/logs", get(reports::logs))
+            .route("/admin/reports/status", get(reports::status))
+            .route("/admin/reports/jobs/{id}/retry", post(reports::retry_job))
+            .route("/admin/reports/jobs/{id}/delete", post(reports::delete_job))
             .fallback(node::show_alias)
             .layer(from_fn_with_state(self.clone(), middleware::identify))
             .layer(from_fn_with_state(self.clone(), middleware::cache_pages))

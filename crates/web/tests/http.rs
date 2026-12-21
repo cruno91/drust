@@ -1618,3 +1618,186 @@ async fn the_content_picker_can_be_limited_to_content_types(db: PgPool) {
     let found = plain("/admin/content-search?text=alpha&types=page").await;
     assert!(titles(found).is_empty());
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn reports_need_the_permission_to_view_them(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    admin
+        .post("/admin/roles", json!({ "id": "staff", "label": "Staff" }))
+        .await;
+    let staff = rustpal_auth::RoleId::new("staff").unwrap();
+    User::create(&db, "worker", PASSWORD, &[staff])
+        .await
+        .unwrap();
+    let worker = visitor.log_in("worker").await;
+    sqlx::query!(
+        "INSERT INTO jobs (kind, payload, attempts, max_attempts) VALUES ('x', '{}', 5, 5)"
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    let job = sqlx::query_scalar!("SELECT id FROM jobs")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+
+    let pages = ["/admin/reports/logs", "/admin/reports/status"];
+    let actions = [
+        format!("/admin/reports/jobs/{job}/retry"),
+        format!("/admin/reports/jobs/{job}/delete"),
+    ];
+    for who in [&visitor, &worker] {
+        for page in pages {
+            assert_eq!(who.get(page).await.status, StatusCode::FORBIDDEN, "{page}");
+        }
+        for action in &actions {
+            let reply = who.post(action, json!({})).await;
+            assert_eq!(reply.status, StatusCode::FORBIDDEN, "{action}");
+        }
+    }
+    for page in pages {
+        assert_eq!(admin.get(page).await.status, StatusCode::OK, "{page}");
+    }
+
+    let grant = json!({ "role": "staff", "permission": "view site reports", "granted": true });
+    admin.post("/admin/permissions", grant).await;
+    assert_eq!(
+        worker.get("/admin/reports/logs").await.status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        worker.get("/").await.props()["user"]["canViewReports"],
+        true
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn the_status_page_lists_checks_and_failed_jobs_can_be_retried_or_deleted(db: PgPool) {
+    let admin = Client::site(&db).await.log_in("admin").await;
+    for _ in 0..2 {
+        sqlx::query!(
+            "INSERT INTO jobs (kind, payload, attempts, max_attempts, last_error)
+            VALUES ('mail', '{}', 5, 5, 'no server')"
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+    }
+    let props = admin.get("/admin/reports/status").await.props();
+    let titles: Vec<_> = props["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|check| check["title"].as_str().unwrap())
+        .collect();
+    for expected in ["Database", "Database updates", "Background jobs", "Uploads"] {
+        assert!(titles.contains(&expected), "{titles:?}");
+    }
+    assert_eq!(props["failedJobs"].as_array().unwrap().len(), 2);
+    let jobs = sqlx::query_scalar!("SELECT id FROM jobs ORDER BY id")
+        .fetch_all(&db)
+        .await
+        .unwrap();
+
+    let retry = admin
+        .post(&format!("/admin/reports/jobs/{}/retry", jobs[0]), json!({}))
+        .await;
+    assert_eq!(retry.status, StatusCode::SEE_OTHER);
+    let delete = admin
+        .post(
+            &format!("/admin/reports/jobs/{}/delete", jobs[1]),
+            json!({}),
+        )
+        .await;
+    assert_eq!(delete.status, StatusCode::SEE_OTHER);
+    let props = admin.get("/admin/reports/status").await.props();
+    assert_eq!(props["failedJobs"].as_array().unwrap().len(), 0);
+    let missing = admin
+        .post(
+            &format!("/admin/reports/jobs/{}/delete", jobs[1]),
+            json!({}),
+        )
+        .await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn the_log_page_filters_and_searches(db: PgPool) {
+    let admin = Client::site(&db).await.log_in("admin").await;
+    sqlx::query!(
+        "INSERT INTO log_entries (level, target, message) VALUES
+        ('WARN', 't', 'disk is slow'), ('ERROR', 't', 'disk is full'), ('INFO', 'audit', 'logged in')"
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    let count = |reply: Reply| reply.props()["entries"].as_array().unwrap().len();
+    assert_eq!(count(admin.get("/admin/reports/logs").await), 3);
+    assert_eq!(count(admin.get("/admin/reports/logs?level=error").await), 1);
+    assert_eq!(count(admin.get("/admin/reports/logs?search=DISK").await), 2);
+    assert_eq!(
+        count(
+            admin
+                .get("/admin/reports/logs?level=warn&search=full")
+                .await
+        ),
+        0
+    );
+}
+
+/// Runs `action` while the log layer is installed, then returns what was logged.
+async fn logged_while(
+    db: &PgPool,
+    action: impl std::future::Future<Output = ()>,
+) -> Vec<rustpal_system::LogEntry> {
+    use tracing_subscriber::layer::SubscriberExt;
+    let (layer, writer) = rustpal_system::log_layer();
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let _guard = tracing::subscriber::set_default(tracing_subscriber::registry().with(layer));
+    action.await;
+    drop(_guard);
+    let writer = tokio::spawn(writer.run(db.clone(), stopped));
+    stop.send_replace(true);
+    writer.await.unwrap();
+    let filter = rustpal_system::LogFilter {
+        page: 1,
+        ..Default::default()
+    };
+    rustpal_system::log_entries(db, &filter).await.unwrap().0
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn creating_a_role_and_logging_in_are_audited(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let entries = logged_while(&db, async {
+        let admin = visitor.log_in("admin").await;
+        admin
+            .post("/admin/roles", json!({ "id": "staff", "label": "Staff" }))
+            .await;
+        // A name that already exists fails, and must not be reported as created.
+        admin
+            .post("/admin/roles", json!({ "id": "staff", "label": "Staff" }))
+            .await;
+    })
+    .await;
+    let messages: Vec<_> = entries.iter().map(|entry| entry.message.as_str()).collect();
+    assert_eq!(messages.iter().filter(|m| **m == "role created").count(), 1);
+    assert!(messages.contains(&"logged in"), "{messages:?}");
+    assert!(entries.iter().all(|entry| entry.target == "audit"));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_very_long_login_name_is_stored_cut_short(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let name = "x".repeat(100_000);
+    let entries = logged_while(&db, async {
+        visitor
+            .post("/user/login", json!({ "name": name, "password": "wrong" }))
+            .await;
+    })
+    .await;
+    assert_eq!(entries.len(), 1);
+    let stored = entries[0].fields["user"].as_str().unwrap();
+    assert_eq!(stored.len(), 100);
+}

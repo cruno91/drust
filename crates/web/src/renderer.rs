@@ -29,6 +29,11 @@ impl Renderer {
         })
     }
 
+    /// Whether the render server answers at all.
+    pub(crate) async fn is_reachable(&self) -> bool {
+        self.client.get(&self.url).send().await.is_ok()
+    }
+
     pub(crate) async fn render(&self, page: &Value) -> reqwest::Result<Rendered> {
         self.client
             .post(&self.url)

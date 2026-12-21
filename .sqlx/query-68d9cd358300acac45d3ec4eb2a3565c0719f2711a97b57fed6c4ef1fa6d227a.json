@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO log_entries (level, target, message)\n        SELECT 'WARN', 't', 'entry' FROM generate_series(1, 100005)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "68d9cd358300acac45d3ec4eb2a3565c0719f2711a97b57fed6c4ef1fa6d227a"
+}

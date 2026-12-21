@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE scheduled_tasks SET last_run_at = now() - interval '2 hours' WHERE name = 'counter'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "0063116e1b78e8344c39d964e94f5c762145264d243e6c5f559ba8373586c269"
+}
