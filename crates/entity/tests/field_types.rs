@@ -5,7 +5,7 @@ use rustpal_auth::{
 };
 use rustpal_core::{EntityId, FieldValue, LinkValue};
 use rustpal_entity::{
-    Content, ContentType, Error, FieldDefinition, ListOption, Node, State, permissions,
+    Content, ContentType, Error, FieldDefinition, ListOption, Node, State, TypeContext, permissions,
 };
 use sqlx::PgPool;
 
@@ -16,9 +16,7 @@ fn field(name: &str, field_type: &str) -> FieldDefinition {
         field_type: field_type.into(),
         required: false,
         multiple: false,
-        vocabulary: None,
-        options: vec![],
-        content_types: vec![],
+        ..Default::default()
     }
 }
 
@@ -263,14 +261,21 @@ async fn list_options_and_content_types_are_checked(db: PgPool) {
             check(|kind| kind.fields[6].content_types = vec!["missing".into()]),
         ),
     ];
+    let types = [page()];
+    let site = TypeContext {
+        field_types: &content.field_types,
+        vocabularies: &[],
+        types: &types,
+        image_styles: &[],
+    };
     for (field, kind) in broken {
-        let Err(Error::Invalid(errors)) = kind.check(&content.field_types, &[], &[page()]) else {
+        let Err(Error::Invalid(errors)) = kind.check(&site) else {
             panic!("{field} should have been refused");
         };
         assert!(errors.contains_key(field), "{field}: {errors:?}");
     }
     // A type may refer to itself, or to another type that is imported with it.
-    event().check(&content.field_types, &[], &[page()]).unwrap();
+    event().check(&site).unwrap();
 }
 
 #[test]

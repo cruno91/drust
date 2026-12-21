@@ -5,6 +5,23 @@ use sqlx::{PgConnection, PgPool, types::Json};
 
 use crate::{Error, Result};
 
+/// Image styles are stored under this prefix, followed by the style's ID.
+pub const IMAGE_STYLE_PREFIX: &str = "image_style.";
+
+/// The rest of the names that start with the prefix. The items are locked
+/// until the transaction ends, so that none can be deleted before what
+/// depends on them is saved.
+pub async fn names_locked(db: &mut PgConnection, prefix: &str) -> Result<Vec<String>> {
+    let names = sqlx::query_scalar!(
+        r#"SELECT substr(name, length($1) + 1) AS "name!" FROM config
+        WHERE starts_with(name, $1) ORDER BY name FOR SHARE"#,
+        prefix
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(names)
+}
+
 /// Everything whose name starts with the prefix, by name.
 pub async fn list<T>(db: &PgPool, prefix: &str) -> Result<Vec<T>>
 where

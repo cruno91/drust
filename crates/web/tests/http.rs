@@ -39,6 +39,7 @@ struct Reply {
     location: Option<String>,
     cookie: Option<String>,
     body: String,
+    bytes: Vec<u8>,
 }
 
 impl Reply {
@@ -90,17 +91,19 @@ impl Client {
                 .get(name)
                 .map(|value| value.to_str().unwrap().to_owned())
         };
+        let status = response.status();
+        let (location, cookie) = (text(header::LOCATION), text(header::SET_COOKIE));
+        let bytes = to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec();
         Reply {
-            status: response.status(),
-            location: text(header::LOCATION),
-            cookie: text(header::SET_COOKIE),
-            body: String::from_utf8(
-                to_bytes(response.into_body(), usize::MAX)
-                    .await
-                    .unwrap()
-                    .to_vec(),
-            )
-            .unwrap(),
+            status,
+            location,
+            cookie,
+            // Files are not text.
+            body: String::from_utf8_lossy(&bytes).into_owned(),
+            bytes,
         }
     }
 
@@ -768,6 +771,239 @@ async fn content_can_use_media(db: PgPool) {
             .len(),
         1
     );
+}
+
+fn png(width: u32, height: u32) -> Vec<u8> {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::RgbImage::new(width, height)
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    bytes.into_inner()
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn styled_images_are_made_for_current_links_only(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    User::create(&db, "ada", PASSWORD, &[]).await.unwrap();
+    let ada = visitor.log_in("ada").await;
+    let reply = upload(&admin, "fjord.png", "A fjord", &png(1000, 500)).await;
+    let id = serde_json::from_str::<Value>(&reply.body).unwrap()["id"].take();
+    let page = format!("/admin/media/{id}");
+    let link = |props: Value| {
+        let name = props["item"]["url"].as_str().unwrap().rsplit('/').next();
+        let key = name.unwrap().split('-').next().unwrap().to_owned();
+        let preview = props["preview"].as_str().unwrap().to_owned();
+        (key, preview)
+    };
+    let (key, old) = link(admin.get(&page).await.props());
+    assert!(
+        old.starts_with(&format!("/files/styles/thumbnail/{key}-")),
+        "{old}"
+    );
+
+    let styled = html(&visitor, &old).await;
+    assert_eq!(styled.status, StatusCode::OK);
+    let again = html(&visitor, &old).await;
+    assert_eq!(again.bytes, styled.bytes);
+    assert!(styled.bytes.starts_with(&[0xff, 0xd8]));
+    for url in [
+        old.replace("thumbnail", "nothing"),
+        old.replace(&key, "0000"),
+        old.replace(".jpg", ".gif"),
+    ] {
+        assert_eq!(
+            html(&visitor, &url).await.status,
+            StatusCode::NOT_FOUND,
+            "{url}"
+        );
+    }
+
+    let focal = format!("{page}/focal-point");
+    let point = json!({ "x": 0.25, "y": 0.75 });
+    assert_eq!(
+        ada.post(&focal, point.clone()).await.status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        visitor.post(&focal, point.clone()).await.status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        admin.post(&focal, point).await.status,
+        StatusCode::SEE_OTHER
+    );
+    let moved = admin.get(&page).await.props();
+    assert_eq!(moved["item"]["focalPoint"], json!([0.25, 0.75]));
+    let (_, new) = link(moved);
+    assert_ne!(old, new);
+    assert_eq!(html(&visitor, &new).await.status, StatusCode::OK);
+    assert_eq!(html(&visitor, &old).await.status, StatusCode::NOT_FOUND);
+
+    let wrong = admin.post(&focal, json!({ "x": 2, "y": 0.5 })).await;
+    assert_eq!(wrong.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let notes = upload(&admin, "notes.txt", "", b"hello").await;
+    let notes: Value = serde_json::from_str(&notes.body).unwrap();
+    let url = format!(
+        "/files/styles/thumbnail/{}",
+        notes["url"].as_str().unwrap().rsplit('/').next().unwrap()
+    );
+    assert_eq!(html(&visitor, &url).await.status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn only_those_who_may_manage_image_styles(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    User::create(&db, "ada", PASSWORD, &[]).await.unwrap();
+    let ada = visitor.log_in("ada").await;
+    let style =
+        json!({ "id": "banner", "label": "Banner", "width": 1200, "height": 300, "crop": true });
+    let change = json!({ "original": style, "changed": style });
+    for client in [&visitor, &ada] {
+        assert_eq!(
+            client.get("/admin/media/styles").await.status,
+            StatusCode::FORBIDDEN
+        );
+        for (url, body) in [
+            ("/admin/media/styles", style.clone()),
+            ("/admin/media/styles/thumbnail", change.clone()),
+            ("/admin/media/styles/thumbnail/delete", json!({})),
+        ] {
+            assert_eq!(
+                client.post(url, body).await.status,
+                StatusCode::FORBIDDEN,
+                "{url}"
+            );
+        }
+    }
+    let props = admin.get("/admin/media/styles").await.props();
+    assert_eq!(props["styles"].as_array().unwrap().len(), 4);
+
+    let created = admin.post("/admin/media/styles", style.clone()).await;
+    assert_eq!(created.status, StatusCode::SEE_OTHER);
+    let invalid =
+        json!({ "id": "small", "label": "Small", "width": 5, "height": null, "crop": true });
+    let refused = admin.post("/admin/media/styles", invalid).await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(refused.body.contains("width") && refused.body.contains("height"));
+    let taken = admin.post("/admin/media/styles", style.clone()).await;
+    assert_eq!(taken.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let wider =
+        json!({ "id": "banner", "label": "Banner", "width": 1400, "height": 300, "crop": true });
+    let edit = json!({ "original": style, "changed": wider });
+    let url = "/admin/media/styles/banner";
+    assert_eq!(
+        admin.post(url, edit.clone()).await.status,
+        StatusCode::SEE_OTHER
+    );
+    assert_eq!(
+        admin.post(url, edit).await.status,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let gone = admin
+        .post("/admin/media/styles/banner/delete", json!({}))
+        .await;
+    assert_eq!(gone.status, StatusCode::SEE_OTHER);
+    let props = admin.get("/admin/media/styles").await.props();
+    assert_eq!(props["styles"].as_array().unwrap().len(), 4);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_style_in_use_cannot_be_deleted(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    let url = "/admin/types/article";
+    let original = admin.get(url).await.props()["type"].take();
+    let mut changed = original.clone();
+    let field = json!({
+        "name": "files", "label": "Files", "field_type": "media", "image_style": "thumbnail"
+    });
+    changed["fields"].as_array_mut().unwrap().push(field);
+    let saved = admin
+        .post(url, json!({ "original": original, "changed": changed }))
+        .await;
+    assert_eq!(saved.status, StatusCode::SEE_OTHER);
+
+    let label = original["label"].as_str().unwrap();
+    let delete = "/admin/media/styles/thumbnail/delete";
+    let refused = admin.post(delete, json!({})).await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(refused.body.contains(label), "{}", refused.body);
+    let props = admin.get("/admin/media/styles").await.props();
+    assert_eq!(props["styles"][2]["usedBy"], json!([label]));
+
+    // Styles that do not exist, or on other kinds of fields, are refused.
+    let mut unknown = changed.clone();
+    unknown["fields"][2]["image_style"] = json!("nothing");
+    let reply = admin
+        .post(url, json!({ "original": changed, "changed": unknown }))
+        .await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(reply.body.contains("fields.2.image_style"));
+
+    let mut free = changed.clone();
+    free["fields"][2]
+        .as_object_mut()
+        .unwrap()
+        .remove("image_style");
+    admin
+        .post(url, json!({ "original": changed, "changed": free }))
+        .await;
+    assert_eq!(
+        admin.post(delete, json!({})).await.status,
+        StatusCode::SEE_OTHER
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn media_fields_show_images_in_their_style(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    let reply = upload(&admin, "fjord.png", "A fjord", &png(1000, 500)).await;
+    let id = serde_json::from_str::<Value>(&reply.body).unwrap()["id"].take();
+    let url = "/admin/types/article";
+    let original = admin.get(url).await.props()["type"].take();
+    let mut changed = original.clone();
+    let field = json!({
+        "name": "files", "label": "Files", "field_type": "media", "image_style": "medium"
+    });
+    changed["fields"].as_array_mut().unwrap().push(field);
+    admin
+        .post(url, json!({ "original": original, "changed": changed }))
+        .await;
+    let mut node = article("First", None);
+    node["fields"]["files"] = json!([{ "type": "ref", "value": id }]);
+    admin.post("/node/add/article", node).await;
+
+    let shown = |page: Value| page["fields"][1]["media"][0].clone();
+    let media = shown(visitor.get("/hello").await.props());
+    let link = media["url"].as_str().unwrap().to_owned();
+    assert!(link.starts_with("/files/styles/medium/"), "{link}");
+    assert_eq!(
+        (media["width"].clone(), media["height"].clone()),
+        (json!(400), json!(200))
+    );
+    assert_eq!(media["srcset"], "");
+    assert_eq!(html(&visitor, &link).await.status, StatusCode::OK);
+
+    // A changed style gives a new link, also on pages that were cached.
+    let styles = admin.get("/admin/media/styles").await.props();
+    let medium = styles["styles"][1]["style"].clone();
+    let mut smaller = medium.clone();
+    smaller["width"] = json!(300);
+    admin
+        .post(
+            "/admin/media/styles/medium",
+            json!({ "original": medium, "changed": smaller }),
+        )
+        .await;
+    let media = shown(visitor.get("/hello").await.props());
+    assert_ne!(media["url"], link.as_str());
+    assert_eq!(media["width"], 300);
+    assert_eq!(html(&visitor, &link).await.status, StatusCode::NOT_FOUND);
 }
 
 #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]

@@ -85,6 +85,7 @@ async fn type_props(app: &App) -> Result<Value> {
         "types": app.content.types().await?,
         "fieldTypes": field_types,
         "vocabularies": app.content.vocabularies().await?,
+        "imageStyles": app.media.styles().await?,
     }))
 }
 

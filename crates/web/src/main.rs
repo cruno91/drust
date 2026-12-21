@@ -113,7 +113,7 @@ async fn serve(db: sqlx::PgPool) -> anyhow::Result<()> {
     let assets = Assets::load(&dist)?;
     let media = PathBuf::from(env::var("MEDIA_DIR").unwrap_or("media".into()));
     std::fs::create_dir_all(&media).context("could not create the media folder")?;
-    let files = Arc::new(LocalFileSystem::new_with_prefix(&media)?);
+    let files = Arc::new(LocalFileSystem::new_with_prefix(&media)?.with_automatic_cleanup(true));
     let mut app = App::new(db, files, assets, secure_cookies)?;
     if let Ok(url) = env::var("SSR_URL") {
         app = app.with_renderer(Renderer::new(&url)?);

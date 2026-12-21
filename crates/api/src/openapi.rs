@@ -290,7 +290,7 @@ fn build(types: &[ContentType], vocabularies: &[Vocabulary]) -> Value {
         "Media".into(),
         json!({
             "type": "object",
-            "required": ["id", "kind", "name", "url", "bytes", "alt", "width", "height"],
+            "required": ["id", "kind", "name", "url", "bytes", "alt", "width", "height", "styles"],
             "properties": {
                 "id": { "type": "string", "format": "uuid" },
                 "kind": { "type": "string", "enum": ["image", "document"] },
@@ -300,6 +300,11 @@ fn build(types: &[ContentType], vocabularies: &[Vocabulary]) -> Value {
                 "alt": nullable("string"),
                 "width": nullable("integer"),
                 "height": nullable("integer"),
+                "styles": {
+                    "type": "object",
+                    "description": "Where the image is in each image style, by the ID of the style. Empty for documents.",
+                    "additionalProperties": { "type": "string" },
+                },
             },
         }),
     );

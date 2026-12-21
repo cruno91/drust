@@ -18,6 +18,7 @@ fn event() -> ContentType {
         vocabulary: vocabulary.map(Into::into),
         options: vec![],
         content_types: vec![],
+        image_style: None,
     };
     ContentType {
         moderated: false,

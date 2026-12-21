@@ -25,6 +25,7 @@ fn article() -> ContentType {
             vocabulary: Some("tags".into()),
             options: vec![],
             content_types: vec![],
+            image_style: None,
         }],
     }
 }

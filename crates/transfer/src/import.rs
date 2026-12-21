@@ -3,10 +3,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use rustpal_auth::{PermissionId, PermissionRegistry, Role, RoleId, Roles};
 use rustpal_core::EntityId;
 use rustpal_entity::{
-    Content, ContentType, Error as EntityError, LANGCODE, NODE_LIST_TAG, Vocabulary, config,
-    index_references, insert_term,
+    Content, ContentType, Error as EntityError, LANGCODE, NODE_LIST_TAG, TypeContext, Vocabulary,
+    config, index_references, insert_term,
 };
 use rustpal_layout::{Block, Known as KnownLayout, Layout, Menu, Site};
+use rustpal_media::{IMAGE_STYLE_PREFIX, ImageStyle};
 use rustpal_views::{Known as KnownContent, View};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -260,6 +261,7 @@ async fn apply(
         problems: &mut report.problems,
     };
     let types: Vec<ContentType> = parser.all("content_type.");
+    let styles: Vec<ImageStyle> = parser.all(IMAGE_STYLE_PREFIX);
     let views: Vec<View> = parser.all("view.");
     let menus: Vec<Menu> = parser.all("menu.");
     let blocks: Option<Vec<Block>> = parser.one("blocks");
@@ -270,11 +272,22 @@ async fn apply(
     let mut add_errors = |name: String, errors: BTreeMap<String, String>| {
         problems.extend(errors.into_values().map(|error| format!("{name}: {error}")));
     };
+    let style_ids: Vec<String> = styles.iter().map(|style| style.id.clone()).collect();
+    for style in &styles {
+        if let Err(EntityError::Invalid(errors)) = style.check() {
+            add_errors(format!("image_style.{}", style.id), errors);
+        }
+    }
     let before = content.types().await?;
     for content_type in &types {
         let old = before.iter().find(|old| old.id == content_type.id);
         let result = content_type
-            .check(&content.field_types, &vocabularies, &types)
+            .check(&TypeContext {
+                field_types: &content.field_types,
+                vocabularies: &vocabularies,
+                types: &types,
+                image_styles: &style_ids,
+            })
             .and_then(|()| old.map_or(Ok(()), |old| old.check_change(content_type)));
         match result {
             Ok(()) => {}

@@ -33,6 +33,8 @@ export interface MediaItem {
   width: number | null;
   height: number | null;
   bytes: number;
+  /** Where the important part of an image is, from 0 to 1 from the top left. */
+  focalPoint?: [number, number];
 }
 
 export interface RevisionSummary {
@@ -90,6 +92,15 @@ export interface FieldDefinition {
   options?: ListOption[];
   /** Only for content references. No types means any type. */
   content_types?: string[];
+  image_style?: string | null;
+}
+
+export interface ImageStyle {
+  id: string;
+  label: string;
+  width: number;
+  height: number | null;
+  crop: boolean;
 }
 
 export interface Vocabulary {
@@ -118,6 +129,7 @@ export interface CurrentUser {
   canManageTerms: boolean;
   canManageViews: boolean;
   canBrowseMedia: boolean;
+  canManageImageStyles: boolean;
   canManageMenus: boolean;
   canManageBlocks: boolean;
   canManageSite: boolean;

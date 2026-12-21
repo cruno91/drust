@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Error, Node, Result, Vocabulary,
-    field_types::{CONTENT, LIST, TERM},
+    field_types::{CONTENT, LIST, MEDIA, TERM},
 };
 
 /// A kind of node, and the fields it has.
@@ -19,7 +19,7 @@ pub struct ContentType {
     pub fields: Vec<FieldDefinition>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FieldDefinition {
     pub name: String,
     pub label: String,
@@ -32,6 +32,10 @@ pub struct FieldDefinition {
     /// Where a term field's terms come from.
     #[serde(default)]
     pub vocabulary: Option<String>,
+    /// The image style that a media field shows its images in. Without one,
+    /// the images are offered in several sizes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_style: Option<String>,
     /// What a list field offers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<ListOption>,
@@ -67,6 +71,18 @@ impl FieldDefinition {
     }
 }
 
+/// What a content type is checked against: what the site has.
+#[derive(Clone, Copy)]
+pub struct TypeContext<'a> {
+    pub field_types: &'a PluginRegistry<dyn FieldType>,
+    pub vocabularies: &'a [Vocabulary],
+    /// All the content types that the site will have, which can include the
+    /// one being checked.
+    pub types: &'a [ContentType],
+    /// The IDs of the image styles.
+    pub image_styles: &'a [String],
+}
+
 impl ContentType {
     /// The tag to invalidate when this content type changes.
     pub fn cache_tag(&self) -> String {
@@ -97,14 +113,14 @@ impl ContentType {
         }
     }
 
-    /// Checks the content type against what it can use. `types` are all the
-    /// content types that the site will have, which can include this one.
-    pub fn check(
-        &self,
-        field_types: &PluginRegistry<dyn FieldType>,
-        vocabularies: &[Vocabulary],
-        types: &[ContentType],
-    ) -> Result<()> {
+    /// Checks the content type against what the site has.
+    pub fn check(&self, site: &TypeContext<'_>) -> Result<()> {
+        let TypeContext {
+            field_types,
+            vocabularies,
+            types,
+            image_styles,
+        } = *site;
         let mut errors = BTreeMap::new();
         if let Some(error) = id_error(&self.id) {
             errors.insert("id".into(), error.into());
@@ -128,6 +144,12 @@ impl ContentType {
             let exists = |id| vocabularies.iter().any(|vocabulary| vocabulary.id == id);
             if field.field_type == TERM && !field.term_vocabulary().is_some_and(exists) {
                 error("vocabulary", "Choose a vocabulary.");
+            }
+            let style_exists = |id: &str| image_styles.iter().any(|style| style == id);
+            if let Some(style) = field.image_style.as_deref()
+                && (field.field_type != MEDIA || !style_exists(style))
+            {
+                error("image_style", "Choose an image style.");
             }
             if field_types.get(&field.field_type).is_none() {
                 error("field_type", "Choose a field type.");

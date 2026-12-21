@@ -43,6 +43,7 @@ impl Site {
             vocabulary: (field_type == "term").then(|| "tags".into()),
             options: vec![],
             content_types: vec![],
+            image_style: None,
         };
         let article = ContentType {
             id: "article".into(),

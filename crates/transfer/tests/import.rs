@@ -324,3 +324,61 @@ async fn limits_cannot_name_a_type_that_the_same_import_deletes(db: PgPool) {
     assert_eq!(report.problems.len(), 1, "{:?}", report.problems);
     assert!(report.problems[0].contains("Choose content types that exist."));
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn image_styles_move_between_sites(db: PgPool) {
+    let site = Site::new(db).await;
+    let mut items = site.items().await;
+    for style in ["thumbnail", "medium", "large", "wide"] {
+        assert!(
+            items.contains_key(&format!("image_style.{style}")),
+            "{style}"
+        );
+    }
+    let banner =
+        json!({ "id": "banner", "label": "Banner", "width": 1200, "height": 300, "crop": true });
+    items.insert("image_style.banner".into(), banner);
+    items.get_mut("image_style.medium").unwrap()["width"] = json!(500);
+    items.remove("image_style.wide");
+
+    let report = site.check(&items).await;
+    assert_eq!(names(&report.added), ["image_style.banner"]);
+    assert_eq!(names(&report.changed), ["image_style.medium"]);
+    assert_eq!(names(&report.deleted), ["image_style.wide"]);
+    site.import(&items).await;
+    assert_eq!(site.items().await, items);
+    assert!(!site.check(&items).await.has_changes());
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn wrong_image_styles_are_not_imported(db: PgPool) {
+    let site = Site::new(db).await;
+    let items = site.items().await;
+    // Nothing is wrong yet.
+    assert!(site.check(&items).await.problems.is_empty());
+    let wrong = |change: &dyn Fn(&mut Items)| {
+        let mut items = items.clone();
+        change(&mut items);
+        items
+    };
+    let cases = [
+        wrong(&|items| items.get_mut("image_style.medium").unwrap()["width"] = json!(3)),
+        wrong(&|items| items.get_mut("image_style.medium").unwrap()["crop"] = json!(true)),
+        wrong(&|items| items.get_mut("image_style.medium").unwrap()["id"] = json!("other")),
+        // A field that uses a style that is not there.
+        wrong(&|items| {
+            let field = json!({
+                "name": "photo", "label": "Photo", "field_type": "media", "image_style": "banner"
+            });
+            items.get_mut("content_type.page").unwrap()["fields"]
+                .as_array_mut()
+                .unwrap()
+                .push(field);
+        }),
+    ];
+    for items in cases {
+        let report = site.check(&items).await;
+        assert!(!report.problems.is_empty());
+        assert!(site.items().await != items);
+    }
+}

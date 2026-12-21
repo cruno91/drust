@@ -1,16 +1,21 @@
 use rustpal_auth::UserId;
 use rustpal_core::EntityId;
 
-use crate::image::widths;
+use sha2::{Digest, Sha256};
+
+use crate::{image::widths, style::ImageStyle};
 
 /// A file in the library.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Media {
     pub id: EntityId,
     pub name: String,
     pub owner: Option<UserId>,
     pub file: MediaFile,
     pub bytes: i64,
+    /// Where the important part of an image is, as fractions of its width and
+    /// height from the top left. Crops keep it in view.
+    pub focal_point: (f32, f32),
     pub(crate) key: String,
     pub(crate) extension: String,
 }
@@ -78,6 +83,45 @@ impl Media {
             self.url(),
             self.srcset(),
         ))
+    }
+
+    /// Link to the image in a style. It changes when the style or the focal
+    /// point does, so that browsers never keep an outdated image.
+    pub fn style_url(&self, style: &ImageStyle) -> Option<String> {
+        matches!(self.file, MediaFile::Image { .. })
+            .then(|| format!("/files/styles/{}/{}", style.id, self.style_name(style)))
+    }
+
+    /// The width and height of the image in a style.
+    pub fn style_size(&self, style: &ImageStyle) -> Option<(u32, u32)> {
+        match self.file {
+            MediaFile::Image { width, height, .. } => Some(style.output_size(width, height)),
+            MediaFile::Document => None,
+        }
+    }
+
+    pub(crate) fn style_name(&self, style: &ImageStyle) -> String {
+        format!(
+            "{}-{}.{}",
+            self.key,
+            self.style_version(style),
+            self.extension
+        )
+    }
+
+    /// The first 8 hexadecimal characters of a hash of what the styled image
+    /// is made from.
+    pub(crate) fn style_version(&self, style: &ImageStyle) -> String {
+        let mut hash = Sha256::new();
+        // The name does not matter to the image, so renaming keeps the links.
+        hash.update(format!("{}x{:?}:{}", style.width, style.height, style.crop));
+        hash.update(self.focal_point.0.to_bits().to_be_bytes());
+        hash.update(self.focal_point.1.to_bits().to_be_bytes());
+        hash.finalize()
+            .iter()
+            .take(4)
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
     }
 
     fn copy_url(&self, width: u32) -> String {

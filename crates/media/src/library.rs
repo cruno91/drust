@@ -1,16 +1,22 @@
-use std::{path::Path as FilePath, sync::Arc};
+use std::{
+    collections::HashMap,
+    path::Path as FilePath,
+    sync::{Arc, Mutex},
+};
 
 use object_store::{ObjectStore, ObjectStoreExt, path::Path};
 use rustpal_auth::UserId;
 use rustpal_cache::invalidate;
 use rustpal_core::{EntityId, FieldValue};
-use rustpal_entity::{Error as EntityError, Fields, LANGCODE, create_entity, update_entity};
+use rustpal_entity::{
+    Error as EntityError, Fields, LANGCODE, config, create_entity, update_entity,
+};
 use sqlx::{PgPool, types::Json};
 use tokio::{sync::Semaphore, task::spawn_blocking};
 
 use crate::{
-    Media, MediaFile,
-    image::{is_supported, make_copies},
+    IMAGE_STYLE_PREFIX, ImageStyle, Media, MediaFile,
+    image::{is_supported, make_copies, make_styled},
 };
 
 /// Number of results on a page of the library.
@@ -19,6 +25,7 @@ pub const PAGE_SIZE: i64 = 24;
 /// Resizing takes a lot of memory, so only this many images wait at a time.
 const RESIZING_AT_ONCE: usize = 2;
 
+const STYLES: &str = "styles";
 const ALT: &str = "alt";
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -62,6 +69,8 @@ pub struct MediaLibrary {
     db: PgPool,
     files: Arc<dyn ObjectStore>,
     resizing: Arc<Semaphore>,
+    /// Styled files that are being made, so that each is made only once.
+    making: Making,
 }
 
 impl MediaLibrary {
@@ -70,6 +79,7 @@ impl MediaLibrary {
             db,
             files,
             resizing: Arc::new(Semaphore::new(RESIZING_AT_ONCE)),
+            making: Arc::default(),
         }
     }
 
@@ -160,7 +170,7 @@ impl MediaLibrary {
         let ids: Vec<_> = ids.iter().map(|id| id.0).collect();
         let rows = sqlx::query!(
             r#"SELECT entity.id, owner_id, title, fields AS "fields: Json<Fields>",
-                key, extension, bytes, width, height
+                key, extension, bytes, width, height, focal_x, focal_y
             FROM entity
             JOIN revision_translation ON revision_id = current_revision AND langcode = $1
             JOIN media_file ON entity_id = entity.id
@@ -186,6 +196,7 @@ impl MediaLibrary {
                 _ => MediaFile::Document,
             },
             bytes: row.bytes,
+            focal_point: (row.focal_x, row.focal_y),
             key: row.key,
             extension: row.extension,
         });
@@ -248,12 +259,237 @@ impl MediaLibrary {
         if matches!(media.file, MediaFile::Image { .. }) {
             paths.push(original_path(&media.key));
         }
+        if matches!(media.file, MediaFile::Image { .. })
+            && let Err(error) = self.delete_styled_files(&media.key).await
+        {
+            tracing::warn!(%error, "could not delete styled files");
+        }
         for path in paths {
             if let Err(error) = self.files.delete(&path).await {
                 tracing::warn!(%error, %path, "could not delete a file");
             }
         }
         Ok(())
+    }
+
+    /// Deletes every file below the folder.
+    async fn delete_folder(&self, folder: &Path) -> Result<(), object_store::Error> {
+        let mut folders = vec![folder.clone()];
+        while let Some(folder) = folders.pop() {
+            let listing = self.files.list_with_delimiter(Some(&folder)).await?;
+            folders.extend(listing.common_prefixes);
+            for file in listing.objects {
+                self.files.delete(&file.location).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Deletes the styled files of an image, in every style.
+    async fn delete_styled_files(&self, key: &str) -> Result<(), object_store::Error> {
+        let styles = self
+            .files
+            .list_with_delimiter(Some(&Path::from(STYLES)))
+            .await?;
+        for style in styles.common_prefixes {
+            self.delete_folder(&style.clone().join(key)).await?;
+        }
+        Ok(())
+    }
+
+    /// Moves the focal point of an image. Both are fractions from 0 to 1 of
+    /// the width and height, from the top left.
+    pub async fn set_focal_point(&self, media: &Media, x: f32, y: f32) -> Result<()> {
+        let valid = |value: f32| (0.0..=1.0).contains(&value);
+        if !matches!(media.file, MediaFile::Image { .. }) || !valid(x) || !valid(y) {
+            return Err(EntityError::invalid("focal_point", "Choose a point on the image.").into());
+        }
+        let mut tx = self.db.begin().await?;
+        sqlx::query!(
+            "UPDATE media_file SET focal_x = $2, focal_y = $3 WHERE entity_id = $1",
+            media.id.0,
+            x,
+            y
+        )
+        .execute(&mut *tx)
+        .await?;
+        invalidate(&mut tx, &[media.cache_tag()]).await?;
+        tx.commit().await?;
+        // The old links no longer work, so their files are not needed.
+        if let Err(error) = self.delete_styled_files(&media.key).await {
+            tracing::warn!(%error, "could not delete styled files");
+        }
+        Ok(())
+    }
+
+    /// All image styles, by ID.
+    pub async fn styles(&self) -> Result<Vec<ImageStyle>> {
+        Ok(config::list(&self.db, IMAGE_STYLE_PREFIX).await?)
+    }
+
+    pub async fn style(&self, id: &str) -> Result<Option<ImageStyle>> {
+        Ok(config::get(&self.db, &format!("{IMAGE_STYLE_PREFIX}{id}")).await?)
+    }
+
+    pub async fn create_style(&self, style: &ImageStyle) -> Result<()> {
+        style.check()?;
+        let mut tx = self.db.begin().await?;
+        config::create(&mut tx, &format!("{IMAGE_STYLE_PREFIX}{}", style.id), style).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Changes a style. `original` is the version that was edited. Images in
+    /// the style get new links, so pages that show them are rebuilt.
+    pub async fn update_style(&self, original: &ImageStyle, changed: &ImageStyle) -> Result<()> {
+        changed.check()?;
+        if changed.id != original.id {
+            return Err(EntityError::invalid("id", "The ID cannot be changed.").into());
+        }
+        let mut tx = self.db.begin().await?;
+        config::update(
+            &mut tx,
+            &format!("{IMAGE_STYLE_PREFIX}{}", original.id),
+            original,
+            changed,
+        )
+        .await?;
+        invalidate(&mut tx, &[changed.cache_tag()]).await?;
+        tx.commit().await?;
+        let shape = |style: &ImageStyle| (style.width, style.height, style.crop);
+        if shape(original) != shape(changed) {
+            self.delete_style_files(&changed.id).await;
+        }
+        Ok(())
+    }
+
+    async fn delete_style_files(&self, id: &str) {
+        let folder = Path::from(format!("{STYLES}/{id}"));
+        if let Err(error) = self.delete_folder(&folder).await {
+            tracing::warn!(%error, %folder, "could not delete styled files");
+        }
+    }
+
+    /// Deletes a style, unless a media field still uses it. The check is part
+    /// of the same transaction as the delete.
+    pub async fn delete_style(&self, style: &ImageStyle) -> Result<()> {
+        let mut tx = self.db.begin().await?;
+        // Waits for content types that are being saved with this style.
+        sqlx::query!(
+            "SELECT name FROM config WHERE name = $1 FOR UPDATE",
+            format!("{IMAGE_STYLE_PREFIX}{}", style.id)
+        )
+        .fetch_optional(&mut *tx)
+        .await?;
+        let users = sqlx::query_scalar!(
+            r#"SELECT data ->> 'label' AS "label!" FROM config
+            WHERE starts_with(name, 'content_type.') AND EXISTS (
+                SELECT 1 FROM jsonb_array_elements(data -> 'fields') AS field
+                WHERE field ->> 'image_style' = $1)
+            ORDER BY name"#,
+            style.id
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        if !users.is_empty() {
+            let message = format!(
+                "This style is used by {}. Choose another style there first.",
+                users.join(", ")
+            );
+            return Err(EntityError::invalid("form", message).into());
+        }
+        config::delete(&mut tx, &format!("{IMAGE_STYLE_PREFIX}{}", style.id)).await?;
+        invalidate(&mut tx, &[style.cache_tag()]).await?;
+        tx.commit().await?;
+        self.delete_style_files(&style.id).await;
+        Ok(())
+    }
+
+    /// Opens an image in a style by the name in its link. Only the current
+    /// version of an existing image in an existing style can be opened, so
+    /// nobody can make the site generate files that nothing links to. The file
+    /// is made the first time it is asked for.
+    pub async fn open_styled(&self, style: &str, name: &str) -> Result<OpenFile> {
+        let not_found = || Error::from(EntityError::NotFound);
+        let is_safe = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '.');
+        let (stem, extension) = name.rsplit_once('.').ok_or_else(not_found)?;
+        let (key, version) = stem.rsplit_once('-').ok_or_else(not_found)?;
+        let content_type = match extension {
+            "jpg" => "image/jpeg",
+            "png" => "image/png",
+            _ => return Err(not_found()),
+        };
+        if !name.chars().all(is_safe) {
+            return Err(not_found());
+        }
+        let id = sqlx::query_scalar!("SELECT entity_id FROM media_file WHERE key = $1", key)
+            .fetch_optional(&self.db)
+            .await?
+            .ok_or_else(not_found)?;
+        let media = self.get(EntityId(id)).await?;
+        let style = self.style(style).await?.ok_or_else(not_found)?;
+        let current = media.style_name(&style) == name && media.style_version(&style) == version;
+        if !current || media.extension != extension {
+            return Err(not_found());
+        }
+
+        let path = Path::from(format!("{STYLES}/{}/{key}/{version}.{extension}", style.id));
+        let contents = match self.files.get(&path).await {
+            Err(object_store::Error::NotFound { .. }) => {
+                match self
+                    .make_styled(&media, style, &path, extension == "png")
+                    .await?
+                {
+                    // Served as made: the file may be deleted at any moment.
+                    Some(made) => from_bytes(made).await?,
+                    None => match self.files.get(&path).await {
+                        Err(object_store::Error::NotFound { .. }) => {
+                            return Err(EntityError::NotFound.into());
+                        }
+                        result => result?,
+                    },
+                }
+            }
+            result => result?,
+        };
+        Ok(OpenFile {
+            contents,
+            content_type,
+            inline: true,
+        })
+    }
+
+    /// Makes a styled file and stores it, unless another request has just
+    /// done so, which gives `None`. Requests for the same file wait for the
+    /// first, and the original is only read when there is room to resize it.
+    async fn make_styled(
+        &self,
+        media: &Media,
+        style: ImageStyle,
+        path: &Path,
+        png: bool,
+    ) -> Result<Option<Vec<u8>>> {
+        let guard = MakingGuard::new(&self.making, path);
+        let _turn = guard.lock.clone().lock_owned().await;
+        if self.files.head(path).await.is_ok() {
+            return Ok(None);
+        }
+        let _permit = self.resizing.acquire().await;
+        let original = match self.files.get(&original_path(&media.key)).await {
+            Err(object_store::Error::NotFound { .. }) => {
+                tracing::warn!(key = media.key, "the original of an image is missing");
+                return Err(EntityError::NotFound.into());
+            }
+            result => result?.bytes().await?,
+        };
+        let focal = media.focal_point;
+        let made = spawn_blocking(move || make_styled(&original, &style, focal, png)).await?;
+        let made = made.map_err(|error| {
+            tracing::warn!(%error, "could not make a styled image");
+            EntityError::NotFound
+        })?;
+        self.files.put(path, made.clone().into()).await?;
+        Ok(Some(made))
     }
 
     /// Content that uses the media now, or will once a waiting draft is
@@ -334,4 +570,51 @@ fn public(name: &str) -> Path {
 
 fn original_path(key: &str) -> Path {
     Path::from(format!("originals/{key}"))
+}
+
+/// The locks of the styled files that are being made, by path.
+type Making = Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>;
+
+/// Stands for a file that is being made. Forgets it when dropped, also when
+/// the request is cancelled, unless another request is waiting for it.
+struct MakingGuard {
+    making: Making,
+    path: String,
+    lock: Arc<tokio::sync::Mutex<()>>,
+}
+
+impl MakingGuard {
+    fn new(making: &Making, path: &Path) -> Self {
+        let path = path.to_string();
+        let lock = {
+            let mut map = making.lock().unwrap_or_else(|e| e.into_inner());
+            map.entry(path.clone()).or_default().clone()
+        };
+        Self {
+            making: making.clone(),
+            path,
+            lock,
+        }
+    }
+}
+
+impl Drop for MakingGuard {
+    fn drop(&mut self) {
+        let mut map = self.making.lock().unwrap_or_else(|e| e.into_inner());
+        // The map holds one reference and this guard another.
+        if map
+            .get(&self.path)
+            .is_some_and(|lock| Arc::strong_count(lock) == 2)
+        {
+            map.remove(&self.path);
+        }
+    }
+}
+
+/// Wraps bytes the way the store returns a file.
+async fn from_bytes(bytes: Vec<u8>) -> Result<object_store::GetResult> {
+    let store = object_store::memory::InMemory::new();
+    let path = Path::from("file");
+    store.put(&path, bytes.into()).await?;
+    Ok(store.get(&path).await?)
 }

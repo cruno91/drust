@@ -23,9 +23,7 @@ fn event() -> ContentType {
         field_type: field_type.into(),
         required: false,
         multiple,
-        vocabulary: None,
-        options: vec![],
-        content_types: vec![],
+        ..Default::default()
     };
     let mut size = field("size", "list", false);
     size.options = ["small", "large"]

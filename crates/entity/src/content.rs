@@ -5,7 +5,7 @@ use sqlx::{PgConnection, PgPool, types::Json};
 
 use crate::{
     ContentType, Error, FieldDefinition, NODE_LIST_TAG, Node, Operation, Result, State,
-    WaitingDraft, config,
+    TypeContext, WaitingDraft, config,
     field_types::{self, CONTENT},
     node::Fields,
     references::{References, index_references},
@@ -60,21 +60,23 @@ impl Content {
     }
 
     pub async fn create_type(&self, content_type: &ContentType) -> Result<()> {
-        self.validate_type(content_type).await?;
-        let mut db = self.db.acquire().await?;
+        let mut tx = self.db.begin().await?;
+        self.validate_type(&mut tx, content_type).await?;
         config::create(
-            &mut db,
+            &mut tx,
             &format!("{TYPE_PREFIX}{}", content_type.id),
             content_type,
         )
-        .await
+        .await?;
+        tx.commit().await?;
+        Ok(())
     }
 
     /// Changes a content type. `original` is the version that was edited.
     pub async fn update_type(&self, original: &ContentType, changed: &ContentType) -> Result<()> {
-        self.validate_type(changed).await?;
-        original.check_change(changed)?;
         let mut tx = self.db.begin().await?;
+        self.validate_type(&mut tx, changed).await?;
+        original.check_change(changed)?;
         config::update(
             &mut tx,
             &format!("{TYPE_PREFIX}{}", original.id),
@@ -88,9 +90,17 @@ impl Content {
         Ok(())
     }
 
-    async fn validate_type(&self, content_type: &ContentType) -> Result<()> {
+    /// Checks the content type in the transaction that saves it, which keeps
+    /// the image styles it uses from being deleted in between.
+    async fn validate_type(&self, tx: &mut PgConnection, content_type: &ContentType) -> Result<()> {
+        let image_styles = config::names_locked(tx, config::IMAGE_STYLE_PREFIX).await?;
         let types = self.types().await?;
-        content_type.check(&self.field_types, &self.vocabularies().await?, &types)
+        content_type.check(&TypeContext {
+            field_types: &self.field_types,
+            vocabularies: &self.vocabularies().await?,
+            types: &types,
+            image_styles: &image_styles,
+        })
     }
 
     /// Drops values that no longer fit the content type, such as those of

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import Field from './Field.svelte';
-  import type { ContentType, Errors, Vocabulary } from './types';
+  import type { ContentType, Errors, ImageStyle, Vocabulary } from './types';
 
   interface Props {
     /** The content type to edit, or nothing to create one. */
@@ -10,10 +10,12 @@
     vocabularies: Vocabulary[];
     /** The content types that content references may be limited to. */
     contentTypes: ContentType[];
+    imageStyles?: ImageStyle[];
     errors: Errors;
     onsave: (type: ContentType) => void;
   }
-  let { type, fieldTypes, vocabularies, contentTypes, errors, onsave }: Props = $props();
+  let { type, fieldTypes, vocabularies, contentTypes, imageStyles = [], errors, onsave }: Props =
+    $props();
 
   // `saved` fields hold content, so their ID and type cannot change.
   let form = $state(
@@ -40,6 +42,7 @@
       vocabulary: null,
       options: [],
       content_types: [],
+      image_style: null,
       saved: false,
     });
   }
@@ -86,7 +89,13 @@
         <input type="text" disabled={field.saved} bind:value={field.name} />
       </Field>
       <Field label="Type" error={errors[`fields.${index}.field_type`]}>
-        <select disabled={field.saved} bind:value={field.field_type}>
+        <select
+          disabled={field.saved}
+          bind:value={field.field_type}
+          onchange={() => {
+            if (field.field_type !== 'media') field.image_style = null;
+          }}
+        >
           {#each fieldTypes as option (option.id)}
             <option value={option.id}>{option.label}</option>
           {/each}
@@ -96,6 +105,16 @@
         <Field label="Vocabulary" error={errors[`fields.${index}.vocabulary`]}>
           <select disabled={field.saved} bind:value={field.vocabulary}>
             {#each vocabularies as option (option.id)}
+              <option value={option.id}>{option.label}</option>
+            {/each}
+          </select>
+        </Field>
+      {/if}
+      {#if field.field_type === 'media'}
+        <Field label="Image style" error={errors[`fields.${index}.image_style`]}>
+          <select bind:value={field.image_style}>
+            <option value={null}>Several sizes, chosen by the browser</option>
+            {#each imageStyles as option (option.id)}
               <option value={option.id}>{option.label}</option>
             {/each}
           </select>

@@ -10,7 +10,8 @@ use rustpal_auth::{
 use rustpal_cache::{Cache, Snapshot};
 use rustpal_core::{CacheMetadata, Entity, EventListener, FieldValue};
 use rustpal_entity::{
-    Content, ContentType, Error, FieldDefinition, Node, NodePresave, Operation, State, permissions,
+    Content, ContentType, Error, FieldDefinition, Node, NodePresave, Operation, State, TypeContext,
+    permissions,
 };
 use sqlx::PgPool;
 
@@ -24,6 +25,7 @@ fn article() -> ContentType {
         vocabulary: None,
         options: vec![],
         content_types: vec![],
+        image_style: None,
     };
     ContentType {
         moderated: false,
@@ -319,4 +321,45 @@ fn history_has_its_own_permissions() {
     ));
     assert!(!check(Restore, &["access content", "revert all revisions"]));
     assert!(check(Restore, &[edit[0], edit[1], "revert all revisions"]));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn media_fields_choose_among_the_image_styles(db: PgPool) {
+    let content = content(&db).await;
+    let mut with_style = article();
+    with_style.fields.push(FieldDefinition {
+        field_type: "media".into(),
+        name: "photo".into(),
+        image_style: Some("thumbnail".into()),
+        ..article().fields[0].clone()
+    });
+    // The default styles exist from the start.
+    content.update_type(&article(), &with_style).await.unwrap();
+    let stored = content.content_type("article").await.unwrap();
+    assert_eq!(stored.fields[2].image_style.as_deref(), Some("thumbnail"));
+
+    let styles = ["thumbnail".to_owned()];
+    let site = |image_styles| TypeContext {
+        field_types: &content.field_types,
+        vocabularies: &[],
+        types: &[],
+        image_styles,
+    };
+    assert!(with_style.check(&site(&styles)).is_ok());
+    let mut missing = with_style.clone();
+    missing.fields[2].image_style = Some("gone".into());
+    for (changed, styles) in [(&missing, &styles[..]), (&with_style, &[])] {
+        let Err(Error::Invalid(errors)) = changed.check(&site(styles)) else {
+            panic!()
+        };
+        assert!(errors.contains_key("fields.2.image_style"));
+    }
+    // Only media fields have a style.
+    let mut text = with_style.clone();
+    text.fields[2].field_type = "text".into();
+    assert!(text.check(&site(&styles)).is_err());
+    let Err(Error::Invalid(errors)) = content.update_type(&with_style, &missing).await else {
+        panic!()
+    };
+    assert!(errors.contains_key("fields.2.image_style"));
 }
