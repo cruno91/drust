@@ -293,22 +293,94 @@ async fn content_types_keep_the_states_their_content_is_in(db: PgPool) {
 }
 
 #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
-async fn changing_which_states_are_published_changes_what_visitors_see(db: PgPool) {
+async fn what_a_state_means_cannot_change_while_versions_are_in_it(db: PgPool) {
     let content = site(&db).await;
+    let mut node = Node::new("page", None);
+    node.title = "Terms".into();
+    let id = content.save(node, None).await.unwrap();
+    change(&content, id, "Terms", "legal_review").await.unwrap();
+
+    // Versions in the state would become visible, or hidden.
+    let original = legal();
+    for flags in [(true, true), (false, true)] {
+        let mut changed = original.clone();
+        (changed.states[1].published, changed.states[1].live) = flags;
+        let Err(Error::Invalid(errors)) = content.update_workflow(&original, &changed).await else {
+            panic!("the state is in use");
+        };
+        assert!(errors["states"].contains("1 version uses"), "{errors:?}");
+    }
+    assert!(!content.load(id).await.unwrap().unwrap().is_published());
+
+    // A state that nothing is in can be changed freely.
+    let mut changed = original.clone();
+    changed.states.push(state("extra", false, false));
+    content.update_workflow(&original, &changed).await.unwrap();
+    let mut flipped = changed.clone();
+    flipped.states[3].published = true;
+    flipped.states[3].live = true;
+    content.update_workflow(&changed, &flipped).await.unwrap();
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_draft_cannot_skip_review_through_a_transition_of_the_live_page(db: PgPool) {
+    // `fix_typo` publishes small changes to a published page, but a draft has
+    // to be reviewed before it is published.
+    let strict = Workflow {
+        id: "strict".into(),
+        label: "Strict".into(),
+        initial: "draft".into(),
+        states: vec![
+            state("draft", false, false),
+            state("review", false, false),
+            state("published", true, true),
+        ],
+        transitions: vec![
+            transition("create_draft", &["draft", "review", "published"], "draft"),
+            transition("submit", &["draft"], "review"),
+            transition("publish", &["review"], "published"),
+            transition("fix_typo", &["published"], "published"),
+        ],
+    };
+    let content = Content::new(db.clone()).unwrap();
+    content.create_workflow(&strict).await.unwrap();
+    content.create_type(&page(Some("strict"))).await.unwrap();
+    let user = User::create(&db, "eve", "correct horse", &[])
+        .await
+        .unwrap();
     let mut node = Node::new("page", None);
     node.title = "Terms".into();
     node.state = State::new("draft");
     let id = content.save(node, None).await.unwrap();
-    change(&content, id, "Terms", "legal_review").await.unwrap();
-    assert!(!content.load(id).await.unwrap().unwrap().is_published());
+    change(&content, id, "Terms", "review").await.unwrap();
+    change(&content, id, "Terms", "published").await.unwrap();
 
-    let original = legal();
-    let mut changed = original.clone();
-    changed.states[1].published = true;
-    changed.states[1].live = true;
-    content.update_workflow(&original, &changed).await.unwrap();
-    assert!(content.load(id).await.unwrap().unwrap().is_published());
-    assert_eq!(content.recent(true, 10).await.unwrap().len(), 1);
+    let eve = [
+        "access content",
+        "use strict transition create_draft",
+        "use strict transition submit",
+        "use strict transition fix_typo",
+        "edit any page content",
+    ];
+    let (account, perms) = account_for(user, &eve, std::slice::from_ref(&strict));
+    let live = content.load(id).await.unwrap().unwrap();
+    let mut draft = content.latest(live).await.unwrap();
+    draft.title = "Unreviewed".into();
+    draft.state = State::new("draft");
+    content.save_as(draft, &account, &perms, "").await.unwrap();
+
+    // The draft is a draft: it can be saved again, or sent for review, but
+    // the live page's own transition does not apply to it.
+    let live = content.load(id).await.unwrap().unwrap();
+    let mut skipped = content.latest(live).await.unwrap();
+    skipped.state = State::new("published");
+    let result = content.save_as(skipped.clone(), &account, &perms, "").await;
+    assert!(matches!(result, Err(Error::Denied)));
+    // Not even with the permission to publish without a check.
+    let result = content.save_with_note(skipped, None, "").await;
+    assert!(matches!(result, Err(Error::Invalid(errors)) if errors.contains_key("state")));
+    let live = content.load(id).await.unwrap().unwrap();
+    assert_eq!(live.title, "Terms");
 }
 
 #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]

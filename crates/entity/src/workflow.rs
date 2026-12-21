@@ -236,9 +236,14 @@ impl Content {
         .await?;
         let types = self.types_using(&mut tx, &original.id).await?;
         for state in &original.states {
-            if changed.state(&state.id).is_some() {
+            let now = changed.state(&state.id);
+            let flags_change =
+                now.is_some_and(|now| (now.published, now.live) != (state.published, state.live));
+            if now.is_some() && !flags_change {
                 continue;
             }
+            // Versions keep what the state said when they were saved, so a
+            // state they are in can neither go nor change what it means.
             let used = versions_in_state(&mut tx, &types, &state.id).await?;
             if used > 0 {
                 let versions = if used == 1 {
@@ -249,20 +254,13 @@ impl Content {
                 return Err(Error::invalid(
                     "states",
                     format!(
-                        "{used} {versions} the state {}. Change them before removing it.",
+                        "{used} {versions} the state {}. Change them first.",
                         state.label
                     ),
                 ));
             }
         }
-        // Visitors see what the workflow now says is published.
-        let published: Vec<_> = changed
-            .states
-            .iter()
-            .filter(|state| state.published)
-            .map(|state| state.id.clone())
-            .collect();
-        let mut tags = set_published(&mut tx, &types, &published).await?;
+        let mut tags = Vec::new();
         let kept: Vec<_> = changed
             .transitions
             .iter()

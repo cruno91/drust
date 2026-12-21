@@ -49,6 +49,20 @@ where
     Ok(item.map(|Json(item)| item))
 }
 
+/// Like `get`, inside a transaction, and the item cannot change until it ends.
+pub async fn get_locked<T>(db: &mut PgConnection, name: &str) -> Result<Option<T>>
+where
+    T: DeserializeOwned + Send + Unpin + 'static,
+{
+    let item = sqlx::query_scalar!(
+        r#"SELECT data AS "data: Json<T>" FROM config WHERE name = $1 FOR SHARE"#,
+        name
+    )
+    .fetch_optional(db)
+    .await?;
+    Ok(item.map(|Json(item)| item))
+}
+
 /// Adds an item. Fails with an error for the `id` field if the name is taken.
 pub async fn create<T: Serialize + Sync>(
     db: &mut PgConnection,

@@ -395,12 +395,26 @@ pub(crate) async fn change_state(
                 .usable(std::slice::from_ref(&node.state), &visitor.permissions)
                 .any(|transition| transition.to == *change.state.as_str())
     };
+    // Moving content around needs the right to edit it, as with Drupal's
+    // content moderation. Holders of a transition into a published state may
+    // publish without it, so that reviewers need not be editors.
+    let publishes = workflow
+        .state(change.state.as_str())
+        .is_some_and(|state| state.published);
+    if !can_edit && !publishes {
+        return Err(Error::Denied);
+    }
     let live_revision = live.revision;
     let mut node = app.content.latest(live.clone()).await?;
-    // The live page can be taken offline, for instance, while a draft waits.
-    // Whatever the draft cannot do is about the live page. The rest is about
-    // the draft.
-    let on_live = allowed(&live) && !allowed(&node);
+    // While a draft waits, the live page can still be taken offline, for
+    // instance. What the draft cannot do is about the live page, which
+    // starts from its own state and keeps the draft waiting.
+    let on_live = live.draft.is_some()
+        && allowed(&live)
+        && !allowed(&node)
+        && workflow
+            .state(change.state.as_str())
+            .is_some_and(|state| state.live);
     if !on_live && !allowed(&node) {
         return Err(Error::Denied);
     }
@@ -412,6 +426,15 @@ pub(crate) async fn change_state(
     };
     if seen != Some(change.revision) {
         return Err(EntityError::Conflict.into());
+    }
+    if on_live {
+        let mut live = live;
+        live.state = change.state;
+        app.content.fit(&content_type, &mut live.fields).await?;
+        app.content
+            .save_live_as(live, &visitor.account, &visitor.permissions, &change.note)
+            .await?;
+        return Ok(Redirect::to(&format!("/node/{id}")).into_response());
     }
     node.state = change.state;
     app.content.fit(&content_type, &mut node.fields).await?;
@@ -826,6 +849,18 @@ pub(crate) async fn restore(
     let revision = load_revision(&app, &visitor, &node, revision).await?;
     if let Some(workflow) = app.content.workflow_of(&content_type).await? {
         node.state = workflow.initial_state();
+        let from = app.content.states_to_leave(&node, &workflow).await?;
+        let possible = workflow
+            .usable(&from, &visitor.permissions)
+            .any(|transition| transition.to == workflow.initial);
+        if !possible {
+            let message = format!(
+                "This version cannot be restored: restoring makes a new version in the state \
+                “{}”, and you cannot move this content there from where it is now.",
+                state_label(&workflow, &node.state)
+            );
+            return Err(EntityError::invalid("state", message).into());
+        }
     }
     node.title = revision.node.title;
     node.fields = revision.node.fields.clone();

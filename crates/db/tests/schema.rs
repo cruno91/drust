@@ -40,7 +40,8 @@ async fn workflows_take_over_what_moderation_did(pool: PgPool) {
     .unwrap();
     sqlx::query(
         "INSERT INTO roles (id, label) VALUES
-        ('writer', 'Writer'), ('boss', 'Boss'), ('reader', 'Reader'), ('owner', 'Owner')",
+        ('writer', 'Writer'), ('boss', 'Boss'), ('reader', 'Reader'), ('owner', 'Owner'),
+        ('publisher', 'Publisher')",
     )
     .execute(&pool)
     .await
@@ -55,6 +56,7 @@ async fn workflows_take_over_what_moderation_did(pool: PgPool) {
         ("reader", "view own unpublished content"),
         ("owner", "publish content"),
         ("owner", "use editorial transition publish"),
+        ("publisher", "publish content"),
     ] {
         sqlx::query("INSERT INTO role_permissions (role_id, permission) VALUES ($1, $2)")
             .bind(role)
@@ -100,7 +102,65 @@ async fn workflows_take_over_what_moderation_did(pool: PgPool) {
         assert_eq!(generated, published, "{state} before the update");
     }
 
+    sqlx::query(
+        "UPDATE entity SET
+            current_revision = (SELECT id FROM revision WHERE entity_id = entity.id),
+            latest_revision = (SELECT id FROM revision WHERE entity_id = entity.id)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    // A published page with a newer draft waiting: its current and latest
+    // versions differ.
+    let (entity, current): (i64, i64) = sqlx::query_as(
+        "SELECT entity.id, current_revision FROM entity
+        JOIN revision_translation ON revision_id = current_revision
+        WHERE state = 'published'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let waiting: i64 =
+        sqlx::query_scalar("INSERT INTO revision (entity_id) VALUES ($1) RETURNING id")
+            .bind(entity)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    sqlx::query(
+        "INSERT INTO revision_translation (revision_id, langcode, title, state, fields)
+        VALUES ($1, 'en', 'Waiting', 'review', '{}')",
+    )
+    .bind(waiting)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE entity SET latest_revision = $2 WHERE id = $1")
+        .bind(entity)
+        .bind(waiting)
+        .execute(&pool)
+        .await
+        .unwrap();
+
     rustpal_db::MIGRATOR.run(&pool).await.unwrap();
+
+    // The draft still waits, and only the live version is published.
+    let (now_current, latest): (i64, i64) =
+        sqlx::query_as("SELECT current_revision, latest_revision FROM entity WHERE id = $1")
+            .bind(entity)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!((now_current, latest), (current, waiting));
+    let flags: Vec<(i64, bool)> = sqlx::query_as(
+        "SELECT revision_id, published FROM revision_translation
+        WHERE revision_id IN ($1, $2) ORDER BY revision_id",
+    )
+    .bind(current)
+    .bind(waiting)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(flags, [(current, true), (waiting, false)]);
 
     // The editorial workflow exists and has what moderation had.
     let editorial: serde_json::Value =
@@ -141,11 +201,13 @@ async fn workflows_take_over_what_moderation_did(pool: PgPool) {
     assert!(types[1].1.get("workflow").is_none() && types[1].1.get("moderated").is_none());
 
     // Each version is as published as it was.
-    let versions: Vec<(String, bool)> =
-        sqlx::query_as("SELECT state, published FROM revision_translation ORDER BY revision_id")
-            .fetch_all(&pool)
-            .await
-            .unwrap();
+    let versions: Vec<(String, bool)> = sqlx::query_as(
+        "SELECT state, published FROM revision_translation
+            WHERE title <> 'Waiting' ORDER BY revision_id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
     assert_eq!(
         versions,
         [
@@ -205,6 +267,11 @@ async fn workflows_take_over_what_moderation_did(pool: PgPool) {
     assert_eq!(
         granted("reader").await,
         ["access content", "view own unpublished content"]
+    );
+    // Publishing alone gives the right to publish, and nothing else.
+    assert_eq!(
+        granted("publisher").await,
+        ["use editorial transition publish"]
     );
     // Having both the old and the new permission is not a problem.
     assert_eq!(granted("owner").await, ["use editorial transition publish"]);

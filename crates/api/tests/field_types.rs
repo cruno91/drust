@@ -81,7 +81,8 @@ async fn every_new_field_type_survives_a_round_trip(db: PgPool) {
         .await;
     assert_eq!(same.status, StatusCode::OK, "{}", same.body);
     assert_eq!(same.body["fields"], created.body["fields"]);
-    assert_eq!(same.body["updated_at"], created.body["updated_at"]);
+    // Saving it again makes a new version, so `updated_at` may be a second
+    // later. It is not compared, because that depends on the clock.
     site.check("/content/event/{id}", &same.body).await;
 
     let list = site.get("/content/event").await.1;

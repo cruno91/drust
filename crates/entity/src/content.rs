@@ -374,6 +374,32 @@ impl Content {
             .await
     }
 
+    /// Like `save_as`, for a change to the live version while a newer draft
+    /// waits, such as taking the page offline. `node` is the live version. The
+    /// draft keeps waiting. Only states that go live are possible.
+    pub async fn save_live_as(
+        &self,
+        node: Node,
+        account: &Account,
+        permissions: &AccountPermissions,
+        note: &str,
+    ) -> Result<EntityId> {
+        let content_type = self.content_type(&node.content_type).await?;
+        let Some(workflow) = self.workflow_of(&content_type).await? else {
+            return Err(Error::Denied);
+        };
+        let from = self.live_states(&node).await?;
+        if !workflow
+            .usable(&from, permissions)
+            .any(|transition| transition.to == *node.state.as_str())
+        {
+            return Err(Error::Denied);
+        }
+        self.check_new_references(&content_type, &node, account, permissions, None)
+            .await?;
+        self.store(node, account.id(), note, true).await
+    }
+
     /// Like `save_as`, for bringing back an earlier version of the same node:
     /// the references in `kept` count as already there.
     pub async fn restore_as(
@@ -407,18 +433,36 @@ impl Content {
         }
         self.check_new_references(&content_type, &node, account, permissions, kept)
             .await?;
-        self.save_with_note(node, account.id(), note).await
+        self.store(node, account.id(), note, false).await
     }
 
-    /// The states that a node can be changed from: those of the version being
-    /// edited and of the live one, or the first state for new content.
+    /// The state that a node is changed from: that of the version being
+    /// edited, which is the newest one, or the first state for new content.
     pub async fn states_to_leave(&self, node: &Node, workflow: &Workflow) -> Result<Vec<State>> {
         let Some(EntityId(id)) = node.id else {
             return Ok(vec![workflow.initial_state()]);
         };
         let states = sqlx::query_scalar!(
-            r#"SELECT DISTINCT state AS "state: State" FROM revision_translation
-            JOIN entity ON revision_id IN (current_revision, latest_revision)
+            r#"SELECT state AS "state: State" FROM revision_translation
+            JOIN entity ON revision_id = latest_revision
+            WHERE entity.id = $1 AND langcode = $2"#,
+            id,
+            LANGCODE
+        )
+        .fetch_all(&self.db)
+        .await?;
+        Ok(states)
+    }
+
+    /// The state of the live version, which is what actions on the live page
+    /// start from.
+    pub async fn live_states(&self, node: &Node) -> Result<Vec<State>> {
+        let Some(EntityId(id)) = node.id else {
+            return Ok(vec![]);
+        };
+        let states = sqlx::query_scalar!(
+            r#"SELECT state AS "state: State" FROM revision_translation
+            JOIN entity ON revision_id = current_revision
             WHERE entity.id = $1 AND langcode = $2"#,
             id,
             LANGCODE
@@ -515,6 +559,18 @@ impl Content {
         author: Option<UserId>,
         note: &str,
     ) -> Result<EntityId> {
+        self.store(node, author, note, false).await
+    }
+
+    /// Saves the node. With `on_live`, it is a new live version made from the
+    /// live one, and a newer draft that waits keeps waiting.
+    async fn store(
+        &self,
+        node: Node,
+        author: Option<UserId>,
+        note: &str,
+        on_live: bool,
+    ) -> Result<EntityId> {
         let mut event = NodePresave(node);
         self.presave.dispatch(&mut event).await?;
         let mut node = event.0;
@@ -545,7 +601,16 @@ impl Content {
             }
         }
 
-        let workflow = self.workflow_of(&content_type).await?;
+        let mut tx = self.db.begin().await?;
+        // Locked, so that the workflow cannot change before this is saved.
+        let workflow = match &content_type.workflow {
+            Some(id) => Some(
+                config::get_locked::<Workflow>(&mut tx, &format!("{WORKFLOW_PREFIX}{id}"))
+                    .await?
+                    .ok_or_else(|| Error::invalid("workflow", "This workflow does not exist."))?,
+            ),
+            None => None,
+        };
         // Whether visitors see this version, and whether it replaces the live
         // one. Without a workflow, content is a draft or published.
         let (published, live) = match &workflow {
@@ -568,7 +633,6 @@ impl Content {
             }
         };
 
-        let mut tx = self.db.begin().await?;
         let mut is_published = false;
         let id = match node.id {
             Some(EntityId(id)) => {
@@ -581,7 +645,7 @@ impl Content {
                 .await?
                 .ok_or(Error::NotFound)?;
                 // Without a workflow, a draft that was waiting no longer counts.
-                let expected = if workflow.is_some() {
+                let expected = if workflow.is_some() && !on_live {
                     saved.latest_revision
                 } else {
                     saved.current_revision
@@ -600,19 +664,22 @@ impl Content {
                 .fetch_one(&mut *tx)
                 .await?;
                 if let Some(workflow) = &workflow {
-                    let revisions: Vec<i64> = [saved.current_revision, saved.latest_revision]
-                        .into_iter()
-                        .flatten()
-                        .collect();
+                    // The transition starts from the version being changed.
                     let from = sqlx::query_scalar!(
                         r#"SELECT state AS "state: State" FROM revision_translation
-                        WHERE revision_id = ANY($1) AND langcode = $2"#,
-                        &revisions,
+                        WHERE revision_id = $1 AND langcode = $2"#,
+                        expected,
                         LANGCODE
                     )
                     .fetch_all(&mut *tx)
                     .await?;
                     check_transition(workflow, &from, &node.state)?;
+                    if on_live && !live {
+                        return Err(Error::invalid(
+                            "state",
+                            "Only a state that goes live can replace the live page.",
+                        ));
+                    }
                 }
                 id
             }
@@ -654,12 +721,15 @@ impl Content {
         // Published content stays as it is while a draft waits beside it.
         let waits = workflow.is_some() && is_published && !live;
         sqlx::query!(
-            "UPDATE entity SET latest_revision = $2,
+            "UPDATE entity SET
+                latest_revision = CASE WHEN $4 AND latest_revision <> current_revision
+                    THEN latest_revision ELSE $2 END,
                 current_revision = CASE WHEN $3 THEN current_revision ELSE $2 END
             WHERE id = $1",
             id,
             revision,
-            waits
+            waits,
+            on_live
         )
         .execute(&mut *tx)
         .await?;

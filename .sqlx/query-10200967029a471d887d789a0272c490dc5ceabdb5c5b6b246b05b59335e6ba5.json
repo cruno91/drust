@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT DISTINCT state AS \"state: State\" FROM revision_translation\n            JOIN entity ON revision_id IN (current_revision, latest_revision)\n            WHERE entity.id = $1 AND langcode = $2",
+  "query": "SELECT state AS \"state: State\" FROM revision_translation\n            JOIN entity ON revision_id = current_revision\n            WHERE entity.id = $1 AND langcode = $2",
   "describe": {
     "columns": [
       {
@@ -25,5 +25,5 @@
       false
     ]
   },
-  "hash": "d47f9a7413a546d4e6c6b2c5d9f69d68879da2c6f573dac60f314b2bf62f4bc3"
+  "hash": "10200967029a471d887d789a0272c490dc5ceabdb5c5b6b246b05b59335e6ba5"
 }

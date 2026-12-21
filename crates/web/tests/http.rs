@@ -1318,7 +1318,6 @@ async fn reviewers_can_publish_or_send_back_without_editing(db: PgPool) {
         .await;
     let reviewing = [
         "use editorial transition publish",
-        "use editorial transition send_back",
         "view any unpublished content",
     ];
     for permission in reviewing {
@@ -1332,15 +1331,19 @@ async fn reviewers_can_publish_or_send_back_without_editing(db: PgPool) {
     let page = grace.get(&url).await.props();
     assert_eq!(
         (&page["canEdit"], &state_ids(&page["moderation"]["changes"])),
-        (&json!(false), &json!(["draft", "published"]))
+        (&json!(false), &json!(["published"]))
     );
     let state = format!("/node/{}/state", page["node"]["id"]);
     let mut revision = page["moderation"]["revision"].clone();
+    // Reviewers publish without editing, but they cannot move content around
+    // otherwise.
     let back = json!({ "state": "draft", "revision": revision });
     assert_eq!(
         grace.post(&state, back.clone()).await.status,
-        StatusCode::SEE_OTHER
+        StatusCode::FORBIDDEN
     );
+    // Someone else sends it back in the meantime.
+    assert_eq!(admin.post(&state, back).await.status, StatusCode::SEE_OTHER);
     // What they looked at has changed since.
     assert_eq!(
         grace
@@ -1383,8 +1386,12 @@ async fn a_live_page_can_be_archived_while_a_draft_waits(db: PgPool) {
         StatusCode::SEE_OTHER
     );
     assert_eq!(visitor.get("/hello").await.status, StatusCode::FORBIDDEN);
-    // The work on the draft is not lost.
-    assert_eq!(admin.get("/hello").await.props()["node"]["title"], "Draft");
+    // The work on the draft is not lost: it still waits beside the page that
+    // was taken offline, which keeps the content it had.
+    let page = admin.get("/hello").await.props();
+    assert_eq!(page["node"]["title"], "Live");
+    assert_eq!(page["moderation"]["draft"], "draft");
+    assert_eq!(page["moderation"]["state"], "archived");
 }
 
 #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
@@ -3076,4 +3083,45 @@ async fn roles_cannot_be_given_to_an_unconfirmed_account(db: PgPool) {
     .await
     .unwrap();
     assert_eq!(roles, 0);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn moving_content_around_needs_the_right_to_edit_it(db: PgPool) {
+    let (visitor, admin, _) = moderated_site(&db).await;
+    admin.post("/node/add/article", article("Live", None)).await;
+    admin
+        .post("/admin/roles", json!({ "id": "pager", "label": "Pager" }))
+        .await;
+    // What the migration gives to anyone who may create some content, and no
+    // right to edit articles.
+    let granted = [
+        "access content",
+        "create page content",
+        "use editorial transition create_draft",
+        "use editorial transition submit",
+        "use editorial transition send_back",
+        "use editorial transition restore",
+    ];
+    for permission in granted {
+        let grant = json!({ "role": "pager", "permission": permission, "granted": true });
+        admin.post("/admin/permissions", grant).await;
+    }
+    let role = rustpal_auth::RoleId::new("pager").unwrap();
+    User::create(&db, "pat", PASSWORD, &[role]).await.unwrap();
+    let pat = visitor.log_in("pat").await;
+
+    let page = admin.get("/hello").await.props();
+    let id = &page["node"]["id"];
+    let change = json!({ "state": "review", "revision": page["moderation"]["revision"] });
+    let url = format!("/node/{id}/state");
+    assert_eq!(pat.post(&url, change).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        pat.get(&format!("/node/{id}/edit")).await.status,
+        StatusCode::FORBIDDEN
+    );
+    // Nothing was saved.
+    assert_eq!(
+        admin.get("/hello").await.props()["moderation"]["draft"],
+        Value::Null
+    );
 }
