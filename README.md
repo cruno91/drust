@@ -48,6 +48,7 @@ Import makes the site the same as the files, so it also deletes what is not in t
 
 | Task | Command |
 |---|---|
+| Run every check before a commit | `scripts/check.sh` |
 | Test | `cargo test --workspace` |
 | Lint | `cargo clippy --workspace --all-targets -- -D warnings` |
 | Check the frontend | `docker compose run --rm frontend npm run check` |
