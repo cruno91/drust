@@ -1618,3 +1618,61 @@ async fn the_content_picker_can_be_limited_to_content_types(db: PgPool) {
     let found = plain("/admin/content-search?text=alpha&types=page").await;
     assert!(titles(found).is_empty());
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn restoring_a_version_brings_back_references_the_editor_cannot_view(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    article_with_new_fields(&admin).await;
+    // A page, which editors of articles cannot view while it is unpublished.
+    let secret = json!({ "title": "Secret", "state": "draft", "alias": "/secret", "fields": {} });
+    let reply = admin.post("/node/add/page", secret).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+    let secret = admin.get("/secret").await.props()["node"]["id"].clone();
+
+    // The event links to the unpublished page, and later the link is removed.
+    let mut meetup = article("Meetup", None);
+    meetup["alias"] = json!("/meetup");
+    admin.post("/node/add/article", meetup.clone()).await;
+    let id = admin.get("/meetup").await.props()["node"]["id"].to_string();
+    let edit = format!("/node/{id}/edit");
+    let revision = admin.get(&edit).await.props()["node"]["revision"].as_i64();
+    meetup["revision"] = json!(revision);
+    meetup["fields"] = json!({ "related": [{ "type": "ref", "value": secret }] });
+    assert_eq!(
+        admin.post(&edit, meetup.clone()).await.status,
+        StatusCode::SEE_OTHER
+    );
+    let history = format!("/node/{id}/history");
+    let linked = admin.get(&history).await.props()["revisions"][0]["id"].clone();
+    meetup["revision"] = admin.get(&edit).await.props()["node"]["revision"].clone();
+    meetup["fields"] = json!({});
+    assert_eq!(
+        admin.post(&edit, meetup).await.status,
+        StatusCode::SEE_OTHER
+    );
+
+    // An editor who cannot view unpublished content restores the first version.
+    admin
+        .post("/admin/roles", json!({ "id": "writer", "label": "Writer" }))
+        .await;
+    for permission in [
+        "edit any article content",
+        "view all revisions",
+        "revert all revisions",
+    ] {
+        let grant = json!({ "role": "writer", "permission": permission, "granted": true });
+        admin.post("/admin/permissions", grant).await;
+    }
+    let writer = rustpal_auth::RoleId::new("writer").unwrap();
+    User::create(&db, "ada", PASSWORD, &[writer]).await.unwrap();
+    let ada = visitor.log_in("ada").await;
+    let seen = ada.get("/secret").await;
+    assert_eq!(seen.status, StatusCode::FORBIDDEN, "{}", seen.body);
+    let restored = ada
+        .post(&format!("{history}/{linked}/restore"), json!({}))
+        .await;
+    assert_eq!(restored.status, StatusCode::SEE_OTHER, "{}", restored.body);
+    let form = admin.get(&edit).await.props();
+    assert_eq!(form["node"]["fields"]["related"][0]["value"], secret);
+}

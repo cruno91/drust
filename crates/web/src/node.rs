@@ -536,12 +536,31 @@ async fn form_props(
 /// Saves the node, if the visitor may give it the state it has. Everything that
 /// changes content goes through here, after checking access to the content.
 async fn save(app: &App, visitor: &Visitor, node: Node, note: &str) -> Result<Response> {
+    save_with(app, visitor, node, note, None).await
+}
+
+/// `kept` holds the fields of an earlier version that is being restored.
+async fn save_with(
+    app: &App,
+    visitor: &Visitor,
+    node: Node,
+    note: &str,
+    kept: Option<&Fields>,
+) -> Result<Response> {
     let content_type = app.content.content_type(&node.content_type).await?;
-    let errors = match app
-        .content
-        .save_as(node.clone(), &visitor.account, &visitor.permissions, note)
-        .await
-    {
+    let saved = match kept {
+        Some(kept) => {
+            app.content
+                .restore_as(node.clone(), &visitor.account, &visitor.permissions, kept)
+                .await
+        }
+        None => {
+            app.content
+                .save_as(node.clone(), &visitor.account, &visitor.permissions, note)
+                .await
+        }
+    };
+    let errors = match saved {
         Ok(id) => {
             let saved = app.content.load(id).await?.ok_or(Error::NotFound)?;
             let url = match saved.draft {
@@ -775,7 +794,7 @@ pub(crate) async fn restore(
         node.state = ContentState::Draft;
     }
     node.title = revision.node.title;
-    node.fields = revision.node.fields;
+    node.fields = revision.node.fields.clone();
     app.content.fit(&content_type, &mut node.fields).await?;
-    save(&app, &visitor, node, "").await
+    save_with(&app, &visitor, node, "", Some(&revision.node.fields)).await
 }

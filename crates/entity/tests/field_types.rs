@@ -365,6 +365,9 @@ async fn people_cannot_add_references_to_content_they_cannot_view(db: PgPool) {
     let mut shown = titled("page", "Shown");
     shown.state = State::Published;
     let shown = content.save(shown, None).await.unwrap();
+    let mut other_hidden = titled("page", "Other hidden");
+    other_hidden.state = State::Draft;
+    let other_hidden = content.save(other_hidden, None).await.unwrap();
     let user = rustpal_auth::User::create(&db, "ada", "correct horse", &[])
         .await
         .unwrap();
@@ -402,10 +405,10 @@ async fn people_cannot_add_references_to_content_they_cannot_view(db: PgPool) {
     node.fields
         .get_mut("any")
         .unwrap()
-        .push(FieldValue::Ref(EntityId(987_654)));
+        .push(FieldValue::Ref(other_hidden));
     let mut multiple = event();
     multiple.fields[7].multiple = true;
     content.update_type(&event(), &multiple).await.unwrap();
     let errors = errors_of(content.save_as(node, &me, &mine, "").await);
-    assert!(errors.contains_key("fields.any"));
+    assert_eq!(errors["fields.any"], "Choose content that you can view.");
 }

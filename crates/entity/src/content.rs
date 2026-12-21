@@ -303,11 +303,36 @@ impl Content {
         permissions: &AccountPermissions,
         note: &str,
     ) -> Result<EntityId> {
+        self.save_as_keeping(node, account, permissions, note, None)
+            .await
+    }
+
+    /// Like `save_as`, for bringing back an earlier version of the same node:
+    /// the references in `kept` count as already there.
+    pub async fn restore_as(
+        &self,
+        node: Node,
+        account: &Account,
+        permissions: &AccountPermissions,
+        kept: &Fields,
+    ) -> Result<EntityId> {
+        self.save_as_keeping(node, account, permissions, "", Some(kept))
+            .await
+    }
+
+    async fn save_as_keeping(
+        &self,
+        node: Node,
+        account: &Account,
+        permissions: &AccountPermissions,
+        note: &str,
+        kept: Option<&Fields>,
+    ) -> Result<EntityId> {
         let content_type = self.content_type(&node.content_type).await?;
         if content_type.moderated && !node.state.access(permissions).is_allowed() {
             return Err(Error::Denied);
         }
-        self.check_new_references(&content_type, &node, account, permissions)
+        self.check_new_references(&content_type, &node, account, permissions, kept)
             .await?;
         self.save_with_note(node, account.id(), note).await
     }
@@ -322,10 +347,34 @@ impl Content {
         node: &Node,
         account: &Account,
         permissions: &AccountPermissions,
+        kept: Option<&Fields>,
     ) -> Result<()> {
-        let before = match (node.id, node.revision) {
-            (Some(_), Some(revision)) => self.revision(node, revision).await?,
-            _ => None,
+        // The version that save_with_note expects, not one the editor names.
+        let before = match node.id {
+            Some(EntityId(id)) => {
+                let stored = sqlx::query!(
+                    "SELECT current_revision, latest_revision FROM entity
+                    WHERE id = $1 AND entity_type = 'node'",
+                    id
+                )
+                .fetch_optional(&self.db)
+                .await?;
+                match stored {
+                    Some(stored) => {
+                        let expected = if content_type.moderated {
+                            stored.latest_revision
+                        } else {
+                            stored.current_revision
+                        };
+                        match expected {
+                            Some(revision) => self.revision(node, revision).await?,
+                            None => None,
+                        }
+                    }
+                    None => None,
+                }
+            }
+            None => None,
         };
         for field in content_type
             .fields
@@ -334,7 +383,9 @@ impl Content {
         {
             let old: Vec<_> = before
                 .iter()
-                .flat_map(|revision| revision.node.fields.get(&field.name).into_iter().flatten())
+                .map(|revision| &revision.node.fields)
+                .chain(kept)
+                .flat_map(|fields| fields.get(&field.name).into_iter().flatten())
                 .collect();
             let new: Vec<_> = values_of(node, field)
                 .filter_map(|value| match value {
