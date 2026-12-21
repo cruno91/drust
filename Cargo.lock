@@ -2100,6 +2100,7 @@ dependencies = [
  "rustpal-db",
  "rustpal-entity",
  "rustpal-layout",
+ "rustpal-mail",
  "rustpal-media",
  "rustpal-transfer",
  "rustpal-views",

@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE users SET active = false, signup = 'pending' WHERE name = 'ada'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "baceb07337e15d32f3f1602614e2ba2aab9b376b88e63b61ba38d5c21cd1d08d"
+}

@@ -10,6 +10,7 @@ use anyhow::{Context, bail};
 use object_store::{local::LocalFileSystem, memory::InMemory};
 use rustpal_entity::Content;
 use rustpal_layout::Layout;
+use rustpal_mail::Mailer;
 use rustpal_media::MediaLibrary;
 use rustpal_transfer::{Snapshot, read_folder, write_folder};
 use rustpal_views::Views;
@@ -118,6 +119,11 @@ async fn serve(db: sqlx::PgPool) -> anyhow::Result<()> {
     if let Ok(url) = env::var("SSR_URL") {
         app = app.with_renderer(Renderer::new(&url)?);
     }
+    let site_url = env::var("SITE_URL").unwrap_or_else(|_| {
+        tracing::warn!("SITE_URL is not set, so links in email will only work on this computer");
+        format!("http://{address}")
+    });
+    app = app.with_mail(Mailer::from_env()?, &site_url);
     if env::var("BEHIND_PROXY").is_ok() {
         app = app.behind_proxy();
     }

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE config SET data = jsonb_set(data, '{registration}', to_jsonb($1::text))\n        WHERE name = 'accounts'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1904b5fb01c03c953557ff6c30a3cbca5ee439eb41af11e9badff0eb12c3db38"
+}

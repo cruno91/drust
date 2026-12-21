@@ -22,6 +22,7 @@ rustpal-core.workspace = true
 rustpal-db.workspace = true
 rustpal-entity.workspace = true
 rustpal-layout.workspace = true
+rustpal-mail.workspace = true
 rustpal-media.workspace = true
 rustpal-transfer.workspace = true
 rustpal-views.workspace = true

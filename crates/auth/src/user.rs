@@ -186,6 +186,21 @@ impl User {
             .collect()
     }
 
+    /// Checks that a password is long enough.
+    pub fn check_password(password: &str) -> Result<()> {
+        if password.chars().count() < MIN_PASSWORD_LENGTH {
+            return Err(Error::ShortPassword(MIN_PASSWORD_LENGTH));
+        }
+        Ok(())
+    }
+
+    /// Counts something that visitors can do, such as registering, against a
+    /// limit for their network. Refuses it if there have been too many. The
+    /// count is never cleared.
+    pub async fn limit(db: &PgPool, key: &str, address: IpAddr) -> Result<()> {
+        login_limit::start(db, key, address).await
+    }
+
     /// Blocks or unblocks someone. Unblocking also approves them.
     pub async fn set_active(db: &PgPool, id: UserId, active: bool) -> Result<()> {
         sqlx::query!(
