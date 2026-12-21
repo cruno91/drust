@@ -379,8 +379,9 @@ async fn an_unconfirmed_account_does_not_keep_its_address_from_a_member(db: PgPo
     let rustpal_auth::EmailChange::Link { token, .. } = change else {
         panic!("{change:?}");
     };
-    let (_, new) = User::confirm_email(&db, &token).await.unwrap().unwrap();
+    let (_, new, name) = User::confirm_email(&db, &token).await.unwrap().unwrap();
     assert_eq!(new, "bob@example.com");
+    assert_eq!(name, "bob");
     let names: Vec<_> = User::list(&db)
         .await
         .unwrap()
@@ -569,4 +570,20 @@ async fn a_blocked_account_does_not_change_its_address(db: PgPool) {
         .unwrap();
     assert!(User::confirm_email(&db, &token).await.unwrap().is_none());
     assert!(User::confirm_email(&db, &late).await.unwrap().is_none());
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn roles_cannot_be_given_before_the_account_is_confirmed(db: PgPool) {
+    let editor = rustpal_auth::RoleId::new("editor").unwrap();
+    rustpal_auth::Roles::update(&db, |roles| {
+        roles.add(rustpal_auth::Role::new(editor.clone(), "Editor"))
+    })
+    .await
+    .unwrap();
+    let id = register(&db, "eve", "eve@example.com").await;
+    let result = User::set_roles(&db, id, std::slice::from_ref(&editor)).await;
+    assert!(matches!(result, Err(Error::Unconfirmed)));
+
+    let ada = confirmed(&db, "ada", false).await;
+    User::set_roles(&db, ada, &[editor]).await.unwrap();
 }
