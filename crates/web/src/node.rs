@@ -167,8 +167,11 @@ async fn field_props(
                 .filter_map(|value| visible.iter().find(|other| Some(value) == other.id.map(FieldValue::Ref).as_ref()))
                 .map(|other| json!({ "title": other.title, "url": other.url() }))
                 .collect();
+            // Pages get what is shown, never the IDs of content that may be hidden.
+            let hide = field.field_type == "content";
             let values: Vec<_> = values
                 .iter()
+                .filter(|_| !hide)
                 .map(|value| match value {
                     FieldValue::Text(key) if field.field_type == "list" => {
                         let label = field.options.iter().find(|option| option.key == *key);
@@ -494,6 +497,7 @@ async fn form_props(
             "widget": field_type.widget(),
             "options": options,
             "choices": field.options,
+            "contentTypes": field.content_types,
         }));
     }
     Ok(json!({

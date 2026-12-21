@@ -64,6 +64,8 @@ export interface FormField {
   options: { id: number; name: string }[];
   /** What a list field offers. */
   choices: ListOption[];
+  /** The content types a content reference may refer to. Empty means any. */
+  contentTypes: string[];
 }
 
 export interface ListOption {

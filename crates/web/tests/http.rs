@@ -1335,7 +1335,9 @@ async fn references_to_unpublished_content_are_not_shown_to_visitors(db: PgPool)
     admin.post("/node/add/article", node).await;
     let related = |page: Value| page["fields"][0]["nodes"].clone();
     let page = admin.get("/hello").await.props();
-    assert_eq!(related(page)[0]["title"], "Secret");
+    assert_eq!(related(page.clone())[0]["title"], "Secret");
+    // Pages never get the IDs of referenced content, only what is shown.
+    assert_eq!(page["fields"][0]["values"], json!([]));
     // The visitor sees the page, but not the title or the link.
     let page = visitor.get("/hello").await.props();
     assert_eq!(related(page.clone()), json!([]));
@@ -1349,4 +1351,34 @@ async fn references_to_unpublished_content_are_not_shown_to_visitors(db: PgPool)
     admin.post(&url, published).await;
     let page = visitor.get("/hello").await.props();
     assert_eq!(related(page)[0]["title"], "Secret");
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn the_content_picker_can_be_limited_to_content_types(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    admin
+        .post("/node/add/article", article("Alpha", None))
+        .await;
+    let titles = |reply: Reply| -> Vec<String> {
+        let found: Value = serde_json::from_str(&reply.body).unwrap();
+        found
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["title"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let plain = |url: &str| {
+        let request = Request::get(url).body(Body::empty()).unwrap();
+        admin.send(request)
+    };
+    assert_eq!(
+        titles(plain("/admin/content-search?text=alpha").await),
+        ["Alpha"]
+    );
+    let found = plain("/admin/content-search?text=alpha&types=article,page").await;
+    assert_eq!(titles(found), ["Alpha"]);
+    let found = plain("/admin/content-search?text=alpha&types=page").await;
+    assert!(titles(found).is_empty());
 }

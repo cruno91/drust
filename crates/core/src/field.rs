@@ -34,14 +34,18 @@ pub struct LinkValue {
 /// Whether the text is a real day, written exactly as `2026-12-04`. Because
 /// the format is fixed, dates sort as text.
 pub fn is_date(text: &str) -> bool {
-    Date::parse(text, DATE).is_ok_and(|date| date.format(DATE).is_ok_and(|exact| exact == text))
+    // The year has four digits, without a sign.
+    text.starts_with(|c: char| c.is_ascii_digit())
+        && Date::parse(text, DATE)
+            .is_ok_and(|date| date.format(DATE).is_ok_and(|exact| exact == text))
 }
 
 /// Whether the text is a real moment in UTC, written exactly as
 /// `2026-12-04T10:30:00Z`.
 pub fn is_date_time(text: &str) -> bool {
-    PrimitiveDateTime::parse(text, DATE_TIME)
-        .is_ok_and(|time| time.format(DATE_TIME).is_ok_and(|exact| exact == text))
+    text.starts_with(|c: char| c.is_ascii_digit())
+        && PrimitiveDateTime::parse(text, DATE_TIME)
+            .is_ok_and(|time| time.format(DATE_TIME).is_ok_and(|exact| exact == text))
 }
 
 /// Whether the address leads to a page, and cannot run code.

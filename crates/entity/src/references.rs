@@ -35,6 +35,16 @@ impl References {
     }
 }
 
+impl References {
+    /// Whether the value refers to content that exists, but of a type that the
+    /// field does not allow.
+    pub(crate) fn is_wrong_type(&self, field: &FieldDefinition, value: &FieldValue) -> bool {
+        field.field_type == CONTENT
+            && matches!(value, FieldValue::Ref(id) if self.nodes.iter().any(|(node, _)| node == id))
+            && !self.allow(field, value)
+    }
+}
+
 impl Content {
     pub(crate) async fn references(&self, fields: &Fields) -> Result<References> {
         let ids: Vec<_> = referenced_ids(fields).iter().map(|id| id.0).collect();

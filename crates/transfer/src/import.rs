@@ -271,18 +271,10 @@ async fn apply(
         problems.extend(errors.into_values().map(|error| format!("{name}: {error}")));
     };
     let before = content.types().await?;
-    // What the site will have: the imported types, and the others it keeps.
-    let mut all_types = types.clone();
-    all_types.extend(
-        before
-            .iter()
-            .filter(|old| !types.iter().any(|new| new.id == old.id))
-            .cloned(),
-    );
     for content_type in &types {
         let old = before.iter().find(|old| old.id == content_type.id);
         let result = content_type
-            .check(&content.field_types, &vocabularies, &all_types)
+            .check(&content.field_types, &vocabularies, &types)
             .and_then(|()| old.map_or(Ok(()), |old| old.check_change(content_type)));
         match result {
             Ok(()) => {}

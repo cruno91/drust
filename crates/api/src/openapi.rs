@@ -95,7 +95,11 @@ fn field_schema(field: &FieldDefinition) -> Value {
             "rich_text" => format!("{} (HTML)", field.label),
             "term" => format!("{} (ID of a term)", field.label),
             "media" => format!("{} (ID of a file)", field.label),
-            "content" => format!("{} (ID of other content)", field.label),
+            "content" => format!(
+                "{} (ID of other content). It includes the IDs of content that the caller \
+                cannot see, so that sending the content back keeps them.",
+                field.label
+            ),
             "date" => format!("{} (a day, like 2026-12-04)", field.label),
             "date_time" => format!("{} (UTC, like 2026-12-04T10:30:00Z)", field.label),
             _ => field.label.clone(),

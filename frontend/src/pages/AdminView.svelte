@@ -194,6 +194,9 @@
         <option value={`field:${field.name}`}>{field.label}</option>
       {/each}
     </select>
+    {#if type?.fields.find(({ name }) => form.sortBy === `field:${name}`)?.field_type === 'list'}
+      <span class="muted">A list is sorted by the keys of its options, not by their labels.</span>
+    {/if}
   </Field>
   <label class="check">
     <input type="checkbox" bind:checked={form.descending} /> Newest, last or largest first

@@ -8,7 +8,11 @@
     timeStyle: 'short',
     timeZone: 'UTC',
   });
-  const local = new Intl.DateTimeFormat('en', { dateStyle: 'long', timeStyle: 'short' });
+  const local = new Intl.DateTimeFormat('en', {
+    dateStyle: 'long',
+    timeStyle: 'short',
+    timeZoneName: 'short',
+  });
   const date = $derived(new Date(value));
   const valid = $derived(!Number.isNaN(date.getTime()));
   // The server cannot know the viewer's time zone, so it writes UTC and the browser

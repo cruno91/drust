@@ -1,7 +1,12 @@
 #![allow(clippy::unwrap_used)]
 
+use rustpal_auth::{
+    Account, AccountPermissions, PermissionId, PermissionRegistry, Role, RoleId, Roles, UserId,
+};
 use rustpal_core::{EntityId, FieldValue, LinkValue};
-use rustpal_entity::{Content, ContentType, Error, FieldDefinition, ListOption, Node};
+use rustpal_entity::{
+    Content, ContentType, Error, FieldDefinition, ListOption, Node, State, permissions,
+};
 use sqlx::PgPool;
 
 fn field(name: &str, field_type: &str) -> FieldDefinition {
@@ -275,4 +280,127 @@ fn stored_types_without_the_new_settings_still_load() {
     assert!(field.options.is_empty() && field.content_types.is_empty());
     let json = serde_json::to_string(&field).unwrap();
     assert!(!json.contains("options") && !json.contains("content_types"));
+}
+
+fn errors_of(result: Result<EntityId, Error>) -> std::collections::BTreeMap<String, String> {
+    let Err(Error::Invalid(errors)) = result else {
+        panic!("should have been refused");
+    };
+    errors
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_reference_of_the_wrong_type_says_which_types_are_allowed(db: PgPool) {
+    let content = content(&db).await;
+    let page = content.save(titled("page", "A page"), None).await.unwrap();
+    let errors = errors_of(
+        content
+            .save(node_with("related", FieldValue::Ref(page)), None)
+            .await,
+    );
+    assert_eq!(errors["fields.related"], "Choose content of type Event.");
+    // Something that does not exist is another matter.
+    let errors = errors_of(
+        content
+            .save(node_with("any", FieldValue::Ref(EntityId(987_654))), None)
+            .await,
+    );
+    assert!(errors["fields.any"].contains("no longer exists"));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn searching_can_be_limited_to_content_types(db: PgPool) {
+    let content = content(&db).await;
+    content
+        .save(titled("page", "Alpha page"), None)
+        .await
+        .unwrap();
+    content
+        .save(titled("event", "Alpha event"), None)
+        .await
+        .unwrap();
+    let titles = |types: &[&str]| {
+        let types: Vec<String> = types.iter().map(|id| (*id).to_owned()).collect();
+        let content = &content;
+        async move {
+            let found = content.search("alpha", &types, 10).await.unwrap();
+            found.into_iter().map(|node| node.title).collect::<Vec<_>>()
+        }
+    };
+    assert_eq!(titles(&[]).await.len(), 2);
+    assert_eq!(titles(&["event"]).await, ["Alpha event"]);
+    assert_eq!(titles(&["page", "event"]).await.len(), 2);
+    assert!(titles(&["missing"]).await.is_empty());
+}
+
+fn account(user: UserId, granted: &[&'static str]) -> (Account, AccountPermissions) {
+    let mut defined = PermissionRegistry::default();
+    for permission in permissions(&[event(), page()], &[]) {
+        defined.register(permission).unwrap();
+    }
+    let mut roles = Roles::default();
+    let id = RoleId::new("tester").unwrap();
+    roles.add(Role::new(id.clone(), "Tester")).unwrap();
+    for permission in granted {
+        roles
+            .grant(&id, &PermissionId::new(permission), &defined)
+            .unwrap();
+    }
+    let account = Account::user(user, [id]);
+    let permissions = roles.permissions_for(&account);
+    (account, permissions)
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn people_cannot_add_references_to_content_they_cannot_view(db: PgPool) {
+    let content = content(&db).await;
+    let mut hidden = titled("page", "Hidden");
+    hidden.state = State::Draft;
+    let hidden = content.save(hidden, None).await.unwrap();
+    let mut shown = titled("page", "Shown");
+    shown.state = State::Published;
+    let shown = content.save(shown, None).await.unwrap();
+    let user = rustpal_auth::User::create(&db, "ada", "correct horse", &[])
+        .await
+        .unwrap();
+    let (me, mine) = account(
+        user,
+        &[
+            "access content",
+            "create event content",
+            "edit any event content",
+        ],
+    );
+
+    // A new reference to hidden content, or to nothing, is refused the same way.
+    for target in [hidden, EntityId(987_654)] {
+        let node = node_with("any", FieldValue::Ref(target));
+        let errors = errors_of(content.save_as(node, &me, &mine, "").await);
+        assert_eq!(errors["fields.any"], "Choose content that you can view.");
+    }
+    let node = node_with("any", FieldValue::Ref(shown));
+    content.save_as(node, &me, &mine, "").await.unwrap();
+
+    // Someone else added a reference to hidden content. Saving keeps it.
+    let id = content
+        .save(node_with("any", FieldValue::Ref(hidden)), None)
+        .await
+        .unwrap();
+    let mut node = content.load(id).await.unwrap().unwrap();
+    node.title = "Renamed".into();
+    content.save_as(node, &me, &mine, "").await.unwrap();
+    let saved = content.load(id).await.unwrap().unwrap();
+    assert_eq!(saved.fields["any"], [FieldValue::Ref(hidden)]);
+
+    // Adding another hidden one to the same field is still refused.
+    let mut node = saved;
+    node.fields
+        .get_mut("any")
+        .unwrap()
+        .push(FieldValue::Ref(EntityId(987_654)));
+    let mut multiple = event();
+    multiple.fields[7].multiple = true;
+    content.update_type(&event(), &multiple).await.unwrap();
+    let errors = errors_of(content.save_as(node, &me, &mine, "").await);
+    assert!(errors.contains_key("fields.any"));
 }

@@ -65,7 +65,12 @@
       {:else if item.type === 'text'}
         <input type="text" aria-label={field.label} bind:value={item.value} />
       {:else if item.type === 'ref' && field.widget === 'ContentSelect'}
-        <ContentPicker known={content} bind:value={item.value} />
+        <ContentPicker
+          label={`Search ${field.label.toLowerCase()}`}
+          types={field.contentTypes}
+          known={content}
+          bind:value={item.value}
+        />
       {:else if item.type === 'ref' && field.widget === 'MediaSelect'}
         <MediaInput label={field.label} {media} bind:value={item.value} />
       {:else if item.type === 'ref'}

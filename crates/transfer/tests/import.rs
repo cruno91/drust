@@ -306,3 +306,21 @@ async fn lists_and_content_references_are_checked_on_import(db: PgPool) {
     assert_eq!(event.fields[0].options.len(), 1);
     assert_eq!(event.fields[1].content_types, ["event", "page"]);
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn limits_cannot_name_a_type_that_the_same_import_deletes(db: PgPool) {
+    let site = Site::new(db).await;
+    let mut items = site.items().await;
+    let kind = json!({ "id": "article", "label": "Article", "moderated": false, "fields": [
+        { "name": "related", "label": "Related", "field_type": "content",
+          "content_types": ["page"] },
+    ] });
+    items.insert("content_type.article".into(), kind);
+    // `page` is in the files, so this is fine.
+    assert!(site.check(&items).await.problems.is_empty());
+    // Without `page` in the files, the import deletes it.
+    items.remove("content_type.page");
+    let report = site.check(&items).await;
+    assert_eq!(report.problems.len(), 1, "{:?}", report.problems);
+    assert!(report.problems[0].contains("Choose content types that exist."));
+}
