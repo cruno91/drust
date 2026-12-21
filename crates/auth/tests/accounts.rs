@@ -249,37 +249,72 @@ async fn reset_requests_only_start_for_active_accounts_and_are_limited(db: PgPoo
     assert!(matches!(result, Err(Error::TooManyAttempts)));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
-async fn verifying_activates_or_waits_for_approval(db: PgPool) {
-    for (approval, name) in [(false, "ada"), (true, "bob")] {
-        let id = User::create_with(
-            &db,
-            NewUser {
-                name,
-                email: Some(&format!("{name}@example.com")),
-                password: PASSWORD,
-                roles: &[],
-                active: false,
-                unverified: true,
-            },
-        )
+async fn register(db: &PgPool, name: &str, email: &str) -> rustpal_auth::UserId {
+    User::create_with(
+        db,
+        NewUser {
+            name,
+            email: Some(email),
+            password: &User::unusable_password(),
+            roles: &[],
+            active: false,
+            unverified: true,
+        },
+    )
+    .await
+    .unwrap()
+}
+
+/// Registers, follows the link and chooses a password.
+async fn confirmed(db: &PgPool, name: &str, approval: bool) -> rustpal_auth::UserId {
+    let id = register(db, name, &format!("{name}@example.com")).await;
+    let token = AccountLink::create(db, id, Purpose::Verify).await.unwrap();
+    let choose = User::verify(db, &token).await.unwrap().unwrap();
+    let id = AccountLink::redeem(db, &choose, Purpose::Reset)
         .await
+        .unwrap()
         .unwrap();
+    User::reset_password(db, id, PASSWORD).await.unwrap();
+    User::finish_signup(db, id, approval).await.unwrap();
+    id
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn confirming_leads_to_choosing_a_password_before_the_account_works(db: PgPool) {
+    for (approval, name) in [(false, "ada"), (true, "bob")] {
+        let id = register(&db, name, &format!("{name}@example.com")).await;
+        let token = AccountLink::create(&db, id, Purpose::Verify).await.unwrap();
+        let choose = User::verify(&db, &token).await.unwrap().unwrap();
+        assert!(
+            User::verify(&db, &token).await.unwrap().is_none(),
+            "used up"
+        );
         assert!(
             User::log_in(&db, name, PASSWORD, HOME)
                 .await
                 .unwrap()
-                .is_none()
+                .is_none(),
+            "no password yet"
         );
+        let (owner, signing_up) = User::link_owner(&db, &choose, Purpose::Reset)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!((owner.as_str(), signing_up), (name, true));
 
-        let token = AccountLink::create(&db, id, Purpose::Verify).await.unwrap();
-        let result = User::verify(&db, &token, approval).await.unwrap();
+        AccountLink::redeem(&db, &choose, Purpose::Reset)
+            .await
+            .unwrap();
+        User::reset_password(&db, id, PASSWORD).await.unwrap();
         let expected = if approval {
             Verified::AwaitingApproval
         } else {
             Verified::Active
         };
-        assert_eq!(result, expected);
+        assert_eq!(
+            User::finish_signup(&db, id, approval).await.unwrap(),
+            Some(expected)
+        );
         assert_eq!(
             User::log_in(&db, name, PASSWORD, HOME)
                 .await
@@ -287,10 +322,7 @@ async fn verifying_activates_or_waits_for_approval(db: PgPool) {
                 .is_some(),
             !approval
         );
-        assert_eq!(
-            User::verify(&db, &token, approval).await.unwrap(),
-            Verified::Invalid
-        );
+        assert_eq!(User::finish_signup(&db, id, approval).await.unwrap(), None);
     }
     let waiting: Vec<_> = User::list(&db)
         .await
@@ -303,14 +335,67 @@ async fn verifying_activates_or_waits_for_approval(db: PgPool) {
 }
 
 #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn registering_again_replaces_an_account_that_was_never_confirmed(db: PgPool) {
+    let first = register(&db, "mallory", "vic@example.com").await;
+    let token = AccountLink::create(&db, first, Purpose::Verify)
+        .await
+        .unwrap();
+    let second = register(&db, "vic", "VIC@example.com").await;
+    assert_ne!(first, second);
+    let names: Vec<_> = User::list(&db)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|u| u.name)
+        .collect();
+    assert_eq!(names, ["vic"]);
+    assert!(User::verify(&db, &token).await.unwrap().is_none());
+
+    // A confirmed account is never replaced.
+    let ada = confirmed(&db, "ada", false).await;
+    let again = User::create_with(
+        &db,
+        NewUser {
+            name: "other",
+            email: Some("ada@example.com"),
+            password: &User::unusable_password(),
+            roles: &[],
+            active: false,
+            unverified: true,
+        },
+    )
+    .await;
+    assert!(matches!(again, Err(Error::EmailTaken(_))));
+    assert!(User::list(&db).await.unwrap().iter().any(|u| u.id == ada));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn an_unconfirmed_account_does_not_keep_its_address_from_a_member(db: PgPool) {
+    register(&db, "mallory", "bob@example.com").await;
+    let bob = user_with_email(&db, "bob", "old@example.com").await;
+    let change = User::start_email_change(&db, bob, PASSWORD, "bob@example.com")
+        .await
+        .unwrap();
+    let rustpal_auth::EmailChange::Link { token, .. } = change else {
+        panic!("{change:?}");
+    };
+    let (_, new) = User::confirm_email(&db, &token).await.unwrap().unwrap();
+    assert_eq!(new, "bob@example.com");
+    let names: Vec<_> = User::list(&db)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|u| u.name)
+        .collect();
+    assert_eq!(names, ["bob"]);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
 async fn a_blocked_person_is_not_activated_by_an_old_link(db: PgPool) {
     let id = user_with_email(&db, "ada", "ada@example.com").await;
     let token = AccountLink::create(&db, id, Purpose::Verify).await.unwrap();
     User::set_active(&db, id, false).await.unwrap();
-    assert_eq!(
-        User::verify(&db, &token, false).await.unwrap(),
-        Verified::Invalid
-    );
+    assert_eq!(User::verify(&db, &token).await.unwrap(), None);
     assert!(
         User::log_in(&db, "ada", PASSWORD, HOME)
             .await
@@ -321,24 +406,7 @@ async fn a_blocked_person_is_not_activated_by_an_old_link(db: PgPool) {
 
 #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
 async fn blocking_a_waiting_account_rejects_it(db: PgPool) {
-    let id = User::create_with(
-        &db,
-        NewUser {
-            name: "eve",
-            email: Some("eve@example.com"),
-            password: PASSWORD,
-            roles: &[],
-            active: false,
-            unverified: true,
-        },
-    )
-    .await
-    .unwrap();
-    let token = AccountLink::create(&db, id, Purpose::Verify).await.unwrap();
-    assert_eq!(
-        User::verify(&db, &token, true).await.unwrap(),
-        Verified::AwaitingApproval
-    );
+    let id = confirmed(&db, "eve", true).await;
     assert!(User::list(&db).await.unwrap()[0].awaiting_approval);
     User::set_active(&db, id, false).await.unwrap();
     assert!(
@@ -352,19 +420,7 @@ async fn blocking_a_waiting_account_rejects_it(db: PgPool) {
 
 #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
 async fn blocking_an_unconfirmed_account_cancels_its_link(db: PgPool) {
-    let id = User::create_with(
-        &db,
-        NewUser {
-            name: "eve",
-            email: Some("eve@example.com"),
-            password: PASSWORD,
-            roles: &[],
-            active: false,
-            unverified: true,
-        },
-    )
-    .await
-    .unwrap();
+    let id = register(&db, "eve", "eve@example.com").await;
     let token = AccountLink::create(&db, id, Purpose::Verify).await.unwrap();
     User::set_active(&db, id, false).await.unwrap();
     assert!(
@@ -372,10 +428,7 @@ async fn blocking_an_unconfirmed_account_cancels_its_link(db: PgPool) {
             .await
             .unwrap()
     );
-    assert_eq!(
-        User::verify(&db, &token, false).await.unwrap(),
-        Verified::Invalid
-    );
+    assert_eq!(User::verify(&db, &token).await.unwrap(), None);
     assert!(
         User::log_in(&db, "eve", PASSWORD, HOME)
             .await
@@ -466,4 +519,54 @@ async fn an_address_that_is_someones_name_is_refused(db: PgPool) {
         User::set_email(&db, ada, Some("X@example.com")).await,
         Err(Error::EmailTaken(_))
     ));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_pending_email_change_does_not_survive_a_reset_or_a_new_password(db: PgPool) {
+    for reset in [true, false] {
+        let name = if reset { "ada" } else { "bob" };
+        let id = user_with_email(&db, name, &format!("{name}@example.com")).await;
+        let session = User::log_in(&db, name, PASSWORD, HOME)
+            .await
+            .unwrap()
+            .unwrap();
+        let change = User::start_email_change(&db, id, PASSWORD, "thief@example.com")
+            .await
+            .unwrap();
+        let rustpal_auth::EmailChange::Link { token, .. } = change else {
+            panic!("{change:?}");
+        };
+        if reset {
+            User::reset_password(&db, id, "a new password")
+                .await
+                .unwrap();
+        } else {
+            User::change_password(&db, id, PASSWORD, "a new password", &session)
+                .await
+                .unwrap();
+        }
+        assert!(User::confirm_email(&db, &token).await.unwrap().is_none());
+        assert_eq!(
+            User::profile(&db, id).await.unwrap().0.as_deref(),
+            Some(format!("{name}@example.com").as_str())
+        );
+    }
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_blocked_account_does_not_change_its_address(db: PgPool) {
+    let id = user_with_email(&db, "ada", "ada@example.com").await;
+    let change = User::start_email_change(&db, id, PASSWORD, "new@example.com")
+        .await
+        .unwrap();
+    let rustpal_auth::EmailChange::Link { token, .. } = change else {
+        panic!("{change:?}");
+    };
+    // A link made after the block, which blocking cannot have deleted.
+    User::set_active(&db, id, false).await.unwrap();
+    let late = AccountLink::create_with(&db, id, Purpose::Email, Some("new@example.com"))
+        .await
+        .unwrap();
+    assert!(User::confirm_email(&db, &token).await.unwrap().is_none());
+    assert!(User::confirm_email(&db, &late).await.unwrap().is_none());
 }

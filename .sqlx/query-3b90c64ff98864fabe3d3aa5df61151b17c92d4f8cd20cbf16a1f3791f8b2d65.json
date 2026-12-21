@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM users WHERE lower(email) = lower($1) AND signup = 'unverified'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3b90c64ff98864fabe3d3aa5df61151b17c92d4f8cd20cbf16a1f3791f8b2d65"
+}

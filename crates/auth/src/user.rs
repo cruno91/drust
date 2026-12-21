@@ -96,6 +96,9 @@ impl User {
         let signup = user.unverified.then_some("unverified");
 
         let mut tx = db.begin().await?;
+        if let Some(email) = &email {
+            release_unconfirmed(&mut tx, email).await?;
+        }
         let id = sqlx::query_scalar!(
             "INSERT INTO users (name, email, password_hash, active, signup)
             VALUES ($1, $2, $3, $4, $5) RETURNING id",
@@ -234,7 +237,7 @@ impl User {
         .await?;
         if !active {
             sqlx::query!(
-                "DELETE FROM account_links WHERE user_id = $1 AND purpose = 'verify'",
+                "DELETE FROM account_links WHERE user_id = $1 AND purpose IN ('verify', 'email')",
                 id.0
             )
             .execute(&mut *tx)
@@ -266,6 +269,9 @@ impl User {
         {
             return Err(Error::EmailTaken(email.clone()));
         }
+        if let Some(email) = &email {
+            release_unconfirmed(&mut tx, email).await?;
+        }
         sqlx::query!("UPDATE users SET email = $2 WHERE id = $1", id.0, email)
             .execute(&mut *tx)
             .await
@@ -295,8 +301,10 @@ impl User {
         };
         let mut conn = db.acquire().await?;
         let taken = sqlx::query_scalar!(
-            r#"SELECT EXISTS (SELECT 1 FROM users WHERE lower(email) = lower($1) AND id <> $2)
-            AS "taken!""#,
+            r#"SELECT EXISTS (
+                SELECT 1 FROM users
+                WHERE lower(email) = lower($1) AND id <> $2 AND signup IS DISTINCT FROM 'unverified'
+            ) AS "taken!""#,
             email,
             id.0
         )
@@ -337,9 +345,17 @@ impl User {
             return Ok(None);
         };
         let mut tx = db.begin().await?;
-        let old = sqlx::query_scalar!("SELECT email FROM users WHERE id = $1 FOR UPDATE", id.0)
-            .fetch_one(&mut *tx)
-            .await?;
+        let account = sqlx::query!(
+            "SELECT email, active FROM users WHERE id = $1 FOR UPDATE",
+            id.0
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        if !account.active {
+            return Ok(None);
+        }
+        let old = account.email;
+        release_unconfirmed(&mut tx, &email).await?;
         if name_exists(&mut tx, &email).await? {
             return Ok(None);
         }
@@ -360,23 +376,6 @@ impl User {
         forget_links(&mut tx, id, &["reset", "verify", "email"]).await?;
         tx.commit().await?;
         Ok(Some((old, email)))
-    }
-
-    /// If an account with this address has not been confirmed yet, makes a new
-    /// link for it and returns the link's token.
-    pub async fn resend_verification(db: &PgPool, email: &str) -> Result<Option<String>> {
-        let id = sqlx::query_scalar!(
-            "SELECT id FROM users WHERE lower(email) = lower($1) AND signup = 'unverified'",
-            email.trim()
-        )
-        .fetch_optional(db)
-        .await?;
-        match id {
-            Some(id) => Ok(Some(
-                AccountLink::create(db, UserId(id), Purpose::Verify).await?,
-            )),
-            None => Ok(None),
-        }
     }
 
     pub async fn set_fields(db: &PgPool, id: UserId, fields: &serde_json::Value) -> Result<()> {
@@ -420,7 +419,7 @@ impl User {
         )
         .execute(&mut *tx)
         .await?;
-        forget_links(&mut tx, id, &["reset"]).await?;
+        forget_links(&mut tx, id, &["reset", "email", "verify"]).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -449,26 +448,24 @@ impl User {
         sqlx::query!("DELETE FROM api_token WHERE user_id = $1", id.0)
             .execute(&mut *tx)
             .await?;
-        forget_links(&mut tx, id, &["reset"]).await?;
+        forget_links(&mut tx, id, &["reset", "email", "verify"]).await?;
         tx.commit().await?;
         Ok(())
     }
 
-    /// Starts a password reset for the account with this email address, if
-    /// there is an active one. Returns where to send the link and the link's
-    /// token. Counts against the limit for `address` whether or not the account
-    /// exists, and the count is never cleared, so that this cannot be used to
-    /// flood someone with email.
-    pub async fn start_reset(
-        db: &PgPool,
-        email: &str,
-        address: IpAddr,
-    ) -> Result<Option<(String, String)>> {
-        let email = email.trim();
-        login_limit::start(db, &format!("reset:{email}"), address).await?;
+    /// Counts a request for a reset link against the limit for `address`,
+    /// whether or not the address has an account. The count is never cleared,
+    /// so that this cannot be used to flood someone with email.
+    pub async fn limit_reset(db: &PgPool, email: &str, address: IpAddr) -> Result<()> {
+        login_limit::start(db, &format!("reset:{}", email.trim()), address).await
+    }
+
+    /// Makes a reset link for the account with this email address, if there is
+    /// an active one. Returns where to send it and the link's token.
+    pub async fn reset_link(db: &PgPool, email: &str) -> Result<Option<(String, String)>> {
         let user = sqlx::query!(
             "SELECT id, email AS \"email!\" FROM users WHERE lower(email) = lower($1) AND active",
-            email
+            email.trim()
         )
         .fetch_optional(db)
         .await?;
@@ -479,12 +476,44 @@ impl User {
         Ok(Some((user.email, token)))
     }
 
-    /// What happens when someone follows the link in their verification email.
-    /// With `approval`, the account then waits for an administrator.
-    pub async fn verify(db: &PgPool, token: &str, approval: bool) -> Result<Verified> {
+    /// `limit_reset` and then `reset_link`.
+    pub async fn start_reset(
+        db: &PgPool,
+        email: &str,
+        address: IpAddr,
+    ) -> Result<Option<(String, String)>> {
+        Self::limit_reset(db, email, address).await?;
+        Self::reset_link(db, email).await
+    }
+
+    /// Uses up a verification link, which proves that whoever has it can read
+    /// the mailbox, and returns a link for choosing the password. The person who
+    /// registered did not choose one, because whoever fills in a form can be
+    /// someone else than the owner of the address.
+    pub async fn verify(db: &PgPool, token: &str) -> Result<Option<String>> {
         let Some(id) = AccountLink::redeem(db, token, Purpose::Verify).await? else {
-            return Ok(Verified::Invalid);
+            return Ok(None);
         };
+        let waiting = sqlx::query_scalar!(
+            r#"SELECT signup = 'unverified' AS "waiting" FROM users WHERE id = $1"#,
+            id.0
+        )
+        .fetch_one(db)
+        .await?;
+        if waiting != Some(true) {
+            return Ok(None);
+        }
+        Ok(Some(AccountLink::create(db, id, Purpose::Reset).await?))
+    }
+
+    /// Called after a password was chosen. For someone who is registering, the
+    /// account then becomes usable, or waits for an administrator with
+    /// `approval`. `None` for everyone else.
+    pub async fn finish_signup(
+        db: &PgPool,
+        id: UserId,
+        approval: bool,
+    ) -> Result<Option<Verified>> {
         let signup = approval.then_some("pending");
         let done = sqlx::query!(
             "UPDATE users SET active = $2, signup = $3 WHERE id = $1 AND signup = 'unverified'",
@@ -495,10 +524,35 @@ impl User {
         .execute(db)
         .await?;
         Ok(match (done.rows_affected(), approval) {
-            (0, _) => Verified::Invalid,
-            (_, true) => Verified::AwaitingApproval,
-            (_, false) => Verified::Active,
+            (0, _) => None,
+            (_, true) => Some(Verified::AwaitingApproval),
+            (_, false) => Some(Verified::Active),
         })
+    }
+
+    /// The name of the account a link belongs to, and whether it is still being
+    /// registered, without using the link up.
+    pub async fn link_owner(
+        db: &PgPool,
+        token: &str,
+        purpose: Purpose,
+    ) -> Result<Option<(String, bool)>> {
+        let row = sqlx::query!(
+            r#"SELECT name, coalesce(signup = 'unverified', false) AS "signing_up!"
+            FROM account_links JOIN users ON users.id = user_id
+            WHERE token_hash = $1 AND purpose = $2 AND expires_at > now()"#,
+            hash_token(token),
+            purpose.name()
+        )
+        .fetch_optional(db)
+        .await?;
+        Ok(row.map(|row| (row.name, row.signing_up)))
+    }
+
+    /// A password that nobody knows, for accounts whose owner has not chosen
+    /// one yet.
+    pub fn unusable_password() -> String {
+        new_token()
     }
 
     pub async fn set_roles(db: &PgPool, id: UserId, roles: &[RoleId]) -> Result<()> {
@@ -529,6 +583,18 @@ async fn forget_links(db: &mut PgConnection, user: UserId, purposes: &[&str]) ->
         "DELETE FROM account_links WHERE user_id = $1 AND purpose = ANY($2)",
         user.0,
         &purposes
+    )
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Frees an address that only an account which was never confirmed holds. Its
+/// owner chose nothing yet, and whoever registered it may not own the address.
+async fn release_unconfirmed(db: &mut PgConnection, email: &str) -> Result<()> {
+    sqlx::query!(
+        "DELETE FROM users WHERE lower(email) = lower($1) AND signup = 'unverified'",
+        email
     )
     .execute(db)
     .await?;

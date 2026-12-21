@@ -178,30 +178,24 @@ impl Mailer {
 }
 
 /// Refuses to send a password over a connection that is not encrypted, unless
-/// it stays on this computer.
+/// it stays on this computer. Reads the URL the way lettre does.
 fn check_tls(url: &str) -> Result<()> {
-    let Some((scheme, rest)) = url.split_once("://") else {
+    let Ok(url) = url::Url::parse(url) else {
+        // Building the transport reports what is wrong with it.
         return Ok(());
     };
-    if scheme.eq_ignore_ascii_case("smtps") {
+    if url.scheme() == "smtps" || url.password().is_none() {
         return Ok(());
     }
-    let (authority, query) = match rest.split_once('?') {
-        Some((before, query)) => (before, query),
-        None => (rest, ""),
-    };
-    let authority = authority.split('/').next().unwrap_or_default();
-    let Some((login, host)) = authority.rsplit_once('@') else {
-        return Ok(());
-    };
-    let has_password = login.contains(':');
-    let host = host.rsplit_once(':').map_or(host, |(host, _)| host);
-    let local = matches!(host, "localhost" | "127.0.0.1" | "[::1]");
-    let encrypted = query.split('&').any(|part| part == "tls=required");
-    if has_password && !encrypted && !local {
-        return Err(Error::Insecure);
+    let encrypted = url
+        .query_pairs()
+        .any(|(name, value)| name == "tls" && matches!(&*value, "required" | "wrapper"));
+    let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    if encrypted || local {
+        Ok(())
+    } else {
+        Err(Error::Insecure)
     }
-    Ok(())
 }
 
 fn mailbox(address: &str) -> Result<Mailbox> {
@@ -292,6 +286,7 @@ mod tests {
             "smtp://user:pass@mail.example.com:587",
             "smtp://user:pass@mail.example.com:587?tls=opportunistic",
             "smtp://user:pass@mail.example.com/?tls=required@x",
+            "smtp://user:pass@mail.example.com#?tls=required",
         ] {
             assert!(
                 matches!(Mailer::smtp(url, from), Err(Error::Insecure)),

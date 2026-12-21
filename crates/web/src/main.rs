@@ -157,7 +157,11 @@ async fn serve(db: sqlx::PgPool) -> anyhow::Result<()> {
     tracing::info!("listening on http://{address}");
 
     let (stop_work, work_stopped) = tokio::sync::watch::channel(false);
-    let work = tokio::spawn(rustpal_system::System::new(db).run(work_stopped));
+    let mut system = rustpal_system::System::new(db.clone());
+    for task in rustpal_web::account_tasks(&db) {
+        system.add_task(task);
+    }
+    let work = tokio::spawn(system.run(work_stopped));
     let result = axum::serve(listener, router)
         .with_graceful_shutdown(async { drop(tokio::signal::ctrl_c().await) })
         .await;

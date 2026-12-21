@@ -1,6 +1,7 @@
 //! The website: HTTP routes, and the data behind each Svelte page.
 
 mod account;
+mod account_tasks;
 mod accounts;
 mod admin;
 mod assets;
@@ -36,6 +37,7 @@ use rustpal_views::Views;
 use sqlx::PgPool;
 use tower_http::{services::ServeDir, trace::TraceLayer};
 
+pub use account_tasks::account_tasks;
 pub use assets::Assets;
 pub use error::{Error, Result};
 pub use renderer::Renderer;

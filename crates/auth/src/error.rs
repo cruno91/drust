@@ -18,7 +18,7 @@ pub enum Error {
     BuiltInRole(RoleId),
     #[error("role `{0}` is an administrator and always has every permission")]
     AdministratorRole(RoleId),
-    #[error("the name `{0}` is already taken")]
+    #[error("This name is already taken.")]
     NameTaken(String),
     #[error("This email address is already used.")]
     EmailTaken(String),
@@ -28,9 +28,9 @@ pub enum Error {
     InvalidName,
     #[error("The current password is not correct.")]
     WrongPassword,
-    #[error("enter a name")]
+    #[error("Enter a name.")]
     EmptyName,
-    #[error("use at least {0} characters for the password")]
+    #[error("Use at least {0} characters for the password.")]
     ShortPassword(usize),
     #[error("choose how long the token works")]
     TokenLifetime,

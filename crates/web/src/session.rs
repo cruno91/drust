@@ -110,6 +110,6 @@ pub(crate) async fn log_out(State(app): State<App>, headers: HeaderMap) -> Resul
 }
 
 /// The name as an audit event stores it. Anyone can submit a name, so it is cut.
-fn audit_name(name: &str) -> String {
+pub(crate) fn audit_name(name: &str) -> String {
     name.chars().take(100).collect()
 }

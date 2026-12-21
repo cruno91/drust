@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM users\n            WHERE signup = 'unverified' AND created_at < now() - $1 * interval '1 day'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "cee3057ad8c159b7e82e110705713f267c8554aa7979534f99ffdb0bdedd5b44"
+}

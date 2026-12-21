@@ -15,7 +15,7 @@ pub enum Purpose {
 }
 
 impl Purpose {
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Reset => "reset",
             Self::Verify => "verify",
@@ -40,8 +40,6 @@ pub enum Verified {
     Active,
     /// An administrator has to approve it first.
     AwaitingApproval,
-    /// The link was wrong, expired or used already.
-    Invalid,
 }
 
 /// A single-use link that is sent by email. Only a hash of its token is

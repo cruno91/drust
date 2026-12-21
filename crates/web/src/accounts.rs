@@ -14,7 +14,11 @@ use rustpal_mail::Message;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{App, Error, Result, session::client_address, visitor::Visitor};
+use crate::{
+    App, Error, Result,
+    session::{audit_name, client_address},
+    visitor::Visitor,
+};
 
 /// What people are told after asking for a reset link. It is the same whether
 /// or not the address belongs to an account.
@@ -38,6 +42,18 @@ impl App {
             to: to.to_owned(),
             subject: subject.to_owned(),
             text,
+        });
+    }
+
+    /// Runs work after the reply was sent. Failures are logged.
+    pub(crate) fn background(
+        self,
+        work: impl std::future::Future<Output = std::result::Result<(), AuthError>> + Send + 'static,
+    ) {
+        tokio::spawn(async move {
+            if let Err(error) = work.await {
+                tracing::error!(?error, "background work failed");
+            }
         });
     }
 
@@ -80,7 +96,6 @@ pub(crate) async fn register_form(
 pub(crate) struct Registering {
     name: String,
     email: String,
-    password: String,
 }
 
 pub(crate) async fn register(
@@ -94,10 +109,13 @@ pub(crate) async fn register(
     let address = client_address(&app, &headers, peer);
     let result = match User::limit(&app.db, "register", address).await {
         Ok(()) => {
+            // Whoever fills in the form may not own the address, so the
+            // password is chosen by whoever opens the link in the email.
+            let password = User::unusable_password();
             let user = NewUser {
                 name: &form.name,
                 email: Some(&form.email),
-                password: &form.password,
+                password: &password,
                 roles: &[],
                 active: false,
                 unverified: true,
@@ -106,53 +124,45 @@ pub(crate) async fn register(
         }
         Err(error) => Err(error),
     };
+    let name = app.site_name(&visitor).await;
     let problem = match result {
         Ok(id) => {
-            let token = AccountLink::create(&app.db, id, Purpose::Verify).await?;
-            let name = app.site_name(&visitor).await;
-            let text = format!(
-                "Hello {},\n\nTo finish creating your account on {name}, open this link within \
-                 24 hours:\n\n{}\n\nIf you did not ask for an account, ignore this message.\n",
-                form.name.trim(),
-                app.link(&format!("/user/verify/{token}"))
+            tracing::info!(target: "audit", user = %audit_name(&form.name), "account registered");
+            // In the background, so that the reply is the same as for an
+            // address that has an account.
+            let (app, to, who) = (
+                app.clone(),
+                form.email.trim().to_owned(),
+                form.name.trim().to_owned(),
             );
-            app.send_mail(
-                form.email.trim(),
-                &format!("Confirm your account on {name}"),
-                text,
-            );
+            app.clone().background(async move {
+                let token = AccountLink::create(&app.db, id, Purpose::Verify).await?;
+                let text = format!(
+                    "Hello {who},\n\nTo finish creating your account on {name}, open this link \
+                     within 24 hours. You will choose your password there.\n\n{}\n\nIf you did \
+                     not ask for an account, ignore this message.\n",
+                    app.link(&format!("/user/verify/{token}"))
+                );
+                app.send_mail(&to, &format!("Confirm your account on {name}"), text);
+                Ok(())
+            });
             None
         }
         // Telling people that an address has an account would help anyone who
         // wants to find out, so the owner is told by email instead.
         Err(AuthError::EmailTaken(email)) => {
-            let name = app.site_name(&visitor).await;
-            // Whoever registered but never confirmed gets a new link, so that
-            // someone else cannot keep their address from them.
-            if let Some(token) = User::resend_verification(&app.db, &email).await? {
-                let text = format!(
-                    "To finish creating your account on {name}, open this link within 24 \
-                     hours:\n\n{}\n\nIf you did not ask for an account, ignore this \
-                     message.\n",
-                    app.link(&format!("/user/verify/{token}"))
-                );
-                app.send_mail(&email, &format!("Confirm your account on {name}"), text);
-            } else {
-                let text = format!(
-                    "Someone tried to create an account on {name} with this email address, \
-                     but it already has one.\n\nIf that was you, you can set a new password \
-                     here:\n\n{}\n",
-                    app.link("/user/password")
-                );
-                app.send_mail(&email, &format!("Your account on {name}"), text);
-            }
+            let text = format!(
+                "Someone tried to create an account on {name} with this email address, but it \
+                 already has one.\n\nIf that was you, you can set a new password here:\n\n{}\n",
+                app.link("/user/password")
+            );
+            app.send_mail(&email, &format!("Your account on {name}"), text);
             None
         }
         Err(error @ (AuthError::NameTaken(_) | AuthError::EmptyName | AuthError::InvalidName)) => {
             Some(("name", error))
         }
         Err(error @ AuthError::InvalidEmail) => Some(("email", error)),
-        Err(error @ AuthError::ShortPassword(_)) => Some(("password", error)),
         Err(error @ AuthError::TooManyAttempts) => Some(("form", error)),
         Err(error) => return Err(error.into()),
     };
@@ -175,13 +185,13 @@ pub(crate) async fn verify_form(
     Extension(visitor): Extension<Visitor>,
     Path(token): Path<String>,
 ) -> Result<Response> {
-    if !AccountLink::check(&app.db, &token, Purpose::Verify).await? {
+    let Some((name, _)) = User::link_owner(&app.db, &token, Purpose::Verify).await? else {
         return Ok(invalid_link(&visitor, "/user/login", "Log in"));
-    }
+    };
     Ok(confirm_page(
         &visitor,
         "Confirm your email address",
-        "Press the button to finish creating your account.",
+        &format!("Press the button to confirm the account {name}. Then you choose its password."),
         "Confirm my address",
     ))
 }
@@ -204,27 +214,20 @@ pub(crate) async fn verify(
     Extension(visitor): Extension<Visitor>,
     Path(token): Path<String>,
 ) -> Result<Response> {
-    let approval = match open_registration(&app).await {
-        Ok(mode) => mode == Registration::VisitorsWithApproval,
-        // Registration was closed after people signed up. Their accounts are
-        // not activated by it.
-        Err(Error::NotFound) => return Ok(invalid_link(&visitor, "/user/login", "Log in")),
-        Err(error) => return Err(error),
-    };
-    Ok(match User::verify(&app.db, &token, approval).await? {
-        Verified::Active => notice(
-            &visitor,
-            "Your account is ready",
-            "Thank you for confirming your address. You can log in now.",
-            Some(("/user/login", "Log in")),
-        ),
-        Verified::AwaitingApproval => notice(
-            &visitor,
-            "Thank you",
-            "Your address is confirmed. An administrator will approve your account soon.",
-            None,
-        ),
-        Verified::Invalid => invalid_link(&visitor, "/user/login", "Log in"),
+    // Registration may have been closed after people signed up. Their accounts
+    // are not activated by it.
+    if open_registration(&app).await.is_err() {
+        return Ok(invalid_link(&visitor, "/user/login", "Log in"));
+    }
+    let name = User::link_owner(&app.db, &token, Purpose::Verify)
+        .await?
+        .map(|(name, _)| name);
+    Ok(match User::verify(&app.db, &token).await? {
+        Some(choose) => {
+            tracing::info!(target: "audit", user = name.as_deref(), "email address confirmed");
+            Redirect::to(&format!("/user/reset/{choose}")).into_response()
+        }
+        None => invalid_link(&visitor, "/user/login", "Log in"),
     })
 }
 
@@ -252,6 +255,7 @@ pub(crate) async fn email_confirm(
     let Some((old, new)) = User::confirm_email(&app.db, &token).await? else {
         return Ok(invalid_link(&visitor, "/user/login", "Log in"));
     };
+    tracing::info!(target: "audit", "email address changed");
     if let Some(old) = old {
         let name = &visitor.site.name;
         let text = format!(
@@ -299,25 +303,32 @@ pub(crate) async fn reset_request(
     Json(form): Json<ResetRequest>,
 ) -> Result<Response> {
     let address = client_address(&app, &headers, peer);
-    match User::start_reset(&app.db, &form.email, address).await {
-        Ok(Some((to, token))) => {
-            let name = app.site_name(&visitor).await;
-            let text = format!(
-                "Someone asked to reset the password of your account on {name}. To choose a new \
-                 one, open this link within an hour:\n\n{}\n\nChoosing a new password also logs you out \
-                 everywhere and deletes your access tokens. If it was not you, ignore this \
-                 message. Your password stays as it is.\n",
-                app.link(&format!("/user/reset/{token}"))
-            );
-            app.send_mail(&to, &format!("Reset your password on {name}"), text);
-        }
-        Ok(None) => {}
+    match User::limit_reset(&app.db, &form.email, address).await {
+        Ok(()) => {}
         Err(error @ AuthError::TooManyAttempts) => {
             let errors = errors("email", error.to_string());
             return Ok(visitor.invalid("ResetRequest", json!({ "sent": false }), &errors));
         }
         Err(error) => return Err(error.into()),
     }
+    // Looking the address up takes longer when it has an account, so that and
+    // the email happen after the reply.
+    let name = app.site_name(&visitor).await;
+    let worker = app.clone();
+    app.background(async move {
+        let Some((to, token)) = User::reset_link(&worker.db, &form.email).await? else {
+            return Ok(());
+        };
+        let text = format!(
+            "Someone asked to reset the password of your account on {name}. To choose a new \
+             one, open this link within an hour:\n\n{}\n\nChoosing a new password also logs \
+             you out everywhere and deletes your access tokens. If it was not you, ignore this \
+             message. Your password stays as it is.\n",
+            worker.link(&format!("/user/reset/{token}"))
+        );
+        worker.send_mail(&to, &format!("Reset your password on {name}"), text);
+        Ok(())
+    });
     Ok(visitor.page(
         "ResetRequest",
         json!({ "sent": true, "message": RESET_SENT }),
@@ -329,14 +340,17 @@ pub(crate) async fn reset_form(
     Extension(visitor): Extension<Visitor>,
     Path(token): Path<String>,
 ) -> Result<Response> {
-    if !AccountLink::check(&app.db, &token, Purpose::Reset).await? {
+    let Some((name, signing_up)) = User::link_owner(&app.db, &token, Purpose::Reset).await? else {
         return Ok(invalid_link(
             &visitor,
             "/user/password",
             "Ask for a new link",
         ));
-    }
-    Ok(visitor.page("ResetPassword", json!({})))
+    };
+    Ok(visitor.page(
+        "ResetPassword",
+        json!({ "name": name, "signingUp": signing_up }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -350,10 +364,13 @@ pub(crate) async fn reset(
     Path(token): Path<String>,
     Json(form): Json<NewPassword>,
 ) -> Result<Response> {
+    let owner = User::link_owner(&app.db, &token, Purpose::Reset).await?;
+    let props = |name: &str, signing_up: bool| json!({ "name": name, "signingUp": signing_up });
+    let (name, signing_up) = owner.unwrap_or_default();
     // Checked first, so that a typo does not use up the link.
     if let Err(error) = User::check_password(&form.password) {
         let errors = errors("password", error.to_string());
-        return Ok(visitor.invalid("ResetPassword", json!({}), &errors));
+        return Ok(visitor.invalid("ResetPassword", props(&name, signing_up), &errors));
     }
     let Some(id) = AccountLink::redeem(&app.db, &token, Purpose::Reset).await? else {
         return Ok(invalid_link(
@@ -363,13 +380,32 @@ pub(crate) async fn reset(
         ));
     };
     User::reset_password(&app.db, id, &form.password).await?;
-    Ok(Redirect::to("/user/login?notice=reset").into_response())
+    if !signing_up {
+        tracing::info!(target: "audit", user = %audit_name(&name), "password reset");
+        return Ok(Redirect::to("/user/login?notice=reset").into_response());
+    }
+    let mode = app.content.account_settings().await?.registration;
+    let approval = mode == Registration::VisitorsWithApproval;
+    if mode == Registration::AdminsOnly {
+        return Ok(invalid_link(&visitor, "/user/login", "Log in"));
+    }
+    Ok(match User::finish_signup(&app.db, id, approval).await? {
+        Some(Verified::AwaitingApproval) => notice(
+            &visitor,
+            "Thank you",
+            "Your address is confirmed. An administrator will approve your account soon.",
+            None,
+        ),
+        Some(Verified::Active) => Redirect::to("/user/login?notice=welcome").into_response(),
+        None => invalid_link(&visitor, "/user/login", "Log in"),
+    })
 }
 
 /// What to show on the login page after something happened.
 pub(crate) fn login_notice(key: Option<&str>) -> Option<&'static str> {
     match key? {
         "reset" => Some("Your password was changed. Log in with the new one."),
+        "welcome" => Some("Your account is ready. Log in with your name and password."),
         _ => None,
     }
 }
