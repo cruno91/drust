@@ -1,0 +1,16 @@
+/* The look the site has always had. It is on `:root` itself, so every other
+   theme only has to override what it changes, and a theme that does not exist
+   looks like this one. */
+:root,
+:root[data-theme='default'] {
+  --text: light-dark(#1d2327, #e8e6e1);
+  --muted: light-dark(#5b656d, #a3a9ad);
+  --surface: light-dark(#ffffff, #16191b);
+  --raised: light-dark(#f3f4f2, #202427);
+  --line: light-dark(#d5d9d6, #363c40);
+  --accent: light-dark(#a33b12, #f0905f);
+  --on-accent: light-dark(#ffffff, #1d1208);
+  --danger: light-dark(#b3261e, #ff8f85);
+  --heading-font: inherit;
+  --column-width: 60rem;
+}

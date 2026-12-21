@@ -39,18 +39,26 @@ pub trait StatusCheck: Send + Sync {
     async fn check(&self) -> Vec<CheckResult>;
 }
 
-/// The checks to run, starting with those every site has.
+/// The checks every site has: the database, the job queue and the scheduled
+/// tasks.
+pub fn built_in_checks(db: &PgPool) -> Vec<Arc<dyn StatusCheck>> {
+    vec![
+        Arc::new(Database(db.clone())),
+        Arc::new(Jobs(db.clone())),
+        Arc::new(Tasks(db.clone())),
+    ]
+}
+
+/// The checks to run.
 pub struct StatusChecks(Vec<Arc<dyn StatusCheck>>);
 
-impl StatusChecks {
-    pub fn new(db: &PgPool) -> Self {
-        Self(vec![
-            Arc::new(Database(db.clone())),
-            Arc::new(Jobs(db.clone())),
-            Arc::new(Tasks(db.clone())),
-        ])
+impl From<Vec<Arc<dyn StatusCheck>>> for StatusChecks {
+    fn from(checks: Vec<Arc<dyn StatusCheck>>) -> Self {
+        Self(checks)
     }
+}
 
+impl StatusChecks {
     #[must_use]
     pub fn with(mut self, check: Arc<dyn StatusCheck>) -> Self {
         self.0.push(check);

@@ -5,6 +5,7 @@ use std::sync::Arc;
 use object_store::memory::InMemory;
 use rustpal_auth::{Role, RoleId, Roles, User};
 use rustpal_entity::{Content, ContentType, Node, State, Vocabulary};
+use rustpal_extend::{Modules, built_in_modules};
 use rustpal_layout::{Layout, LinkTarget, MenuLink};
 use rustpal_media::MediaLibrary;
 use rustpal_transfer::{Items, Report, Snapshot, import};
@@ -16,6 +17,7 @@ struct Site {
     db: PgPool,
     content: Arc<Content>,
     layout: Layout,
+    modules: Modules,
 }
 
 impl Site {
@@ -43,10 +45,12 @@ impl Site {
         User::create(&db, "ada", "correct horse", &[admin])
             .await
             .unwrap();
+        let modules = Modules::new(built_in_modules(&db)).unwrap();
         Self {
             db,
             content,
             layout,
+            modules,
         }
     }
 
@@ -58,9 +62,16 @@ impl Site {
     }
 
     async fn check(&self, items: &Items) -> Report {
-        let result = import(&self.db, &self.content, &self.layout, items, None)
-            .await
-            .unwrap();
+        let result = import(
+            &self.db,
+            &self.content,
+            &self.layout,
+            &self.modules,
+            items,
+            None,
+        )
+        .await
+        .unwrap();
         assert!(!result.1);
         result.0
     }
@@ -68,9 +79,16 @@ impl Site {
     async fn import(&self, items: &Items) -> Report {
         let report = self.check(items).await;
         let confirmed = Some(&report);
-        let result = import(&self.db, &self.content, &self.layout, items, confirmed)
-            .await
-            .unwrap();
+        let result = import(
+            &self.db,
+            &self.content,
+            &self.layout,
+            &self.modules,
+            items,
+            confirmed,
+        )
+        .await
+        .unwrap();
         assert!(result.1, "{report}");
         report
     }
@@ -169,9 +187,16 @@ async fn nothing_is_saved_if_anything_is_wrong(db: PgPool) {
     items.remove("package");
     let report = site.check(&items).await;
     assert_eq!(report.problems, ["view.news: Choose a content type."]);
-    let result = import(&site.db, &site.content, &site.layout, &items, Some(&report))
-        .await
-        .unwrap();
+    let result = import(
+        &site.db,
+        &site.content,
+        &site.layout,
+        &site.modules,
+        &items,
+        Some(&report),
+    )
+    .await
+    .unwrap();
     assert!(!result.1);
     assert_eq!(site.items().await, before);
     assert!(site.content.terms("tags").await.unwrap().is_empty());
@@ -223,6 +248,7 @@ async fn only_what_was_confirmed_is_saved(db: PgPool) {
         &site.db,
         &site.content,
         &site.layout,
+        &site.modules,
         &items,
         Some(&confirmed),
     )
@@ -597,13 +623,36 @@ async fn importing_cannot_change_what_a_state_with_content_means(db: PgPool) {
         "{report}"
     );
     let confirmed = Some(&report);
-    let saved = import(&site.db, &site.content, &site.layout, &items, confirmed)
-        .await
-        .unwrap();
+    let saved = import(
+        &site.db,
+        &site.content,
+        &site.layout,
+        &site.modules,
+        &items,
+        confirmed,
+    )
+    .await
+    .unwrap();
     assert!(!saved.1);
     let workflow = site.content.workflow("editorial").await.unwrap().unwrap();
     assert!(!workflow.states[1].published);
     let live = site.content.load(id).await.unwrap().unwrap();
     assert!(live.is_published());
     assert!(!live.draft.unwrap().published);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn themes_are_moved_and_old_files_without_them_are_not_a_change(db: PgPool) {
+    let site = Site::new(db).await;
+    let mut items = site.items().await;
+    assert_eq!(items["site"]["theme"], "default");
+    let settings = items.get_mut("site").unwrap().as_object_mut().unwrap();
+    settings.remove("theme");
+    settings.remove("admin_theme");
+    assert!(!site.check(&items).await.has_changes());
+
+    items.get_mut("site").unwrap()["theme"] = json!("fjord");
+    site.import(&items).await;
+    assert_eq!(site.items().await["site"]["theme"], "fjord");
+    assert_eq!(site.items().await["site"]["admin_theme"], "default");
 }

@@ -5,11 +5,14 @@
   import type { LinkOptions, LinkTarget } from '../lib/menus';
   import TargetInput from '../lib/TargetInput.svelte';
   import Title from '../lib/Title.svelte';
+  import { themes } from '../themes';
   import type { Errors } from '../lib/types';
 
   interface Settings {
     name: string;
     front_page: LinkTarget | null;
+    theme: string;
+    admin_theme: string;
   }
   let { settings, options, errors }: { settings: Settings; options: LinkOptions; errors: Errors } =
     $props();
@@ -20,6 +23,12 @@
   let form = $state(structuredClone(original));
   let saved = $state(false);
   let missing = $state(false);
+
+  // A stored theme that is no longer in the frontend still shows as chosen.
+  function themeChoices(current: string) {
+    if (themes.some(({ id }) => id === current)) return themes;
+    return [...themes, { id: current, label: `Unknown theme (${current}), using the default look` }];
+  }
 
   function save(event: SubmitEvent) {
     event.preventDefault();
@@ -42,6 +51,16 @@
   {#if errors.form}<p class="error" role="alert">{errors.form}</p>{/if}
   <Field label="Site name" error={errors.name}>
     <input type="text" bind:value={form.name} />
+  </Field>
+  <Field label="Theme for the site" error={errors.theme}>
+    <select bind:value={form.theme}>
+      {#each themeChoices(form.theme) as { id, label }}<option value={id}>{label}</option>{/each}
+    </select>
+  </Field>
+  <Field label="Theme for administration pages" error={errors.admin_theme}>
+    <select bind:value={form.admin_theme}>
+      {#each themeChoices(form.admin_theme) as { id, label }}<option value={id}>{label}</option>{/each}
+    </select>
   </Field>
   <label class="check">
     <input

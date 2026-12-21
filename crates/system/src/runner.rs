@@ -23,10 +23,10 @@ pub struct System {
 }
 
 impl System {
-    /// Starts with the tasks every site has.
+    /// Starts without tasks. Add those of the modules with `add_task`.
     pub fn new(db: PgPool) -> Self {
         Self {
-            tasks: tasks::built_in(&db),
+            tasks: Vec::new(),
             handlers: PluginRegistry::default(),
             job_limit: JOB_LIMIT,
             db,

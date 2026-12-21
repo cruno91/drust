@@ -1,6 +1,6 @@
 //! Housekeeping for accounts.
 
-use std::{sync::Arc, time::Duration};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use rustpal_system::{Result, ScheduledTask};
@@ -9,7 +9,7 @@ use sqlx::PgPool;
 /// How long someone has to confirm their address before the account goes.
 const UNCONFIRMED_DAYS: f64 = 7.0;
 
-struct DeleteStale(PgPool);
+pub(crate) struct DeleteStale(pub PgPool);
 
 #[async_trait]
 impl ScheduledTask for DeleteStale {
@@ -35,9 +35,4 @@ impl ScheduledTask for DeleteStale {
             .await?;
         Ok(())
     }
-}
-
-/// The scheduled tasks that accounts need.
-pub fn account_tasks(db: &PgPool) -> Vec<Arc<dyn ScheduledTask>> {
-    vec![Arc::new(DeleteStale(db.clone()))]
 }

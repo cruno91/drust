@@ -9,6 +9,7 @@ mod error;
 mod layout;
 mod media;
 mod middleware;
+mod module;
 mod node;
 mod renderer;
 mod reports;
@@ -31,6 +32,7 @@ use object_store::ObjectStore;
 use rustpal_api::Api;
 use rustpal_cache::Cache;
 use rustpal_entity::Content;
+use rustpal_extend::Modules;
 use rustpal_layout::Layout;
 use rustpal_mail::Mailer;
 use rustpal_media::MediaLibrary;
@@ -38,9 +40,9 @@ use rustpal_views::Views;
 use sqlx::PgPool;
 use tower_http::{services::ServeDir, trace::TraceLayer};
 
-pub use account_tasks::account_tasks;
 pub use assets::Assets;
 pub use error::{Error, Result};
+pub use module::{modules, modules_with};
 pub use renderer::Renderer;
 pub use setup::setup;
 
@@ -61,6 +63,7 @@ pub struct App {
     behind_proxy: bool,
     mailer: Mailer,
     site_url: String,
+    modules: Arc<Modules>,
 }
 
 impl App {
@@ -72,11 +75,35 @@ impl App {
         assets: Assets,
         secure_cookies: bool,
     ) -> Result<Self> {
-        let content = Arc::new(Content::new(db.clone())?);
+        let modules = modules(&db, files.clone())?;
+        Self::with_modules(db, files, assets, secure_cookies, modules)
+    }
+
+    /// Like `new`, for a site with its own modules. `modules` come from
+    /// `modules_with`.
+    pub fn with_modules(
+        db: PgPool,
+        files: Arc<dyn ObjectStore>,
+        assets: Assets,
+        secure_cookies: bool,
+        modules: Modules,
+    ) -> Result<Self> {
+        let modules = Arc::new(modules);
+        let content = Arc::new(Content::with_field_types(
+            db.clone(),
+            modules.field_types()?,
+        ));
         let views = Views::new(db.clone(), content.clone());
         let media = MediaLibrary::new(db.clone(), files.clone());
-        Ok(Self {
-            layout: Layout::new(db.clone(), content.clone(), views.clone(), media.clone())?,
+        let mut app = Self {
+            layout: Layout::with_block_types(
+                db.clone(),
+                content.clone(),
+                views.clone(),
+                media.clone(),
+                modules.block_types()?,
+            ),
+            modules,
             media,
             files,
             views,
@@ -89,7 +116,10 @@ impl App {
             behind_proxy: false,
             mailer: Mailer::log("rustpal@localhost"),
             site_url: "http://localhost".to_owned(),
-        })
+        };
+        // The checks must describe the settings that are in use.
+        app.update_web_module();
+        Ok(app)
     }
 
     /// Trusts the proxy in front of the site to say where visitors are. Without
@@ -97,6 +127,7 @@ impl App {
     #[must_use]
     pub fn behind_proxy(mut self) -> Self {
         self.behind_proxy = true;
+        self.update_web_module();
         self
     }
 
@@ -104,7 +135,28 @@ impl App {
     #[must_use]
     pub fn with_renderer(mut self, renderer: Renderer) -> Self {
         self.renderer = Some(renderer);
+        self.update_web_module();
         self
+    }
+
+    /// The modules of the site, such as for running their scheduled tasks.
+    pub fn modules(&self) -> &Modules {
+        &self.modules
+    }
+
+    /// Tells the module that checks the server about settings made after
+    /// `new`.
+    fn update_web_module(&mut self) {
+        let module = module::WebModule {
+            db: self.db.clone(),
+            files: self.files.clone(),
+            renderer: self.renderer.clone(),
+            settings: reports::Settings {
+                secure_cookies: self.secure_cookies,
+                behind_proxy: self.behind_proxy,
+            },
+        };
+        self.modules = Arc::new(self.modules.as_ref().clone().with(Arc::new(module)));
     }
 
     /// Sends email with `mailer`, and builds the links in it from `site_url`,

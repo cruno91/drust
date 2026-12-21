@@ -15,6 +15,7 @@ rustpal-cache = { path = "crates/cache" }
 rustpal-core = { path = "crates/core" }
 rustpal-db = { path = "crates/db" }
 rustpal-entity = { path = "crates/entity" }
+rustpal-extend = { path = "crates/extend" }
 rustpal-layout = { path = "crates/layout" }
 rustpal-mail = { path = "crates/mail" }
 rustpal-media = { path = "crates/media" }

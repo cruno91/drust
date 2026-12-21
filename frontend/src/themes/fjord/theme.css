@@ -1,0 +1,12 @@
+:root[data-theme='fjord'] {
+  --text: light-dark(#14262e, #e3ecef);
+  --muted: light-dark(#55707b, #9db3bb);
+  --surface: light-dark(#fbfdfd, #0f1b20);
+  --raised: light-dark(#e8f1f3, #172a31);
+  --line: light-dark(#c3d5da, #2c434b);
+  --accent: light-dark(#0b6b83, #6cc4da);
+  --on-accent: light-dark(#ffffff, #07161b);
+  --danger: light-dark(#a8201a, #ff9087);
+  --heading-font: Georgia, 'Times New Roman', serif;
+  --column-width: 46rem;
+}

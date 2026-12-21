@@ -1,8 +1,7 @@
 use std::sync::Arc;
 
 use rustpal_core::{
-    Error, FieldType, FieldValue, Plugin, PluginRegistry, Result, is_date, is_date_time,
-    is_safe_url,
+    Error, FieldType, FieldValue, Plugin, Result, is_date, is_date_time, is_safe_url,
 };
 
 pub(crate) const RICH_TEXT: &str = "rich_text";
@@ -74,9 +73,9 @@ impl FieldType for BuiltIn {
     }
 }
 
-pub(crate) fn built_in() -> Result<PluginRegistry<dyn FieldType>> {
-    let mut registry = PluginRegistry::<dyn FieldType>::default();
-    for field_type in [
+/// The field types that come with the site.
+pub fn built_in() -> Vec<Arc<dyn FieldType>> {
+    [
         BuiltIn {
             id: "text",
             label: "Text",
@@ -182,10 +181,10 @@ pub(crate) fn built_in() -> Result<PluginRegistry<dyn FieldType>> {
             formatter: "ContentLinks",
             accepts: |value| matches!(value, FieldValue::Ref(_)),
         },
-    ] {
-        registry.register(Arc::new(field_type))?;
-    }
-    Ok(registry)
+    ]
+    .into_iter()
+    .map(|field_type| -> Arc<dyn FieldType> { Arc::new(field_type) })
+    .collect()
 }
 
 #[cfg(test)]

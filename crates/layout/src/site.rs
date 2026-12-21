@@ -14,6 +14,27 @@ pub struct Site {
     pub name: String,
     /// Content or a view to show on the front page, instead of what is newest.
     pub front_page: Option<LinkTarget>,
+    /// Look of public pages. The ID of a folder in `frontend/src/themes`.
+    #[serde(default = "default_theme")]
+    pub theme: String,
+    /// Look of administration pages.
+    #[serde(default = "default_theme")]
+    pub admin_theme: String,
+}
+
+/// Sites from before there were themes keep looking as they did.
+fn default_theme() -> String {
+    "default".to_owned()
+}
+
+/// Theme IDs end up in the page's HTML, so they are limited to what folder
+/// names in the frontend use.
+fn is_theme_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 40
+        && id
+            .chars()
+            .all(|char| char.is_ascii_lowercase() || char.is_ascii_digit() || char == '-')
 }
 
 impl Site {
@@ -25,6 +46,11 @@ impl Site {
         let mut errors = BTreeMap::new();
         if self.name.trim().is_empty() {
             errors.insert("name".into(), "Enter a name.".into());
+        }
+        for (field, theme) in [("theme", &self.theme), ("admin_theme", &self.admin_theme)] {
+            if !is_theme_id(theme) {
+                errors.insert(field.into(), "Choose a theme.".into());
+            }
         }
         let error = self.front_page.as_ref().and_then(|target| match target {
             LinkTarget::Node(_) | LinkTarget::View(_) => target.error(known),

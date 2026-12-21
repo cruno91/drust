@@ -1,13 +1,5 @@
 :root {
   color-scheme: light dark;
-  --text: light-dark(#1d2327, #e8e6e1);
-  --muted: light-dark(#5b656d, #a3a9ad);
-  --surface: light-dark(#ffffff, #16191b);
-  --raised: light-dark(#f3f4f2, #202427);
-  --line: light-dark(#d5d9d6, #363c40);
-  --accent: light-dark(#a33b12, #f0905f);
-  --on-accent: light-dark(#ffffff, #1d1208);
-  --danger: light-dark(#b3261e, #ff8f85);
 }
 
 * {
@@ -28,7 +20,7 @@ header {
 
 nav,
 main {
-  max-width: 60rem;
+  max-width: var(--column-width);
   margin: 0 auto;
   padding: 0.75rem 1rem;
 }
@@ -55,6 +47,7 @@ nav,
 
 h1,
 h2 {
+  font-family: var(--heading-font);
   line-height: 1.25;
   text-wrap: balance;
 }
@@ -408,7 +401,7 @@ dialog::backdrop {
 }
 
 .columns {
-  max-width: 60rem;
+  max-width: var(--column-width);
   margin: 0 auto;
 }
 
@@ -436,7 +429,7 @@ footer {
   display: flex;
   flex-wrap: wrap;
   gap: 1rem 3rem;
-  max-width: 60rem;
+  max-width: var(--column-width);
   margin: 0 auto;
   padding: 1.5rem 1rem;
 }

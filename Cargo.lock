@@ -2024,6 +2024,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustpal-extend"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "object_store",
+ "rustpal-auth",
+ "rustpal-core",
+ "rustpal-db",
+ "rustpal-entity",
+ "rustpal-layout",
+ "rustpal-media",
+ "rustpal-system",
+ "rustpal-views",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
 name = "rustpal-layout"
 version = "0.1.0"
 dependencies = [
@@ -2101,6 +2122,7 @@ dependencies = [
  "rustpal-core",
  "rustpal-db",
  "rustpal-entity",
+ "rustpal-extend",
  "rustpal-layout",
  "rustpal-media",
  "rustpal-system",
@@ -2147,6 +2169,7 @@ dependencies = [
  "rustpal-core",
  "rustpal-db",
  "rustpal-entity",
+ "rustpal-extend",
  "rustpal-layout",
  "rustpal-mail",
  "rustpal-media",

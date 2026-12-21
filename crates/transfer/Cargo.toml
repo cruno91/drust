@@ -10,6 +10,7 @@ rustpal-auth.workspace = true
 rustpal-cache.workspace = true
 rustpal-core.workspace = true
 rustpal-entity.workspace = true
+rustpal-extend.workspace = true
 rustpal-layout.workspace = true
 rustpal-system.workspace = true
 rustpal-media.workspace = true

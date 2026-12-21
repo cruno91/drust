@@ -2407,8 +2407,66 @@ async fn reports_need_the_permission_to_view_them(db: PgPool) {
         StatusCode::OK
     );
     assert_eq!(
-        worker.get("/").await.props()["user"]["canViewReports"],
-        true
+        link_labels(&worker.get("/").await.props()),
+        ["Content", "Status", "Log"]
+    );
+}
+
+/// The labels in the administration bar.
+fn link_labels(props: &Value) -> Vec<String> {
+    let links = props["user"]["adminLinks"].as_array().unwrap();
+    links
+        .iter()
+        .map(|link| link["label"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn administration_links_come_from_the_modules_and_respect_permissions(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    assert_eq!(visitor.get("/").await.props()["user"], Value::Null);
+
+    let all = link_labels(&admin.get("/").await.props());
+    assert_eq!(
+        all,
+        [
+            "Content",
+            "Media",
+            "Image styles",
+            "Content types",
+            "Workflows",
+            "Taxonomy",
+            "Views",
+            "Menus",
+            "Blocks",
+            "Settings",
+            "People",
+            "Permissions",
+            "Status",
+            "Log"
+        ]
+    );
+    let props = admin.get("/").await.props();
+    assert_eq!(
+        props["user"]["adminLinks"][5],
+        json!({ "label": "Taxonomy", "url": "/admin/taxonomy" })
+    );
+
+    admin
+        .post("/admin/roles", json!({ "id": "editor", "label": "Editor" }))
+        .await;
+    let role = rustpal_auth::RoleId::new("editor").unwrap();
+    User::create(&db, "ed", PASSWORD, &[role]).await.unwrap();
+    let ed = visitor.log_in("ed").await;
+    assert_eq!(link_labels(&ed.get("/").await.props()), ["Content"]);
+    for permission in ["administer views", "administer site", "create media"] {
+        let grant = json!({ "role": "editor", "permission": permission, "granted": true });
+        admin.post("/admin/permissions", grant).await;
+    }
+    assert_eq!(
+        link_labels(&ed.get("/").await.props()),
+        ["Content", "Media", "Views", "Settings"]
     );
 }
 
@@ -3022,7 +3080,8 @@ async fn old_unconfirmed_accounts_and_links_are_deleted_by_a_scheduled_task(db: 
     .unwrap();
 
     let mut system = rustpal_system::System::new(db.clone());
-    for task in rustpal_web::account_tasks(&db) {
+    let modules = rustpal_web::modules(&db, Arc::new(InMemory::new())).unwrap();
+    for task in modules.scheduled_tasks() {
         system.add_task(task);
     }
     system.tick().await.unwrap();
@@ -3243,4 +3302,337 @@ async fn restoring_explains_when_the_workflow_has_no_way_back(db: PgPool) {
         reply.body
     );
     assert!(reply.body.contains("cannot be restored"), "{}", reply.body);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn the_chosen_themes_reach_the_page_data_and_the_html(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    assert_eq!(visitor.get("/").await.props()["theme"], "default");
+    assert!(
+        html(&visitor, "/")
+            .await
+            .body
+            .contains(r#"<html lang="en" data-theme="default">"#)
+    );
+
+    let original = admin.get("/admin/site").await.props()["settings"].take();
+    let mut changed = original.clone();
+    changed["theme"] = json!("fjord");
+    changed["admin_theme"] = json!("fjord-admin");
+    let change = json!({ "original": original, "changed": changed });
+    assert_eq!(
+        admin.post("/admin/site", change).await.status,
+        StatusCode::SEE_OTHER
+    );
+
+    // Public pages and administration pages have their own.
+    assert_eq!(visitor.get("/").await.props()["theme"], "fjord");
+    assert_eq!(
+        admin.get("/admin/site").await.props()["theme"],
+        "fjord-admin"
+    );
+    assert!(
+        html(&visitor, "/")
+            .await
+            .body
+            .contains(r#"<html lang="en" data-theme="fjord">"#)
+    );
+    assert!(
+        html(&admin, "/admin/site")
+            .await
+            .body
+            .contains(r#"data-theme="fjord-admin""#)
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn theme_ids_that_could_not_be_folder_names_are_refused(db: PgPool) {
+    let admin = Client::site(&db).await.log_in("admin").await;
+    let original = admin.get("/admin/site").await.props()["settings"].take();
+    for theme in ["", "Fjord", r#"x" onload="y"#, "a b"] {
+        let mut changed = original.clone();
+        changed["theme"] = json!(theme);
+        let change = json!({ "original": original, "changed": changed });
+        let reply = admin.post("/admin/site", change).await;
+        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY, "{theme}");
+        assert_eq!(reply.props()["errors"]["theme"], "Choose a theme.");
+    }
+}
+
+/// Themes only set CSS variables that `app.css` and the default theme use, so
+/// that no page can look broken in one of them.
+#[test]
+fn every_theme_only_sets_known_variables() {
+    let themes = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../frontend/src/themes");
+    let index = std::fs::read_to_string(themes.join("index.ts")).unwrap();
+    let known: Vec<String> =
+        variables(&std::fs::read_to_string(themes.join("default/theme.css")).unwrap());
+    assert!(known.len() >= 8, "{known:?}");
+    let mut count = 0;
+    for folder in std::fs::read_dir(&themes).unwrap() {
+        let folder = folder.unwrap();
+        if !folder.file_type().unwrap().is_dir() {
+            continue;
+        }
+        let id = folder.file_name().into_string().unwrap();
+        count += 1;
+        assert!(index.contains(&format!("id: '{id}'")), "{id} is not listed");
+        let css = std::fs::read_to_string(folder.path().join("theme.css")).unwrap();
+        if id != "default" {
+            assert!(
+                css.contains(&format!(r#":root[data-theme='{id}']"#)),
+                "{id}"
+            );
+        }
+        for name in variables(&css) {
+            assert!(
+                known.contains(&name),
+                "{id} sets {name}, which pages do not use"
+            );
+        }
+    }
+    assert!(count >= 2);
+}
+
+/// Names of the custom properties that the CSS sets.
+fn variables(css: &str) -> Vec<String> {
+    let comments = css
+        .split("*/")
+        .map(|part| part.split("/*").next().unwrap_or(""));
+    let css: String = comments.collect();
+    css.lines()
+        .filter_map(|line| line.trim().strip_prefix("--"))
+        .filter_map(|line| line.split(':').next())
+        .map(|name| format!("--{name}"))
+        .collect()
+}
+
+/// A module that adds a permission, a field type, a block type, a link, a
+/// status check and a scheduled task.
+mod weather {
+    use std::{sync::Arc, time::Duration};
+
+    use async_trait::async_trait;
+    use rustpal_auth::{Permission, PermissionId};
+    use rustpal_core::{CacheMetadata, FieldType, FieldValue, Plugin};
+    use rustpal_extend::{AdminLink, Module, SiteDefinition};
+    use rustpal_layout::{BlockContent, BlockType, Known, Layout, Viewer};
+    use rustpal_system::{CheckResult, ScheduledTask, Severity, StatusCheck};
+    use serde_json::{Value, json};
+
+    pub const VIEW: PermissionId = PermissionId::new("view the weather");
+
+    pub struct Weather;
+    struct Temperature;
+    struct Forecast;
+    struct Sunny;
+    struct Measure;
+
+    impl Plugin for Temperature {
+        fn id(&self) -> &str {
+            "temperature"
+        }
+        fn label(&self) -> &str {
+            "Temperature"
+        }
+    }
+
+    impl FieldType for Temperature {
+        fn validate(&self, _: &FieldValue) -> rustpal_core::Result<()> {
+            Ok(())
+        }
+        fn widget(&self) -> &str {
+            "TextInput"
+        }
+        fn formatter(&self) -> &str {
+            "Text"
+        }
+    }
+
+    impl Plugin for Forecast {
+        fn id(&self) -> &str {
+            "forecast"
+        }
+        fn label(&self) -> &str {
+            "Forecast"
+        }
+    }
+
+    #[async_trait]
+    impl BlockType for Forecast {
+        fn check(&self, _: &Known, settings: Value) -> rustpal_entity::Result<Value> {
+            Ok(settings)
+        }
+        async fn build(
+            &self,
+            _: &Layout,
+            _: &Value,
+            _: Viewer<'_>,
+        ) -> rustpal_entity::Result<BlockContent> {
+            Ok(BlockContent {
+                component: "Text",
+                props: Some(json!({ "html": "<p>Sunny</p>" })),
+                cache: CacheMetadata::default(),
+            })
+        }
+    }
+
+    #[async_trait]
+    impl StatusCheck for Sunny {
+        async fn check(&self) -> Vec<CheckResult> {
+            vec![CheckResult::new("Weather", Severity::Fine, "Sunny.")]
+        }
+    }
+
+    #[async_trait]
+    impl ScheduledTask for Measure {
+        fn name(&self) -> &str {
+            "measure the weather"
+        }
+        fn every(&self) -> Duration {
+            Duration::from_secs(60)
+        }
+        async fn run(&self) -> rustpal_system::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Module for Weather {
+        fn id(&self) -> &str {
+            "weather"
+        }
+        fn label(&self) -> &str {
+            "Weather"
+        }
+        fn permissions(&self, _: &SiteDefinition) -> Vec<Permission> {
+            vec![Permission {
+                id: VIEW,
+                title: "View the weather".into(),
+                provider: "weather".into(),
+                restricted: false,
+            }]
+        }
+        fn field_types(&self) -> Vec<Arc<dyn FieldType>> {
+            vec![Arc::new(Temperature)]
+        }
+        fn block_types(&self) -> Vec<Arc<dyn BlockType>> {
+            vec![Arc::new(Forecast)]
+        }
+        fn admin_links(&self) -> Vec<AdminLink> {
+            vec![AdminLink::new("Weather", "/admin/weather", VIEW)]
+        }
+        fn status_checks(&self) -> Vec<Arc<dyn StatusCheck>> {
+            vec![Arc::new(Sunny)]
+        }
+        fn scheduled_tasks(&self) -> Vec<Arc<dyn ScheduledTask>> {
+            vec![Arc::new(Measure)]
+        }
+    }
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn what_a_module_adds_appears_on_the_site(db: PgPool) {
+    setup(&db, "admin", PASSWORD).await.unwrap();
+    let files = Arc::new(InMemory::new());
+    let added: Vec<Arc<dyn rustpal_extend::Module>> = vec![Arc::new(weather::Weather)];
+    let modules = rustpal_web::modules_with(&db, files.clone(), added).unwrap();
+    let app = App::with_modules(db.clone(), files, Assets::default(), true, modules).unwrap();
+    let visitor = Client {
+        router: router(app),
+        cookie: None,
+    };
+    let admin = visitor.log_in("admin").await;
+
+    let permissions = admin.get("/admin/permissions").await.props();
+    let ids: Vec<_> = permissions["permissions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|permission| permission["id"].as_str().unwrap())
+        .collect();
+    assert!(ids.contains(&"view the weather"));
+    let types = admin.get("/admin/types").await.props();
+    let field_types = types["fieldTypes"].to_string();
+    assert!(field_types.contains("temperature"), "{field_types}");
+    let blocks = admin.get("/admin/blocks").await.props();
+    let block_types = blocks["options"]["blockTypes"].to_string();
+    assert!(block_types.contains("forecast"), "{block_types}");
+    assert!(link_labels(&admin.get("/").await.props()).contains(&"Weather".to_owned()));
+    let status = admin.get("/admin/reports/status").await.props().to_string();
+    assert!(status.contains("Sunny."), "{status}");
+
+    // The link is only for those who have the permission.
+    admin
+        .post("/admin/roles", json!({ "id": "viewer", "label": "Viewer" }))
+        .await;
+    let role = rustpal_auth::RoleId::new("viewer").unwrap();
+    User::create(&db, "vi", PASSWORD, &[role]).await.unwrap();
+    let vi = visitor.log_in("vi").await;
+    assert_eq!(link_labels(&vi.get("/").await.props()), ["Content"]);
+    let grant = json!({ "role": "viewer", "permission": "view the weather", "granted": true });
+    admin.post("/admin/permissions", grant).await;
+    assert_eq!(
+        link_labels(&vi.get("/").await.props()),
+        ["Content", "Weather"]
+    );
+}
+
+fn check_message(status: &Value, title: &str) -> (String, String) {
+    let check = status["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["title"] == title)
+        .unwrap();
+    (
+        check["severity"].as_str().unwrap().to_owned(),
+        check["message"].as_str().unwrap().to_owned(),
+    )
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn the_status_page_shows_the_cookie_setting_in_use(db: PgPool) {
+    setup(&db, "admin", PASSWORD).await.unwrap();
+    for (secure, severity) in [(false, "warning"), (true, "fine")] {
+        let app = App::new(
+            db.clone(),
+            Arc::new(InMemory::new()),
+            Assets::default(),
+            secure,
+        )
+        .unwrap();
+        let visitor = Client {
+            router: router(app),
+            cookie: None,
+        };
+        let login = json!({ "name": "admin", "password": PASSWORD });
+        let cookie = visitor.post("/user/login", login).await.cookie.unwrap();
+        let admin = Client {
+            router: visitor.router.clone(),
+            cookie: cookie.split(';').next().map(str::to_owned),
+        };
+        let status = admin.get("/admin/reports/status").await.props();
+        assert_eq!(check_message(&status, "Secure cookies").0, severity);
+    }
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_module_cannot_reuse_the_id_of_another(db: PgPool) {
+    struct Imposter(&'static str);
+    impl rustpal_extend::Module for Imposter {
+        fn id(&self) -> &str {
+            self.0
+        }
+        fn label(&self) -> &str {
+            "Imposter"
+        }
+    }
+    for id in ["web", "entity"] {
+        let added: Vec<Arc<dyn rustpal_extend::Module>> = vec![Arc::new(Imposter(id))];
+        let error = rustpal_web::modules_with(&db, Arc::new(InMemory::new()), added)
+            .err()
+            .unwrap();
+        assert!(error.to_string().contains(id), "{error}");
+    }
 }

@@ -9,6 +9,6 @@ mod snapshot;
 
 pub use error::{Error, Result};
 pub use files::{read_folder, write_folder};
-pub use import::{defined_permissions, import};
+pub use import::import;
 pub use report::{Change, Report};
 pub use snapshot::{Items, Snapshot};

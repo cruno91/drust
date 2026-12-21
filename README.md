@@ -76,6 +76,66 @@ sqlx migrate run --source crates/db/migrations
 cargo sqlx prepare --workspace -- --all-targets
 ```
 
+## Themes
+
+A theme is a folder in `frontend/src/themes/`. Its `theme.css` only sets CSS variables, for
+`:root[data-theme="<id>"]`; the variables are the ones at the top of `themes/default/theme.css`. It can also
+have a `Layout.svelte` that replaces the layout of public pages. List the theme in `themes/index.ts` and
+rebuild the frontend. Then choose it under Settings, one theme for the site and one for administration pages.
+The server writes the theme on the `<html>` element, so the first paint is right.
+
+## Adding a module
+
+A module is a Rust type that implements `Module` from the `extend` crate. It is compiled into the `rustpal`
+program; modules cannot be installed while the site runs. Every method has a default, so a module only
+writes what it adds:
+
+```rust
+use std::sync::Arc;
+use rustpal_auth::{Permission, PermissionId};
+use rustpal_extend::{AdminLink, Module, SiteDefinition};
+
+const VIEW_WEATHER: PermissionId = PermissionId::new("view the weather");
+
+struct Weather;
+
+impl Module for Weather {
+    fn id(&self) -> &str { "weather" }
+    fn label(&self) -> &str { "Weather" }
+
+    fn permissions(&self, _site: &SiteDefinition) -> Vec<Permission> {
+        vec![Permission {
+            id: VIEW_WEATHER,
+            title: "View the weather".into(),
+            provider: "weather".into(),
+            restricted: false,
+        }]
+    }
+
+    fn admin_links(&self) -> Vec<AdminLink> {
+        vec![AdminLink::new("Weather", "/admin/weather", VIEW_WEATHER)]
+    }
+}
+```
+
+A module can add:
+
+| Method | Adds |
+|---|---|
+| `permissions` | Permissions for roles. `SiteDefinition` has the content types, vocabularies and workflows, for permissions that exist once for each |
+| `field_types` | Kinds of field for content types |
+| `block_types` | Kinds of block |
+| `admin_links` | Links in the administration bar, each shown only to people who have its permission. Links with a lower `weight` come first |
+| `status_checks` | Lines on the status page |
+| `scheduled_tasks` | Work that repeats, such as deleting old rows. Only one server runs a task per interval |
+
+To add the module to the site, list it in `added_modules` in `crates/web/src/main.rs`. Routes and Svelte pages
+for the module's own pages are added to `crates/web/src/lib.rs` and `frontend/src/pages` as for any page.
+A site can also pass modules to `rustpal_web::modules_with` and `App::with_modules` itself, as the tests do.
+
+The modules of the crates that come with Rustpal are in `crates/extend/src/built_in.rs`, and the web crate's
+is in `crates/web/src/module.rs`.
+
 ## Crates
 
 | Crate | Contents |
@@ -91,4 +151,6 @@ cargo sqlx prepare --workspace -- --all-targets
 | `transfer` | Export and import of a site's setup |
 | `views` | Lists of content, built from filters and sorting |
 | `layout` | Menus, blocks and site settings |
+| `system` | Background jobs, scheduled tasks, the log and the status report |
+| `extend` | The module API, and the modules of the crates above it |
 | `web` | HTTP routes, and the `rustpal` command |
