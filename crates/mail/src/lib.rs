@@ -16,6 +16,11 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 pub enum Error {
     #[error("`{0}` is not a valid email address")]
     Address(String),
+    #[error(
+        "`SMTP_URL` has a password but does not encrypt the connection: use `smtps://` or add \
+         `?tls=required`"
+    )]
+    Insecure,
     #[error("`SMTP_URL` is not valid")]
     SmtpUrl(#[source] lettre::transport::smtp::Error),
     #[error("could not build the message")]
@@ -51,6 +56,36 @@ pub struct Mailer {
 pub struct Outbox(Arc<Mutex<Vec<Message>>>);
 
 impl Outbox {
+    /// Waits until at least `count` messages have been sent, for tests of code
+    /// that sends in the background. Gives up after a few seconds.
+    pub async fn wait_for(&self, count: usize) -> Vec<Message> {
+        for _ in 0..500 {
+            if self.messages().len() >= count {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        self.messages()
+    }
+
+    /// Waits for a message to this address, and returns the newest of them.
+    pub async fn wait_for_to(&self, to: &str) -> Vec<Message> {
+        for _ in 0..500 {
+            if self.messages().iter().any(|message| message.to == to) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        self.messages()
+    }
+
+    /// Gives background sending a moment to finish, for tests that check that
+    /// nothing was sent.
+    pub async fn settle(&self) -> Vec<Message> {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        self.messages()
+    }
+
     pub fn messages(&self) -> Vec<Message> {
         self.0
             .lock()
@@ -75,6 +110,7 @@ impl Mailer {
     /// Sends through the SMTP server at `url`.
     pub fn smtp(url: &str, from: &str) -> Result<Self> {
         mailbox(from)?;
+        check_tls(url)?;
         let transport = AsyncSmtpTransport::<Tokio1Executor>::from_url(url)
             .map_err(Error::SmtpUrl)?
             .build();
@@ -102,6 +138,18 @@ impl Mailer {
         (mailer, outbox)
     }
 
+    /// Sends the message without making the caller wait for the mail server,
+    /// so that how long a request takes does not depend on whether an email was
+    /// sent. Failures are logged.
+    pub fn send_in_background(&self, message: Message) {
+        let mailer = self.clone();
+        tokio::spawn(async move {
+            if let Err(error) = mailer.send(message).await {
+                tracing::error!(?error, "could not send an email");
+            }
+        });
+    }
+
     pub async fn send(&self, message: Message) -> Result<()> {
         match &self.transport {
             Transport::Smtp(smtp) => {
@@ -127,6 +175,33 @@ impl Mailer {
         }
         Ok(())
     }
+}
+
+/// Refuses to send a password over a connection that is not encrypted, unless
+/// it stays on this computer.
+fn check_tls(url: &str) -> Result<()> {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return Ok(());
+    };
+    if scheme.eq_ignore_ascii_case("smtps") {
+        return Ok(());
+    }
+    let (authority, query) = match rest.split_once('?') {
+        Some((before, query)) => (before, query),
+        None => (rest, ""),
+    };
+    let authority = authority.split('/').next().unwrap_or_default();
+    let Some((login, host)) = authority.rsplit_once('@') else {
+        return Ok(());
+    };
+    let has_password = login.contains(':');
+    let host = host.rsplit_once(':').map_or(host, |(host, _)| host);
+    let local = matches!(host, "localhost" | "127.0.0.1" | "[::1]");
+    let encrypted = query.split('&').any(|part| part == "tls=required");
+    if has_password && !encrypted && !local {
+        return Err(Error::Insecure);
+    }
+    Ok(())
 }
 
 fn mailbox(address: &str) -> Result<Mailbox> {
@@ -202,8 +277,39 @@ mod tests {
     }
 
     #[test]
+    fn a_password_needs_an_encrypted_connection() {
+        let from = "a@example.com";
+        for url in [
+            "smtps://user:pass@mail.example.com:465",
+            "smtp://user:pass@mail.example.com:587?tls=required",
+            "smtp://user:pass@localhost:1025",
+            "smtp://mail.example.com:25",
+            "smtp://user@mail.example.com:25",
+        ] {
+            assert!(Mailer::smtp(url, from).is_ok(), "{url}");
+        }
+        for url in [
+            "smtp://user:pass@mail.example.com:587",
+            "smtp://user:pass@mail.example.com:587?tls=opportunistic",
+            "smtp://user:pass@mail.example.com/?tls=required@x",
+        ] {
+            assert!(
+                matches!(Mailer::smtp(url, from), Err(Error::Insecure)),
+                "{url}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn background_messages_arrive() {
+        let (mailer, outbox) = Mailer::memory();
+        mailer.send_in_background(message("ann@example.com"));
+        assert_eq!(outbox.wait_for(1).await.len(), 1);
+    }
+
+    #[test]
     fn an_smtp_address_is_checked() {
-        assert!(Mailer::smtp("smtp://user:pass@mail.example.com:587", "a@example.com").is_ok());
+        assert!(Mailer::smtp("smtps://user:pass@mail.example.com:465", "a@example.com").is_ok());
         assert!(Mailer::smtp("not a url", "a@example.com").is_err());
     }
 }

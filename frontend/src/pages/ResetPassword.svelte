@@ -15,6 +15,9 @@
 <Title text="Choose a new password" />
 
 <h1>Choose a new password</h1>
+<p class="muted">
+  This logs you out everywhere and deletes your access tokens. You can make new tokens afterwards.
+</p>
 <form onsubmit={submit}>
   <Field label="New password" error={form.errors.password}>
     <input type="password" autocomplete="new-password" required bind:value={form.password} />

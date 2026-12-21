@@ -123,6 +123,9 @@ async fn serve(db: sqlx::PgPool) -> anyhow::Result<()> {
         tracing::warn!("SITE_URL is not set, so links in email will only work on this computer");
         format!("http://{address}")
     });
+    if env::var("SMTP_URL").is_err() {
+        tracing::warn!("SMTP_URL is not set, so email is written to the log instead of sent");
+    }
     app = app.with_mail(Mailer::from_env()?, &site_url);
     if env::var("BEHIND_PROXY").is_ok() {
         app = app.behind_proxy();

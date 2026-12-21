@@ -20,13 +20,13 @@ pub enum Error {
     AdministratorRole(RoleId),
     #[error("the name `{0}` is already taken")]
     NameTaken(String),
-    #[error("the email address `{0}` is already used")]
+    #[error("This email address is already used.")]
     EmailTaken(String),
-    #[error("enter a valid email address")]
+    #[error("Enter a valid email address.")]
     InvalidEmail,
-    #[error("a name cannot contain @, so that it cannot be mistaken for an email address")]
+    #[error("Names cannot contain @.")]
     InvalidName,
-    #[error("the current password is not correct")]
+    #[error("The current password is not correct.")]
     WrongPassword,
     #[error("enter a name")]
     EmptyName,

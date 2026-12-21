@@ -10,6 +10,7 @@
     email: string | null;
     active: boolean;
     awaitingApproval: boolean;
+    unverified: boolean;
     roles: string[];
     isSelf: boolean;
   }
@@ -59,7 +60,10 @@
     <tbody>
       {#each users as user (user.id)}
         <tr>
-          <th scope="row">{user.name}{user.isSelf ? ' (you)' : ''}</th>
+          <th scope="row">
+            {user.name}{user.isSelf ? ' (you)' : ''}
+            {#if user.unverified}<span class="muted">Not confirmed yet</span>{/if}
+          </th>
           <td>{user.email ?? ''}</td>
           <td>
             {#each assignable as role (role.id)}

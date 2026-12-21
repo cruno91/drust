@@ -126,7 +126,14 @@ impl App {
                 "/user/register",
                 get(accounts::register_form).post(accounts::register),
             )
-            .route("/user/verify/{token}", get(accounts::verify))
+            .route(
+                "/user/verify/{token}",
+                get(accounts::verify_form).post(accounts::verify),
+            )
+            .route(
+                "/user/email/{token}",
+                get(accounts::email_form).post(accounts::email_confirm),
+            )
             .route(
                 "/user/password",
                 get(accounts::reset_request_form).post(accounts::reset_request),
@@ -138,6 +145,7 @@ impl App {
             .route("/user/account", get(account::show))
             .route("/user/account/password", post(account::change_password))
             .route("/user/account/profile", post(account::change_profile))
+            .route("/user/account/email", post(account::change_email))
             .route("/user/account/tokens", post(account::create_token))
             .route(
                 "/user/account/tokens/{id}/delete",

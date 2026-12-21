@@ -10,6 +10,8 @@ use crate::{
 pub enum Purpose {
     Reset,
     Verify,
+    /// Confirms a new email address, which the link holds.
+    Email,
 }
 
 impl Purpose {
@@ -17,6 +19,7 @@ impl Purpose {
         match self {
             Self::Reset => "reset",
             Self::Verify => "verify",
+            Self::Email => "email",
         }
     }
 
@@ -25,6 +28,7 @@ impl Purpose {
         match self {
             Self::Reset => 1,
             Self::Verify => 24,
+            Self::Email => 24,
         }
     }
 }
@@ -47,16 +51,27 @@ pub struct AccountLink;
 impl AccountLink {
     /// Returns the token to put in the link.
     pub async fn create(db: &PgPool, user: UserId, purpose: Purpose) -> Result<String> {
+        Self::create_with(db, user, purpose, None).await
+    }
+
+    /// Like `create`, for a link that holds something, such as a new address.
+    pub async fn create_with(
+        db: &PgPool,
+        user: UserId,
+        purpose: Purpose,
+        data: Option<&str>,
+    ) -> Result<String> {
         let token = new_token();
         sqlx::query!("DELETE FROM account_links WHERE expires_at < now()")
             .execute(db)
             .await?;
         sqlx::query!(
-            "INSERT INTO account_links (token_hash, user_id, purpose, expires_at)
-            VALUES ($1, $2, $3, now() + make_interval(hours => $4))",
+            "INSERT INTO account_links (token_hash, user_id, purpose, data, expires_at)
+            VALUES ($1, $2, $3, $4, now() + make_interval(hours => $5))",
             hash_token(&token),
             user.0,
             purpose.name(),
+            data,
             purpose.hours()
         )
         .execute(db)
@@ -67,16 +82,27 @@ impl AccountLink {
     /// Uses up the link, and returns whose it is. A link works only once, and
     /// not after it expired.
     pub async fn redeem(db: &PgPool, token: &str, purpose: Purpose) -> Result<Option<UserId>> {
-        let user = sqlx::query_scalar!(
+        Ok(Self::redeem_with(db, token, purpose)
+            .await?
+            .map(|(user, _)| user))
+    }
+
+    /// Like `redeem`, and returns what the link held.
+    pub async fn redeem_with(
+        db: &PgPool,
+        token: &str,
+        purpose: Purpose,
+    ) -> Result<Option<(UserId, Option<String>)>> {
+        let link = sqlx::query!(
             "DELETE FROM account_links
             WHERE token_hash = $1 AND purpose = $2 AND expires_at > now()
-            RETURNING user_id",
+            RETURNING user_id, data",
             hash_token(token),
             purpose.name()
         )
         .fetch_optional(db)
         .await?;
-        Ok(user.map(UserId))
+        Ok(link.map(|link| (UserId(link.user_id), link.data)))
     }
 
     /// Looks at a link without using it up.

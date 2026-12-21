@@ -318,3 +318,152 @@ async fn a_blocked_person_is_not_activated_by_an_old_link(db: PgPool) {
             .is_none()
     );
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn blocking_a_waiting_account_rejects_it(db: PgPool) {
+    let id = User::create_with(
+        &db,
+        NewUser {
+            name: "eve",
+            email: Some("eve@example.com"),
+            password: PASSWORD,
+            roles: &[],
+            active: false,
+            unverified: true,
+        },
+    )
+    .await
+    .unwrap();
+    let token = AccountLink::create(&db, id, Purpose::Verify).await.unwrap();
+    assert_eq!(
+        User::verify(&db, &token, true).await.unwrap(),
+        Verified::AwaitingApproval
+    );
+    assert!(User::list(&db).await.unwrap()[0].awaiting_approval);
+    User::set_active(&db, id, false).await.unwrap();
+    assert!(
+        User::list(&db)
+            .await
+            .unwrap()
+            .iter()
+            .all(|user| !user.awaiting_approval)
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn blocking_an_unconfirmed_account_cancels_its_link(db: PgPool) {
+    let id = User::create_with(
+        &db,
+        NewUser {
+            name: "eve",
+            email: Some("eve@example.com"),
+            password: PASSWORD,
+            roles: &[],
+            active: false,
+            unverified: true,
+        },
+    )
+    .await
+    .unwrap();
+    let token = AccountLink::create(&db, id, Purpose::Verify).await.unwrap();
+    User::set_active(&db, id, false).await.unwrap();
+    assert!(
+        !AccountLink::check(&db, &token, Purpose::Verify)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        User::verify(&db, &token, false).await.unwrap(),
+        Verified::Invalid
+    );
+    assert!(
+        User::log_in(&db, "eve", PASSWORD, HOME)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn changing_the_password_or_address_cancels_links_sent_before(db: PgPool) {
+    let id = user_with_email(&db, "ada", "ada@example.com").await;
+    let reset = AccountLink::create(&db, id, Purpose::Reset).await.unwrap();
+    let session = User::log_in(&db, "ada", PASSWORD, HOME)
+        .await
+        .unwrap()
+        .unwrap();
+    User::change_password(&db, id, PASSWORD, "a new password", &session)
+        .await
+        .unwrap();
+    assert!(
+        !AccountLink::check(&db, &reset, Purpose::Reset)
+            .await
+            .unwrap()
+    );
+
+    let reset = AccountLink::create(&db, id, Purpose::Reset).await.unwrap();
+    let verify = AccountLink::create(&db, id, Purpose::Verify).await.unwrap();
+    User::set_email(&db, id, Some("new@example.com"))
+        .await
+        .unwrap();
+    assert!(
+        !AccountLink::check(&db, &reset, Purpose::Reset)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !AccountLink::check(&db, &verify, Purpose::Verify)
+            .await
+            .unwrap()
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_name_wins_over_an_address_that_is_the_same(db: PgPool) {
+    // Older sites can have names that look like addresses.
+    let ada = user_with_email(&db, "ada", "ada@example.com").await;
+    let other = User::create(&db, "other", "other password", &[])
+        .await
+        .unwrap();
+    sqlx::query!(
+        "UPDATE users SET name = 'ada@example.com', email = NULL WHERE id = $1",
+        other.0
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query!(
+        "UPDATE users SET email = 'ada@example.com' WHERE id = $1",
+        ada.0
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    let token = User::log_in(&db, "ada@example.com", "other password", HOME)
+        .await
+        .unwrap();
+    assert!(token.is_some());
+    assert!(
+        User::log_in(&db, "ada@example.com", PASSWORD, HOME)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn an_address_that_is_someones_name_is_refused(db: PgPool) {
+    let ada = User::create(&db, "ada", PASSWORD, &[]).await.unwrap();
+    let other = User::create(&db, "other", PASSWORD, &[]).await.unwrap();
+    sqlx::query!(
+        "UPDATE users SET name = 'x@example.com' WHERE id = $1",
+        other.0
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    assert!(matches!(
+        User::set_email(&db, ada, Some("X@example.com")).await,
+        Err(Error::EmailTaken(_))
+    ));
+}

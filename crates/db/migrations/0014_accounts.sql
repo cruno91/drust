@@ -8,11 +8,13 @@ ALTER TABLE users
     ADD COLUMN signup text CHECK (signup IN ('unverified', 'pending'));
 CREATE UNIQUE INDEX users_email ON users (lower(email));
 
--- Single-use links for resetting a password or confirming an email address.
+-- Single-use links for resetting a password, confirming an email address when
+-- registering, or confirming a new one. `data` is the new address for 'email'.
 CREATE TABLE account_links (
     token_hash bytea PRIMARY KEY,
     user_id bigint NOT NULL REFERENCES users ON DELETE CASCADE,
-    purpose text NOT NULL CHECK (purpose IN ('reset', 'verify')),
+    purpose text NOT NULL CHECK (purpose IN ('reset', 'verify', 'email')),
+    data text,
     expires_at timestamptz NOT NULL
 );
 CREATE INDEX account_links_user ON account_links (user_id);

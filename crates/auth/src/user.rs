@@ -32,7 +32,20 @@ pub struct UserSummary {
     /// Registered themselves, confirmed their email address, and wait for an
     /// administrator to approve them.
     pub awaiting_approval: bool,
+    /// Registered themselves and has not confirmed their email address.
+    pub unverified: bool,
     pub roles: Vec<RoleId>,
+}
+
+/// The outcome of asking to change an email address.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EmailChange {
+    /// Send this link to the new address.
+    Link { email: String, token: String },
+    /// Someone else uses the address, so tell them that instead.
+    Taken(String),
+    /// It is the address they have already.
+    Same,
 }
 
 /// What it takes to add a user.
@@ -111,13 +124,17 @@ impl User {
         let name = name.trim();
         login_limit::start(db, name, address).await?;
         let user = sqlx::query!(
-            "SELECT id, password_hash FROM users
-            WHERE (lower(name) = lower($1) OR lower(email) = lower($1)) AND active",
+            "SELECT id, password_hash, active FROM users
+            WHERE lower(name) = lower($1) OR lower(email) = lower($1)
+            ORDER BY lower(name) = lower($1) DESC LIMIT 1",
             name
         )
         .fetch_optional(db)
         .await?;
 
+        // A name wins over an address that is the same, so that nobody can take
+        // over the login of someone whose name looks like an address.
+        let user = user.filter(|user| user.active);
         let Some(user) = user else {
             // Take as long as a wrong password would, so that response times do
             // not reveal which names exist.
@@ -163,6 +180,7 @@ impl User {
     pub async fn list(db: &PgPool) -> Result<Vec<UserSummary>> {
         let rows = sqlx::query!(
             r#"SELECT id, name, email, active, coalesce(signup = 'pending', false) AS "awaiting_approval!",
+                coalesce(signup = 'unverified', false) AS "unverified!",
                 ARRAY(SELECT role_id FROM user_roles WHERE user_id = users.id) AS "roles!"
             FROM users ORDER BY lower(name)"#
         )
@@ -176,6 +194,7 @@ impl User {
                     email: row.email,
                     active: row.active,
                     awaiting_approval: row.awaiting_approval,
+                    unverified: row.unverified,
                     roles: row
                         .roles
                         .into_iter()
@@ -201,16 +220,27 @@ impl User {
         login_limit::start(db, key, address).await
     }
 
-    /// Blocks or unblocks someone. Unblocking also approves them.
+    /// Blocks or unblocks someone. Either way they are no longer waiting to
+    /// confirm their address or to be approved, so unblocking approves them
+    /// and blocking rejects them, and an old link cannot undo it.
     pub async fn set_active(db: &PgPool, id: UserId, active: bool) -> Result<()> {
+        let mut tx = db.begin().await?;
         sqlx::query!(
-            "UPDATE users SET active = $2, signup = CASE WHEN $2 THEN NULL ELSE signup END
-            WHERE id = $1",
+            "UPDATE users SET active = $2, signup = NULL WHERE id = $1",
             id.0,
             active
         )
-        .execute(db)
+        .execute(&mut *tx)
         .await?;
+        if !active {
+            sqlx::query!(
+                "DELETE FROM account_links WHERE user_id = $1 AND purpose = 'verify'",
+                id.0
+            )
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
         Ok(())
     }
 
@@ -225,14 +255,128 @@ impl User {
         Ok((row.email, row.fields))
     }
 
-    /// Changes the email address. `None` or an empty one removes it.
+    /// Changes the email address, without asking anyone to confirm it, for
+    /// administrators. `None` or an empty one removes it. Links sent to the
+    /// old address stop working.
     pub async fn set_email(db: &PgPool, id: UserId, email: Option<&str>) -> Result<()> {
         let email = clean_email(email)?;
+        let mut tx = db.begin().await?;
+        if let Some(email) = &email
+            && name_exists(&mut tx, email).await?
+        {
+            return Err(Error::EmailTaken(email.clone()));
+        }
         sqlx::query!("UPDATE users SET email = $2 WHERE id = $1", id.0, email)
-            .execute(db)
+            .execute(&mut *tx)
             .await
             .map_err(|error| unique_error(error, "", email.as_deref()))?;
+        forget_links(&mut tx, id, &["reset", "verify", "email"]).await?;
+        tx.commit().await?;
         Ok(())
+    }
+
+    /// Starts changing someone's own email address, after checking their
+    /// password. The address only changes when the link in `Started::Link` is
+    /// followed (see `confirm_email`).
+    pub async fn start_email_change(
+        db: &PgPool,
+        id: UserId,
+        password: &str,
+        email: &str,
+    ) -> Result<EmailChange> {
+        let hash = sqlx::query_scalar!("SELECT password_hash FROM users WHERE id = $1", id.0)
+            .fetch_one(db)
+            .await?;
+        if !verify_password(password.to_owned(), hash).await? {
+            return Err(Error::WrongPassword);
+        }
+        let Some(email) = clean_email(Some(email))? else {
+            return Err(Error::InvalidEmail);
+        };
+        let mut conn = db.acquire().await?;
+        let taken = sqlx::query_scalar!(
+            r#"SELECT EXISTS (SELECT 1 FROM users WHERE lower(email) = lower($1) AND id <> $2)
+            AS "taken!""#,
+            email,
+            id.0
+        )
+        .fetch_one(&mut *conn)
+        .await?;
+        if taken || name_exists(&mut conn, &email).await? {
+            return Ok(EmailChange::Taken(email));
+        }
+        let own = sqlx::query_scalar!(
+            r#"SELECT lower(email) = lower($1) AS "own" FROM users WHERE id = $2"#,
+            email,
+            id.0
+        )
+        .fetch_one(&mut *conn)
+        .await?;
+        if own == Some(true) {
+            return Ok(EmailChange::Same);
+        }
+        drop(conn);
+        let token = AccountLink::create_with(db, id, Purpose::Email, Some(&email)).await?;
+        Ok(EmailChange::Link { email, token })
+    }
+
+    /// Whether the link is one for a new email address that has not been used.
+    pub async fn email_link_is_valid(db: &PgPool, token: &str) -> Result<bool> {
+        AccountLink::check(db, token, Purpose::Email).await
+    }
+
+    /// Applies the change that a link from `start_email_change` holds. Returns
+    /// the old address, if there was one, and the new one. `None` if the link
+    /// does not work, or the address was taken in the meantime.
+    pub async fn confirm_email(
+        db: &PgPool,
+        token: &str,
+    ) -> Result<Option<(Option<String>, String)>> {
+        let Some((id, Some(email))) = AccountLink::redeem_with(db, token, Purpose::Email).await?
+        else {
+            return Ok(None);
+        };
+        let mut tx = db.begin().await?;
+        let old = sqlx::query_scalar!("SELECT email FROM users WHERE id = $1 FOR UPDATE", id.0)
+            .fetch_one(&mut *tx)
+            .await?;
+        if name_exists(&mut tx, &email).await? {
+            return Ok(None);
+        }
+        let result = sqlx::query!("UPDATE users SET email = $2 WHERE id = $1", id.0, email)
+            .execute(&mut *tx)
+            .await;
+        match result {
+            Ok(_) => {}
+            Err(error)
+                if error
+                    .as_database_error()
+                    .is_some_and(|e| e.is_unique_violation()) =>
+            {
+                return Ok(None);
+            }
+            Err(error) => return Err(error.into()),
+        }
+        forget_links(&mut tx, id, &["reset", "verify", "email"]).await?;
+        tx.commit().await?;
+        Ok(Some((old, email)))
+    }
+
+    /// If an account with this address has not been confirmed yet, makes a new
+    /// link for it and returns the link's token.
+    pub async fn resend_verification(db: &PgPool, email: &str) -> Result<Option<String>> {
+        let id = sqlx::query_scalar!(
+            "SELECT id FROM users WHERE lower(email) = lower($1) AND signup = 'unverified'",
+            email.trim()
+        )
+        .fetch_optional(db)
+        .await?;
+        match id {
+            Some(id) => Ok(Some(
+                AccountLink::create(db, UserId(id), Purpose::Verify).await?,
+            )),
+            None => Ok(None),
+        }
     }
 
     pub async fn set_fields(db: &PgPool, id: UserId, fields: &serde_json::Value) -> Result<()> {
@@ -276,6 +420,7 @@ impl User {
         )
         .execute(&mut *tx)
         .await?;
+        forget_links(&mut tx, id, &["reset"]).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -299,12 +444,12 @@ impl User {
         sqlx::query!("DELETE FROM sessions WHERE user_id = $1", id.0)
             .execute(&mut *tx)
             .await?;
-        sqlx::query!(
-            "DELETE FROM account_links WHERE user_id = $1 AND purpose = 'reset'",
-            id.0
-        )
-        .execute(&mut *tx)
-        .await?;
+        // Whoever had access before may have made tokens that outlive the
+        // password.
+        sqlx::query!("DELETE FROM api_token WHERE user_id = $1", id.0)
+            .execute(&mut *tx)
+            .await?;
+        forget_links(&mut tx, id, &["reset"]).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -372,6 +517,34 @@ impl User {
         .await?;
         Ok(())
     }
+}
+
+/// Links that were sent to an address that is no longer trusted.
+async fn forget_links(db: &mut PgConnection, user: UserId, purposes: &[&str]) -> Result<()> {
+    let purposes: Vec<String> = purposes
+        .iter()
+        .map(|purpose| (*purpose).to_owned())
+        .collect();
+    sqlx::query!(
+        "DELETE FROM account_links WHERE user_id = $1 AND purpose = ANY($2)",
+        user.0,
+        &purposes
+    )
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Whether someone has this name. A login by an address that is also a name
+/// would go to the name, so the address cannot be used.
+async fn name_exists(db: &mut PgConnection, name: &str) -> Result<bool> {
+    let found = sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM users WHERE lower(name) = lower($1)) AS "found!""#,
+        name
+    )
+    .fetch_one(db)
+    .await?;
+    Ok(found)
 }
 
 /// Trims an email address and checks that it looks like one. Empty means none.

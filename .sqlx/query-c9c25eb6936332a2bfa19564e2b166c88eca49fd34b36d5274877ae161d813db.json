@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, password_hash FROM users\n            WHERE (lower(name) = lower($1) OR lower(email) = lower($1)) AND active",
+  "query": "SELECT id, password_hash, active FROM users\n            WHERE lower(name) = lower($1) OR lower(email) = lower($1)\n            ORDER BY lower(name) = lower($1) DESC LIMIT 1",
   "describe": {
     "columns": [
       {
@@ -24,6 +24,17 @@
             "name": "password_hash"
           }
         }
+      },
+      {
+        "ordinal": 2,
+        "name": "active",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "active"
+          }
+        }
       }
     ],
     "parameters": {
@@ -33,8 +44,9 @@
     },
     "nullable": [
       false,
+      false,
       false
     ]
   },
-  "hash": "787817058818a811b3953d7263fddea26c7aa125f5ebeb37b324767c42445625"
+  "hash": "c9c25eb6936332a2bfa19564e2b166c88eca49fd34b36d5274877ae161d813db"
 }

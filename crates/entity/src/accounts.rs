@@ -84,7 +84,14 @@ impl Content {
             return Err(Error::Invalid(errors));
         }
         let mut tx = self.db.begin().await?;
-        config::update(&mut tx, CONFIG, original, changed).await?;
+        match config::update(&mut tx, CONFIG, original, changed).await {
+            Ok(()) => {}
+            // Importing can leave the settings out. They are the defaults then.
+            Err(Error::NotFound) if *original == AccountSettings::default() => {
+                config::create(&mut tx, CONFIG, changed).await?;
+            }
+            Err(error) => return Err(error),
+        }
         invalidate(&mut tx, &[AccountSettings::CACHE_TAG.to_owned()]).await?;
         tx.commit().await?;
         Ok(())

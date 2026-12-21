@@ -31,17 +31,14 @@ impl App {
         format!("{}{path}", self.site_url.trim_end_matches('/'))
     }
 
-    /// Sends an email. Failures are logged and not shown, so that they cannot
-    /// reveal anything about the account.
-    pub(crate) async fn send_mail(&self, to: &str, subject: &str, text: String) {
-        let message = Message {
+    /// Sends an email in the background. The request never waits for the mail
+    /// server, so how long it takes does not show whether an email was sent.
+    pub(crate) fn send_mail(&self, to: &str, subject: &str, text: String) {
+        self.mailer.send_in_background(Message {
             to: to.to_owned(),
             subject: subject.to_owned(),
             text,
-        };
-        if let Err(error) = self.mailer.send(message).await {
-            tracing::error!(?error, "could not send an email");
-        }
+        });
     }
 
     async fn site_name(&self, visitor: &Visitor) -> String {
@@ -123,21 +120,32 @@ pub(crate) async fn register(
                 form.email.trim(),
                 &format!("Confirm your account on {name}"),
                 text,
-            )
-            .await;
+            );
             None
         }
         // Telling people that an address has an account would help anyone who
         // wants to find out, so the owner is told by email instead.
         Err(AuthError::EmailTaken(email)) => {
             let name = app.site_name(&visitor).await;
-            let text = format!(
-                "Someone tried to create an account on {name} with this email address, but it \
-                 already has one.\n\nIf that was you, you can set a new password here:\n\n{}\n",
-                app.link("/user/password")
-            );
-            app.send_mail(&email, &format!("Your account on {name}"), text)
-                .await;
+            // Whoever registered but never confirmed gets a new link, so that
+            // someone else cannot keep their address from them.
+            if let Some(token) = User::resend_verification(&app.db, &email).await? {
+                let text = format!(
+                    "To finish creating your account on {name}, open this link within 24 \
+                     hours:\n\n{}\n\nIf you did not ask for an account, ignore this \
+                     message.\n",
+                    app.link(&format!("/user/verify/{token}"))
+                );
+                app.send_mail(&email, &format!("Confirm your account on {name}"), text);
+            } else {
+                let text = format!(
+                    "Someone tried to create an account on {name} with this email address, \
+                     but it already has one.\n\nIf that was you, you can set a new password \
+                     here:\n\n{}\n",
+                    app.link("/user/password")
+                );
+                app.send_mail(&email, &format!("Your account on {name}"), text);
+            }
             None
         }
         Err(error @ (AuthError::NameTaken(_) | AuthError::EmptyName | AuthError::InvalidName)) => {
@@ -158,6 +166,37 @@ pub(crate) async fn register(
         "We sent you a link to confirm your address. It works for 24 hours.",
         None,
     ))
+}
+
+/// Shows a button instead of using the link up, because programs that check
+/// links in email, such as mail scanners, open them without anyone asking.
+pub(crate) async fn verify_form(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+    Path(token): Path<String>,
+) -> Result<Response> {
+    if !AccountLink::check(&app.db, &token, Purpose::Verify).await? {
+        return Ok(invalid_link(&visitor, "/user/login", "Log in"));
+    }
+    Ok(confirm_page(
+        &visitor,
+        "Confirm your email address",
+        "Press the button to finish creating your account.",
+        "Confirm my address",
+    ))
+}
+
+/// A page with one button, which sends the page's own address a POST.
+pub(crate) fn confirm_page(
+    visitor: &Visitor,
+    heading: &str,
+    message: &str,
+    button: &str,
+) -> Response {
+    visitor.page(
+        "ConfirmLink",
+        json!({ "heading": heading, "message": message, "button": button }),
+    )
 }
 
 pub(crate) async fn verify(
@@ -187,6 +226,51 @@ pub(crate) async fn verify(
         ),
         Verified::Invalid => invalid_link(&visitor, "/user/login", "Log in"),
     })
+}
+
+pub(crate) async fn email_form(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+    Path(token): Path<String>,
+) -> Result<Response> {
+    if !User::email_link_is_valid(&app.db, &token).await? {
+        return Ok(invalid_link(&visitor, "/user/login", "Log in"));
+    }
+    Ok(confirm_page(
+        &visitor,
+        "Confirm your new email address",
+        "Press the button to use this address for your account.",
+        "Confirm my address",
+    ))
+}
+
+pub(crate) async fn email_confirm(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+    Path(token): Path<String>,
+) -> Result<Response> {
+    let Some((old, new)) = User::confirm_email(&app.db, &token).await? else {
+        return Ok(invalid_link(&visitor, "/user/login", "Log in"));
+    };
+    if let Some(old) = old {
+        let name = &visitor.site.name;
+        let text = format!(
+            "The email address of your account on {name} was changed to {new}.\n\nIf it was not \
+             you, someone else has access to your account. Contact the people who run the \
+             site.\n"
+        );
+        app.send_mail(
+            &old,
+            &format!("Your email address on {name} was changed"),
+            text,
+        );
+    }
+    Ok(notice(
+        &visitor,
+        "Your email address is changed",
+        "From now on, we use the new address.",
+        Some(("/user/account", "Your account")),
+    ))
 }
 
 fn invalid_link(visitor: &Visitor, url: &str, label: &str) -> Response {
@@ -220,12 +304,12 @@ pub(crate) async fn reset_request(
             let name = app.site_name(&visitor).await;
             let text = format!(
                 "Someone asked to reset the password of your account on {name}. To choose a new \
-                 one, open this link within an hour:\n\n{}\n\nIf it was not you, ignore this \
+                 one, open this link within an hour:\n\n{}\n\nChoosing a new password also logs you out \
+                 everywhere and deletes your access tokens. If it was not you, ignore this \
                  message. Your password stays as it is.\n",
                 app.link(&format!("/user/reset/{token}"))
             );
-            app.send_mail(&to, &format!("Reset your password on {name}"), text)
-                .await;
+            app.send_mail(&to, &format!("Reset your password on {name}"), text);
         }
         Ok(None) => {}
         Err(error @ AuthError::TooManyAttempts) => {

@@ -27,7 +27,7 @@ Set these in `.env`:
 | Variable | Meaning |
 |---|---|
 | `SITE_URL` | The address of the site, such as `https://example.com`. Links in email start with it. Set it in production: without it, links only work on the computer that runs the site. |
-| `SMTP_URL` | The mail server, such as `smtp://user:password@mail.example.com:587`. Without it, email is written to the log instead of being sent. |
+| `SMTP_URL` | The mail server, such as `smtps://user:password@mail.example.com:465`, or `smtp://user:password@mail.example.com:587?tls=required`. A password is refused unless the connection is encrypted (or the host is `localhost`). Without it, email is written to the log instead of being sent. |
 | `MAIL_FROM` | The address that email comes from. |
 
 Under People, then Account settings, choose whether visitors can register (and whether an

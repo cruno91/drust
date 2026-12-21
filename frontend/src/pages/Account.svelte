@@ -21,8 +21,16 @@
     email: string | null;
     profile: { fields: FormField[]; values: Record<string, FieldValue[]> };
     errors: Errors;
+    emailNotice?: string;
   }
-  let { tokens, days, email, profile, errors: saved }: Props = $props();
+  let { tokens, days, email, profile, errors: saved, emailNotice }: Props = $props();
+
+  const emailChange = useForm({ email: '', password: '' });
+
+  function changeEmail(event: SubmitEvent) {
+    event.preventDefault();
+    emailChange.post('/user/account/email', { onSuccess: () => emailChange.reset() });
+  }
 
   const password = useForm({ current: '', new: '' });
 
@@ -34,7 +42,6 @@
   // The form keeps what the person typed, so it only reads the props once.
   let details = $state(
     untrack(() => ({
-      email: email ?? '',
       fields: Object.fromEntries(
         profile.fields.map((field) => {
           const values = profile.values[field.name];
@@ -88,11 +95,9 @@
 <Title text="Your account" />
 
 <h1>Your account</h1>
+{#if profile.fields.length}
 <h2>Your details</h2>
 <form onsubmit={saveDetails}>
-  <Field label="Email address" error={saved.email}>
-    <input type="email" autocomplete="email" bind:value={details.email} />
-  </Field>
   {#each profile.fields as field (field.name)}
     <FieldInput
       {field}
@@ -102,6 +107,25 @@
     />
   {/each}
   <button disabled={savingDetails}>Save details</button>
+</form>
+{/if}
+
+<h2>Email address</h2>
+<p>Your address is {email ?? 'not set'}.</p>
+{#if emailNotice}<p class="moderation" role="status">{emailNotice}</p>{/if}
+<form onsubmit={changeEmail}>
+  <Field label="New email address" error={emailChange.errors.email}>
+    <input type="email" autocomplete="email" required bind:value={emailChange.email} />
+  </Field>
+  <Field label="Your password" error={emailChange.errors.password}>
+    <input
+      type="password"
+      autocomplete="current-password"
+      required
+      bind:value={emailChange.password}
+    />
+  </Field>
+  <button disabled={emailChange.processing}>Change email address</button>
 </form>
 
 <h2>Change your password</h2>

@@ -298,6 +298,7 @@ async fn people_props(app: &App, visitor: &Visitor) -> Result<Value> {
                 "email": user.email,
                 "active": user.active,
                 "awaitingApproval": user.awaiting_approval,
+                "unverified": user.unverified,
                 "roles": user.roles.iter().map(RoleId::as_str).collect::<Vec<_>>(),
                 "isSelf": visitor.account.id() == Some(user.id),
             })

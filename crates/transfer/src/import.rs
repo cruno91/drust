@@ -60,6 +60,11 @@ pub async fn import(
     for (name, item) in &mut items {
         fill_defaults(name, item);
     }
+    // Every site has account settings, so files from before they existed mean
+    // the defaults.
+    items
+        .entry("accounts".to_owned())
+        .or_insert_with(|| json!(AccountSettings::default()));
     let items = &items;
     let mut tx = db.begin().await?;
     // Nobody else changes the setup in the meantime.

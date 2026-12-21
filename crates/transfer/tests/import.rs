@@ -278,3 +278,37 @@ async fn account_settings_are_moved_and_checked(db: PgPool) {
     assert_eq!(report.problems.len(), 1, "{:?}", report.problems);
     assert!(report.problems[0].starts_with("accounts:"));
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn files_without_account_settings_mean_the_defaults(db: PgPool) {
+    let site = Site::new(db).await;
+    let current = site.content.account_settings().await.unwrap();
+    let open = rustpal_entity::AccountSettings {
+        registration: rustpal_entity::Registration::Visitors,
+        fields: vec![],
+    };
+    site.content
+        .save_account_settings(&current, &open)
+        .await
+        .unwrap();
+
+    let mut items = site.items().await;
+    items.remove("accounts");
+    let report = site.check(&items).await;
+    assert_eq!(names(&report.changed), ["accounts"]);
+    assert!(report.deleted.is_empty());
+    site.import(&items).await;
+    let settings = site.content.account_settings().await.unwrap();
+    assert_eq!(settings, current);
+
+    // Even if the row is gone, the settings can be saved again.
+    sqlx::query!("DELETE FROM config WHERE name = 'accounts'")
+        .execute(&site.db)
+        .await
+        .unwrap();
+    site.content
+        .save_account_settings(&current, &open)
+        .await
+        .unwrap();
+    assert_eq!(site.content.account_settings().await.unwrap(), open);
+}

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, name, email, active, coalesce(signup = 'pending', false) AS \"awaiting_approval!\",\n                ARRAY(SELECT role_id FROM user_roles WHERE user_id = users.id) AS \"roles!\"\n            FROM users ORDER BY lower(name)",
+  "query": "SELECT id, name, email, active, coalesce(signup = 'pending', false) AS \"awaiting_approval!\",\n                coalesce(signup = 'unverified', false) AS \"unverified!\",\n                ARRAY(SELECT role_id FROM user_roles WHERE user_id = users.id) AS \"roles!\"\n            FROM users ORDER BY lower(name)",
   "describe": {
     "columns": [
       {
@@ -55,6 +55,12 @@
       },
       {
         "ordinal": 5,
+        "name": "unverified!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
         "name": "roles!",
         "type_info": "TextArray",
         "origin": "Expression"
@@ -69,8 +75,9 @@
       true,
       false,
       null,
+      null,
       null
     ]
   },
-  "hash": "1ef740ede3c1a36b2f11657e8e6835ce72c5b21517074252d3d233f2307b4ebe"
+  "hash": "27415aee87d4653dab5393ad56224af48c1207f68ee659a060aaaaecc196db31"
 }
