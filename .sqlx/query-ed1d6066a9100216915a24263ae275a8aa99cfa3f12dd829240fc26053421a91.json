@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES\n        ('\\x01', $1, now() - interval '1 day'), ('\\x02', $1, now() + interval '1 day')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ed1d6066a9100216915a24263ae275a8aa99cfa3f12dd829240fc26053421a91"
+}

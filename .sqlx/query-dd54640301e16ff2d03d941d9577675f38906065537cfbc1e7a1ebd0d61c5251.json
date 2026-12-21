@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT entity.id, owner_id, title, fields AS \"fields: Json<Fields>\",\n                key, extension, bytes, width, height\n            FROM entity\n            JOIN revision_translation ON revision_id = current_revision AND langcode = $1\n            JOIN media_file ON entity_id = entity.id\n            WHERE entity.id = ANY($2) ORDER BY entity.id DESC",
+  "query": "SELECT entity.id, owner_id, title, fields AS \"fields: Json<Fields>\",\n                key, extension, bytes, width, height, focal_x, focal_y\n            FROM entity\n            JOIN revision_translation ON revision_id = current_revision AND langcode = $1\n            JOIN media_file ON entity_id = entity.id\n            WHERE entity.id = ANY($2) ORDER BY entity.id DESC",
   "describe": {
     "columns": [
       {
@@ -101,6 +101,28 @@
             "name": "height"
           }
         }
+      },
+      {
+        "ordinal": 9,
+        "name": "focal_x",
+        "type_info": "Float4",
+        "origin": {
+          "Table": {
+            "table": "media_file",
+            "name": "focal_x"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "focal_y",
+        "type_info": "Float4",
+        "origin": {
+          "Table": {
+            "table": "media_file",
+            "name": "focal_y"
+          }
+        }
       }
     ],
     "parameters": {
@@ -118,8 +140,10 @@
       false,
       false,
       true,
-      true
+      true,
+      false,
+      false
     ]
   },
-  "hash": "d5618af806fdd117a9466b6e9bac36b3b0b9d2ee884ff18a89bc0ee4cb63974b"
+  "hash": "dd54640301e16ff2d03d941d9577675f38906065537cfbc1e7a1ebd0d61c5251"
 }

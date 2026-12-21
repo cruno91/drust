@@ -23,7 +23,14 @@ pub struct Snapshot {
 
 /// Whether this is the name of something that can be moved between sites.
 pub(crate) fn is_known(name: &str) -> bool {
-    let prefixes = ["content_type.", "menu.", "role.", "view.", "vocabulary."];
+    let prefixes = [
+        "content_type.",
+        "image_style.",
+        "menu.",
+        "role.",
+        "view.",
+        "vocabulary.",
+    ];
     matches!(name, "accounts" | "blocks" | "site")
         || prefixes.iter().any(|prefix| name.starts_with(prefix))
 }

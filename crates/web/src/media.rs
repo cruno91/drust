@@ -9,7 +9,10 @@ use axum::{
 };
 use rustpal_core::EntityId;
 use rustpal_entity::{Error as EntityError, Operation};
-use rustpal_media::{CREATE_MEDIA, Error as MediaError, Media, MediaFile, PAGE_SIZE, Upload};
+use rustpal_media::{
+    ADMINISTER_IMAGE_STYLES, CREATE_MEDIA, Error as MediaError, ImageStyle, Media, MediaFile,
+    OpenFile, PAGE_SIZE, Upload,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -19,7 +22,10 @@ pub(crate) const MAX_UPLOAD: usize = 25 * 1024 * 1024;
 
 /// Sends a file to anyone who has the link.
 pub(crate) async fn file(State(app): State<App>, Path(name): Path<String>) -> Result<Response> {
-    let file = app.media.open(&name).await?;
+    Ok(send(app.media.open(&name).await?))
+}
+
+fn send(file: OpenFile) -> Response {
     let disposition = if file.inline { "inline" } else { "attachment" };
     let headers = [
         (header::CONTENT_TYPE, file.content_type),
@@ -29,30 +35,50 @@ pub(crate) async fn file(State(app): State<App>, Path(name): Path<String>) -> Re
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
     ];
     let length = [(header::CONTENT_LENGTH, file.contents.meta.size.to_string())];
-    Ok((
+    (
         headers,
         length,
         Body::from_stream(file.contents.into_stream()),
     )
-        .into_response())
+        .into_response()
+}
+
+/// Sends an image in a style, making it first if nobody has asked for it yet.
+pub(crate) async fn styled_file(
+    State(app): State<App>,
+    Path((style, name)): Path<(String, String)>,
+) -> Result<Response> {
+    let file = app.media.open_styled(&style, &name).await?;
+    Ok(send(file))
 }
 
 /// What pages need to show the media.
 pub(crate) fn props(media: &Media) -> Value {
+    props_in(media, None)
+}
+
+/// What pages need to show the media, in the style if there is one.
+pub(crate) fn props_in(media: &Media, style: Option<&ImageStyle>) -> Value {
     let (alt, width, height) = match &media.file {
         MediaFile::Image { alt, width, height } => (Some(alt), Some(width), Some(height)),
         MediaFile::Document => (None, None, None),
     };
+    let styled = style.and_then(|style| Some((media.style_url(style)?, media.style_size(style)?)));
+    let (url, srcset, width, height) = match styled {
+        Some((url, (width, height))) => (url, String::new(), Some(width), Some(height)),
+        None => (media.url(), media.srcset(), width.copied(), height.copied()),
+    };
     json!({
         "id": media.id,
         "name": media.name,
-        "url": media.url(),
+        "url": url,
         "thumbnail": media.thumbnail(),
-        "srcset": media.srcset(),
+        "srcset": srcset,
         "alt": alt,
         "width": width,
         "height": height,
         "bytes": media.bytes,
+        "focalPoint": media.focal_point,
     })
 }
 
@@ -147,6 +173,12 @@ pub(crate) async fn upload(
     }
 }
 
+/// The image in the thumbnail style, to show where crops will fall.
+async fn preview(app: &App, media: &Media) -> Result<Option<String>> {
+    let style = app.media.style("thumbnail").await?;
+    Ok(style.and_then(|style| media.style_url(&style)))
+}
+
 async fn item_props(app: &App, visitor: &Visitor, media: &Media) -> Result<Value> {
     let used_by = app.media.used_by(media).await?;
     let in_blocks = app.layout.uses_image(media.id).await?;
@@ -163,6 +195,7 @@ async fn item_props(app: &App, visitor: &Visitor, media: &Media) -> Result<Value
         .is_allowed();
     Ok(json!({
         "item": props(media),
+        "preview": preview(app, media).await?,
         "usedBy": nodes.iter().map(summary).collect::<Vec<_>>(),
         "uses": used_by.len() + usize::from(in_blocks),
         "inBlocks": in_blocks,
@@ -225,4 +258,147 @@ pub(crate) async fn delete(
     }
     app.media.delete(&media).await?;
     Ok(Redirect::to("/admin/media"))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct FocalPoint {
+    x: f32,
+    y: f32,
+}
+
+pub(crate) async fn set_focal_point(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+    Path(id): Path<i64>,
+    Json(point): Json<FocalPoint>,
+) -> Result<Response> {
+    let media = app.media.get(EntityId(id)).await?;
+    if !media
+        .edit_access(&visitor.account, &visitor.permissions)
+        .is_allowed()
+    {
+        return Err(Error::Denied);
+    }
+    match app.media.set_focal_point(&media, point.x, point.y).await {
+        Ok(()) => Ok(Redirect::to(&format!("/admin/media/{id}")).into_response()),
+        Err(MediaError::Entity(EntityError::Invalid(errors))) => {
+            let props = item_props(&app, &visitor, &media).await?;
+            Ok(visitor.invalid("AdminMediaItem", props, &errors))
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+async fn styles_props(app: &App) -> Result<Value> {
+    let styles = app.media.styles().await?;
+    let types = app.content.types().await?;
+    let styles: Vec<_> = styles
+        .iter()
+        .map(|style| {
+            let users: Vec<_> = types
+                .iter()
+                .filter(|content_type| uses_style(content_type, &style.id))
+                .map(|content_type| &content_type.label)
+                .collect();
+            json!({ "style": style, "usedBy": users })
+        })
+        .collect();
+    Ok(json!({ "styles": styles }))
+}
+
+fn uses_style(content_type: &rustpal_entity::ContentType, id: &str) -> bool {
+    content_type
+        .fields
+        .iter()
+        .any(|field| field.image_style.as_deref() == Some(id))
+}
+
+pub(crate) async fn styles(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+) -> Result<Response> {
+    visitor.require(&ADMINISTER_IMAGE_STYLES)?;
+    Ok(visitor.page("AdminImageStyles", styles_props(&app).await?))
+}
+
+/// Shows the styles again with what went wrong. The keys of errors for an
+/// existing style start with its ID.
+async fn refuse_style(
+    app: &App,
+    visitor: &Visitor,
+    errors: &BTreeMap<String, String>,
+) -> Result<Response> {
+    let visitor = Visitor {
+        url: "/admin/media/styles".to_owned(),
+        ..visitor.clone()
+    };
+    Ok(visitor.invalid("AdminImageStyles", styles_props(app).await?, errors))
+}
+
+pub(crate) async fn create_style(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+    Json(style): Json<ImageStyle>,
+) -> Result<Response> {
+    visitor.require(&ADMINISTER_IMAGE_STYLES)?;
+    match app.media.create_style(&style).await {
+        Ok(()) => Ok(Redirect::to("/admin/media/styles").into_response()),
+        Err(MediaError::Entity(EntityError::Invalid(errors))) => {
+            refuse_style(&app, &visitor, &errors).await
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct StyleChange {
+    original: ImageStyle,
+    changed: ImageStyle,
+}
+
+pub(crate) async fn update_style(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+    Path(id): Path<String>,
+    Json(form): Json<StyleChange>,
+) -> Result<Response> {
+    visitor.require(&ADMINISTER_IMAGE_STYLES)?;
+    if form.original.id != id {
+        return Err(Error::NotFound);
+    }
+    let errors = match app.media.update_style(&form.original, &form.changed).await {
+        Ok(()) => return Ok(Redirect::to("/admin/media/styles").into_response()),
+        Err(MediaError::Entity(EntityError::Invalid(errors))) => errors
+            .into_iter()
+            .map(|(field, message)| (format!("{id}.{field}"), message))
+            .collect(),
+        Err(MediaError::Entity(EntityError::Conflict)) => {
+            let message = "Someone else has changed this style since you opened it.";
+            BTreeMap::from([(format!("{id}.form"), message.to_owned())])
+        }
+        Err(error) => return Err(error.into()),
+    };
+    refuse_style(&app, &visitor, &errors).await
+}
+
+pub(crate) async fn delete_style(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+    Path(id): Path<String>,
+) -> Result<Response> {
+    visitor.require(&ADMINISTER_IMAGE_STYLES)?;
+    let style = app.media.style(&id).await?.ok_or(Error::NotFound)?;
+    // The library refuses if a media field uses the style.
+    match app.media.delete_style(&style).await {
+        Ok(()) => {}
+        Err(MediaError::Entity(EntityError::Invalid(errors))) => {
+            let errors = errors
+                .into_iter()
+                .map(|(field, message)| (format!("{id}.{field}"), message))
+                .collect();
+            return refuse_style(&app, &visitor, &errors).await;
+        }
+        Err(error) => return Err(error.into()),
+    }
+    Ok(Redirect::to("/admin/media/styles").into_response())
 }

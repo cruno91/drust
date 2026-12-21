@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT data ->> 'label' AS \"label!\" FROM config\n            WHERE starts_with(name, 'content_type.') AND EXISTS (\n                SELECT 1 FROM jsonb_array_elements(data -> 'fields') AS field\n                WHERE field ->> 'image_style' = $1)\n            ORDER BY name",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "label!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "8ef1da3e27138dfbc1a8a7845c9ad9521d8291d4d0cb0aebeb4e70f1ab4021c2"
+}

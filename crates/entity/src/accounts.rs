@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use rustpal_cache::invalidate;
 use serde::{Deserialize, Serialize};
 
-use crate::{Content, ContentType, Error, FieldDefinition, Result, config};
+use crate::{Content, ContentType, Error, FieldDefinition, Result, TypeContext, config};
 
 const CONFIG: &str = "accounts";
 
@@ -50,7 +50,12 @@ impl AccountSettings {
     /// What is wrong with the settings, by form field. Does not need the
     /// database, so that importing can use it too.
     pub fn errors(&self, content: &Content) -> BTreeMap<String, String> {
-        let mut errors = match self.profile_type().check(&content.field_types, &[]) {
+        let mut errors = match self.profile_type().check(&TypeContext {
+            field_types: &content.field_types,
+            vocabularies: &[],
+            types: &[],
+            image_styles: &[],
+        }) {
             Ok(()) => BTreeMap::new(),
             Err(Error::Invalid(errors)) => errors,
             Err(_) => BTreeMap::new(),

@@ -10,6 +10,7 @@ mod media;
 mod middleware;
 mod node;
 mod renderer;
+mod reports;
 mod session;
 mod setup;
 mod taxonomy;
@@ -47,6 +48,7 @@ pub struct App {
     db: PgPool,
     content: Arc<Content>,
     media: MediaLibrary,
+    files: Arc<dyn ObjectStore>,
     views: Views,
     layout: Layout,
     pages: Cache<middleware::CachedPage>,
@@ -69,10 +71,11 @@ impl App {
     ) -> Result<Self> {
         let content = Arc::new(Content::new(db.clone())?);
         let views = Views::new(db.clone(), content.clone());
-        let media = MediaLibrary::new(db.clone(), files);
+        let media = MediaLibrary::new(db.clone(), files.clone());
         Ok(Self {
             layout: Layout::new(db.clone(), content.clone(), views.clone(), media.clone())?,
             media,
+            files,
             views,
             content,
             pages: Cache::new(db.clone(), CACHED_PAGES),
@@ -184,6 +187,16 @@ impl App {
                     .post(media::upload)
                     .layer(DefaultBodyLimit::max(media::MAX_UPLOAD)),
             )
+            .route(
+                "/admin/media/styles",
+                get(media::styles).post(media::create_style),
+            )
+            .route("/admin/media/styles/{id}", post(media::update_style))
+            .route("/admin/media/styles/{id}/delete", post(media::delete_style))
+            .route(
+                "/admin/media/{id}/focal-point",
+                post(media::set_focal_point),
+            )
             .route("/admin/media/{id}", get(media::show).post(media::update))
             .route("/admin/media/{id}/delete", post(media::delete))
             .route("/admin/content-search", get(layout::search_content))
@@ -213,12 +226,17 @@ impl App {
                 get(admin::account_settings).post(admin::save_account_settings),
             )
             .route("/admin/people/{id}", post(admin::update_user))
+            .route("/admin/reports/logs", get(reports::logs))
+            .route("/admin/reports/status", get(reports::status))
+            .route("/admin/reports/jobs/{id}/retry", post(reports::retry_job))
+            .route("/admin/reports/jobs/{id}/delete", post(reports::delete_job))
             .fallback(node::show_alias)
             .layer(from_fn_with_state(self.clone(), middleware::identify))
             .layer(from_fn_with_state(self.clone(), middleware::cache_pages))
             .layer(from_fn_with_state(self.clone(), middleware::guard))
             .nest_service(rustpal_api::BASE_PATH, api)
             .route("/files/{name}", get(media::file))
+            .route("/files/styles/{style}/{name}", get(media::styled_file))
             .nest_service("/assets", ServeDir::new(dist.join("assets")))
             .layer(TraceLayer::new_for_http())
             .with_state(self)

@@ -41,6 +41,7 @@ struct Reply {
     location: Option<String>,
     cookie: Option<String>,
     body: String,
+    bytes: Vec<u8>,
 }
 
 impl Reply {
@@ -111,17 +112,19 @@ impl Client {
                 .get(name)
                 .map(|value| value.to_str().unwrap().to_owned())
         };
+        let status = response.status();
+        let (location, cookie) = (text(header::LOCATION), text(header::SET_COOKIE));
+        let bytes = to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec();
         Reply {
-            status: response.status(),
-            location: text(header::LOCATION),
-            cookie: text(header::SET_COOKIE),
-            body: String::from_utf8(
-                to_bytes(response.into_body(), usize::MAX)
-                    .await
-                    .unwrap()
-                    .to_vec(),
-            )
-            .unwrap(),
+            status,
+            location,
+            cookie,
+            // Files are not text.
+            body: String::from_utf8_lossy(&bytes).into_owned(),
+            bytes,
         }
     }
 
@@ -791,6 +794,239 @@ async fn content_can_use_media(db: PgPool) {
     );
 }
 
+fn png(width: u32, height: u32) -> Vec<u8> {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::RgbImage::new(width, height)
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    bytes.into_inner()
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn styled_images_are_made_for_current_links_only(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    User::create(&db, "ada", PASSWORD, &[]).await.unwrap();
+    let ada = visitor.log_in("ada").await;
+    let reply = upload(&admin, "fjord.png", "A fjord", &png(1000, 500)).await;
+    let id = serde_json::from_str::<Value>(&reply.body).unwrap()["id"].take();
+    let page = format!("/admin/media/{id}");
+    let link = |props: Value| {
+        let name = props["item"]["url"].as_str().unwrap().rsplit('/').next();
+        let key = name.unwrap().split('-').next().unwrap().to_owned();
+        let preview = props["preview"].as_str().unwrap().to_owned();
+        (key, preview)
+    };
+    let (key, old) = link(admin.get(&page).await.props());
+    assert!(
+        old.starts_with(&format!("/files/styles/thumbnail/{key}-")),
+        "{old}"
+    );
+
+    let styled = html(&visitor, &old).await;
+    assert_eq!(styled.status, StatusCode::OK);
+    let again = html(&visitor, &old).await;
+    assert_eq!(again.bytes, styled.bytes);
+    assert!(styled.bytes.starts_with(&[0xff, 0xd8]));
+    for url in [
+        old.replace("thumbnail", "nothing"),
+        old.replace(&key, "0000"),
+        old.replace(".jpg", ".gif"),
+    ] {
+        assert_eq!(
+            html(&visitor, &url).await.status,
+            StatusCode::NOT_FOUND,
+            "{url}"
+        );
+    }
+
+    let focal = format!("{page}/focal-point");
+    let point = json!({ "x": 0.25, "y": 0.75 });
+    assert_eq!(
+        ada.post(&focal, point.clone()).await.status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        visitor.post(&focal, point.clone()).await.status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        admin.post(&focal, point).await.status,
+        StatusCode::SEE_OTHER
+    );
+    let moved = admin.get(&page).await.props();
+    assert_eq!(moved["item"]["focalPoint"], json!([0.25, 0.75]));
+    let (_, new) = link(moved);
+    assert_ne!(old, new);
+    assert_eq!(html(&visitor, &new).await.status, StatusCode::OK);
+    assert_eq!(html(&visitor, &old).await.status, StatusCode::NOT_FOUND);
+
+    let wrong = admin.post(&focal, json!({ "x": 2, "y": 0.5 })).await;
+    assert_eq!(wrong.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let notes = upload(&admin, "notes.txt", "", b"hello").await;
+    let notes: Value = serde_json::from_str(&notes.body).unwrap();
+    let url = format!(
+        "/files/styles/thumbnail/{}",
+        notes["url"].as_str().unwrap().rsplit('/').next().unwrap()
+    );
+    assert_eq!(html(&visitor, &url).await.status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn only_those_who_may_manage_image_styles(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    User::create(&db, "ada", PASSWORD, &[]).await.unwrap();
+    let ada = visitor.log_in("ada").await;
+    let style =
+        json!({ "id": "banner", "label": "Banner", "width": 1200, "height": 300, "crop": true });
+    let change = json!({ "original": style, "changed": style });
+    for client in [&visitor, &ada] {
+        assert_eq!(
+            client.get("/admin/media/styles").await.status,
+            StatusCode::FORBIDDEN
+        );
+        for (url, body) in [
+            ("/admin/media/styles", style.clone()),
+            ("/admin/media/styles/thumbnail", change.clone()),
+            ("/admin/media/styles/thumbnail/delete", json!({})),
+        ] {
+            assert_eq!(
+                client.post(url, body).await.status,
+                StatusCode::FORBIDDEN,
+                "{url}"
+            );
+        }
+    }
+    let props = admin.get("/admin/media/styles").await.props();
+    assert_eq!(props["styles"].as_array().unwrap().len(), 4);
+
+    let created = admin.post("/admin/media/styles", style.clone()).await;
+    assert_eq!(created.status, StatusCode::SEE_OTHER);
+    let invalid =
+        json!({ "id": "small", "label": "Small", "width": 5, "height": null, "crop": true });
+    let refused = admin.post("/admin/media/styles", invalid).await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(refused.body.contains("width") && refused.body.contains("height"));
+    let taken = admin.post("/admin/media/styles", style.clone()).await;
+    assert_eq!(taken.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let wider =
+        json!({ "id": "banner", "label": "Banner", "width": 1400, "height": 300, "crop": true });
+    let edit = json!({ "original": style, "changed": wider });
+    let url = "/admin/media/styles/banner";
+    assert_eq!(
+        admin.post(url, edit.clone()).await.status,
+        StatusCode::SEE_OTHER
+    );
+    assert_eq!(
+        admin.post(url, edit).await.status,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let gone = admin
+        .post("/admin/media/styles/banner/delete", json!({}))
+        .await;
+    assert_eq!(gone.status, StatusCode::SEE_OTHER);
+    let props = admin.get("/admin/media/styles").await.props();
+    assert_eq!(props["styles"].as_array().unwrap().len(), 4);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_style_in_use_cannot_be_deleted(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    let url = "/admin/types/article";
+    let original = admin.get(url).await.props()["type"].take();
+    let mut changed = original.clone();
+    let field = json!({
+        "name": "files", "label": "Files", "field_type": "media", "image_style": "thumbnail"
+    });
+    changed["fields"].as_array_mut().unwrap().push(field);
+    let saved = admin
+        .post(url, json!({ "original": original, "changed": changed }))
+        .await;
+    assert_eq!(saved.status, StatusCode::SEE_OTHER);
+
+    let label = original["label"].as_str().unwrap();
+    let delete = "/admin/media/styles/thumbnail/delete";
+    let refused = admin.post(delete, json!({})).await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(refused.body.contains(label), "{}", refused.body);
+    let props = admin.get("/admin/media/styles").await.props();
+    assert_eq!(props["styles"][2]["usedBy"], json!([label]));
+
+    // Styles that do not exist, or on other kinds of fields, are refused.
+    let mut unknown = changed.clone();
+    unknown["fields"][2]["image_style"] = json!("nothing");
+    let reply = admin
+        .post(url, json!({ "original": changed, "changed": unknown }))
+        .await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(reply.body.contains("fields.2.image_style"));
+
+    let mut free = changed.clone();
+    free["fields"][2]
+        .as_object_mut()
+        .unwrap()
+        .remove("image_style");
+    admin
+        .post(url, json!({ "original": changed, "changed": free }))
+        .await;
+    assert_eq!(
+        admin.post(delete, json!({})).await.status,
+        StatusCode::SEE_OTHER
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn media_fields_show_images_in_their_style(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    let reply = upload(&admin, "fjord.png", "A fjord", &png(1000, 500)).await;
+    let id = serde_json::from_str::<Value>(&reply.body).unwrap()["id"].take();
+    let url = "/admin/types/article";
+    let original = admin.get(url).await.props()["type"].take();
+    let mut changed = original.clone();
+    let field = json!({
+        "name": "files", "label": "Files", "field_type": "media", "image_style": "medium"
+    });
+    changed["fields"].as_array_mut().unwrap().push(field);
+    admin
+        .post(url, json!({ "original": original, "changed": changed }))
+        .await;
+    let mut node = article("First", None);
+    node["fields"]["files"] = json!([{ "type": "ref", "value": id }]);
+    admin.post("/node/add/article", node).await;
+
+    let shown = |page: Value| page["fields"][1]["media"][0].clone();
+    let media = shown(visitor.get("/hello").await.props());
+    let link = media["url"].as_str().unwrap().to_owned();
+    assert!(link.starts_with("/files/styles/medium/"), "{link}");
+    assert_eq!(
+        (media["width"].clone(), media["height"].clone()),
+        (json!(400), json!(200))
+    );
+    assert_eq!(media["srcset"], "");
+    assert_eq!(html(&visitor, &link).await.status, StatusCode::OK);
+
+    // A changed style gives a new link, also on pages that were cached.
+    let styles = admin.get("/admin/media/styles").await.props();
+    let medium = styles["styles"][1]["style"].clone();
+    let mut smaller = medium.clone();
+    smaller["width"] = json!(300);
+    admin
+        .post(
+            "/admin/media/styles/medium",
+            json!({ "original": medium, "changed": smaller }),
+        )
+        .await;
+    let media = shown(visitor.get("/hello").await.props());
+    assert_ne!(media["url"], link.as_str());
+    assert_eq!(media["width"], 300);
+    assert_eq!(html(&visitor, &link).await.status, StatusCode::NOT_FOUND);
+}
+
 #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
 async fn images_in_text_follow_the_library(db: PgPool) {
     let visitor = Client::site(&db).await;
@@ -1221,6 +1457,428 @@ async fn tokens_open_the_api_for_their_owner(db: PgPool) {
         read(format!("Bearer {token}")).await,
         StatusCode::UNAUTHORIZED
     );
+}
+
+/// Adds a field of every new type to articles.
+async fn article_with_new_fields(admin: &Client) {
+    let url = "/admin/types/article";
+    let original = admin.get(url).await.props()["type"].take();
+    let mut changed = original.clone();
+    let field = |name: &str, field_type: &str, settings: Value| {
+        let mut field = json!({
+            "name": name, "label": name, "field_type": field_type,
+            "required": false, "multiple": false, "vocabulary": null,
+        });
+        field
+            .as_object_mut()
+            .unwrap()
+            .extend(settings.as_object().unwrap().clone());
+        field
+    };
+    let size = json!({ "options": [
+        { "key": "small", "label": "Small one" }, { "key": "large", "label": "Large one" },
+    ] });
+    for new in [
+        field("day", "date", json!({})),
+        field("start", "date_time", json!({})),
+        field("website", "link", json!({})),
+        field("size", "list", size),
+        field("contact", "email", json!({})),
+        field("price", "decimal", json!({})),
+        field("related", "content", json!({ "multiple": true })),
+    ] {
+        changed["fields"].as_array_mut().unwrap().push(new);
+    }
+    let reply = admin
+        .post(url, json!({ "original": original, "changed": changed }))
+        .await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn content_with_every_new_field_type_is_made_through_the_form(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    article_with_new_fields(&admin).await;
+    let other = admin
+        .post("/node/add/article", article("Other", None))
+        .await;
+    assert_eq!(other.status, StatusCode::SEE_OTHER);
+    let other = visitor.get("/hello").await.props()["node"]["id"].clone();
+
+    let mut node = article("Meetup", None);
+    node["alias"] = json!("/meetup");
+    node["fields"] = json!({
+        "day": [{ "type": "date", "value": "2026-12-04" }],
+        "start": [{ "type": "date_time", "value": "2026-12-04T10:30:00Z" }],
+        "website": [{ "type": "link", "value": { "url": "https://example.com", "title": "Docs" } }],
+        "size": [{ "type": "text", "value": "large" }],
+        "contact": [{ "type": "text", "value": "hi@example.com" }],
+        "price": [{ "type": "float", "value": 9.5 }],
+        "related": [{ "type": "ref", "value": other }],
+    });
+    let reply = admin.post("/node/add/article", node.clone()).await;
+    assert_eq!(reply.location.as_deref(), Some("/meetup"), "{}", reply.body);
+
+    let page = visitor.get("/meetup").await.props();
+    let shown = |name: &str| {
+        let field = page["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["label"] == name);
+        field.unwrap().clone()
+    };
+    assert_eq!(shown("day")["formatter"], "Date");
+    assert_eq!(shown("day")["values"][0]["value"], "2026-12-04");
+    assert_eq!(shown("start")["values"][0]["value"], "2026-12-04T10:30:00Z");
+    assert_eq!(
+        shown("website")["values"][0]["value"]["url"],
+        "https://example.com"
+    );
+    // The list shows the label of the option.
+    assert_eq!(shown("size")["values"][0]["value"], "Large one");
+    assert_eq!(shown("contact")["formatter"], "Email");
+    assert_eq!(shown("price")["values"][0]["value"], 9.5);
+    assert_eq!(shown("related")["nodes"][0]["url"], "/hello");
+
+    // The form offers the options, and the title of what is referred to.
+    let id = &page["node"]["id"];
+    let form = admin.get(&format!("/node/{id}/edit")).await.props();
+    let fields = form["type"]["fields"].as_array().unwrap();
+    let size = fields.iter().find(|field| field["name"] == "size").unwrap();
+    assert_eq!(size["widget"], "Select");
+    assert_eq!(size["choices"][1]["label"], "Large one");
+    assert_eq!(form["content"][0]["title"], "Other");
+    assert_eq!(form["node"]["fields"], node["fields"]);
+
+    // Mistakes are shown next to the field.
+    for (name, value) in [
+        ("day", json!({ "type": "date", "value": "2026-02-30" })),
+        (
+            "website",
+            json!({ "type": "link", "value": { "url": "javascript:alert(1)", "title": "" } }),
+        ),
+        ("size", json!({ "type": "text", "value": "huge" })),
+        ("contact", json!({ "type": "text", "value": "nobody" })),
+        ("related", json!({ "type": "ref", "value": 987_654 })),
+    ] {
+        let mut wrong = node.clone();
+        wrong["alias"] = json!("/wrong");
+        wrong["fields"][name] = json!([value]);
+        let reply = admin.post("/node/add/article", wrong).await;
+        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY, "{name}");
+        assert!(
+            reply.props()["errors"][format!("fields.{name}")].is_string(),
+            "{name}"
+        );
+    }
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn references_to_unpublished_content_are_not_shown_to_visitors(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    article_with_new_fields(&admin).await;
+    let mut secret = article("Secret", None);
+    secret["state"] = json!("draft");
+    secret["alias"] = json!("/secret");
+    let reply = admin.post("/node/add/article", secret).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    let secret = admin.get("/secret").await.props()["node"]["id"].clone();
+
+    let mut node = article("Meetup", None);
+    node["fields"] = json!({ "related": [{ "type": "ref", "value": secret }] });
+    admin.post("/node/add/article", node).await;
+    let related = |page: Value| page["fields"][0]["nodes"].clone();
+    let page = admin.get("/hello").await.props();
+    assert_eq!(related(page.clone())[0]["title"], "Secret");
+    // Pages never get the IDs of referenced content, only what is shown.
+    assert_eq!(page["fields"][0]["values"], json!([]));
+    // The visitor sees the page, but not the title or the link.
+    let page = visitor.get("/hello").await.props();
+    assert_eq!(related(page.clone()), json!([]));
+    assert!(!page.to_string().contains("Secret"));
+
+    // The cached page changes when the referenced content is published.
+    let url = format!("/node/{secret}/edit");
+    let form = admin.get(&url).await.props();
+    let mut published = article("Secret", form["node"]["revision"].as_i64());
+    published["alias"] = json!("/secret");
+    admin.post(&url, published).await;
+    let page = visitor.get("/hello").await.props();
+    assert_eq!(related(page)[0]["title"], "Secret");
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn the_content_picker_can_be_limited_to_content_types(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    admin
+        .post("/node/add/article", article("Alpha", None))
+        .await;
+    let titles = |reply: Reply| -> Vec<String> {
+        let found: Value = serde_json::from_str(&reply.body).unwrap();
+        found
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["title"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let plain = |url: &str| {
+        let request = Request::get(url).body(Body::empty()).unwrap();
+        admin.send(request)
+    };
+    assert_eq!(
+        titles(plain("/admin/content-search?text=alpha").await),
+        ["Alpha"]
+    );
+    let found = plain("/admin/content-search?text=alpha&types=article,page").await;
+    assert_eq!(titles(found), ["Alpha"]);
+    let found = plain("/admin/content-search?text=alpha&types=page").await;
+    assert!(titles(found).is_empty());
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn reports_need_the_permission_to_view_them(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    admin
+        .post("/admin/roles", json!({ "id": "staff", "label": "Staff" }))
+        .await;
+    let staff = rustpal_auth::RoleId::new("staff").unwrap();
+    User::create(&db, "worker", PASSWORD, &[staff])
+        .await
+        .unwrap();
+    let worker = visitor.log_in("worker").await;
+    sqlx::query!(
+        "INSERT INTO jobs (kind, payload, attempts, max_attempts) VALUES ('x', '{}', 5, 5)"
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    let job = sqlx::query_scalar!("SELECT id FROM jobs")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+
+    let pages = ["/admin/reports/logs", "/admin/reports/status"];
+    let actions = [
+        format!("/admin/reports/jobs/{job}/retry"),
+        format!("/admin/reports/jobs/{job}/delete"),
+    ];
+    for who in [&visitor, &worker] {
+        for page in pages {
+            assert_eq!(who.get(page).await.status, StatusCode::FORBIDDEN, "{page}");
+        }
+        for action in &actions {
+            let reply = who.post(action, json!({})).await;
+            assert_eq!(reply.status, StatusCode::FORBIDDEN, "{action}");
+        }
+    }
+    for page in pages {
+        assert_eq!(admin.get(page).await.status, StatusCode::OK, "{page}");
+    }
+
+    let grant = json!({ "role": "staff", "permission": "view site reports", "granted": true });
+    admin.post("/admin/permissions", grant).await;
+    assert_eq!(
+        worker.get("/admin/reports/logs").await.status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        worker.get("/").await.props()["user"]["canViewReports"],
+        true
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn the_status_page_lists_checks_and_failed_jobs_can_be_retried_or_deleted(db: PgPool) {
+    let admin = Client::site(&db).await.log_in("admin").await;
+    for _ in 0..2 {
+        sqlx::query!(
+            "INSERT INTO jobs (kind, payload, attempts, max_attempts, last_error)
+            VALUES ('mail', '{}', 5, 5, 'no server')"
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+    }
+    let props = admin.get("/admin/reports/status").await.props();
+    let titles: Vec<_> = props["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|check| check["title"].as_str().unwrap())
+        .collect();
+    for expected in ["Database", "Database updates", "Background jobs", "Uploads"] {
+        assert!(titles.contains(&expected), "{titles:?}");
+    }
+    assert_eq!(props["failedJobs"].as_array().unwrap().len(), 2);
+    let jobs = sqlx::query_scalar!("SELECT id FROM jobs ORDER BY id")
+        .fetch_all(&db)
+        .await
+        .unwrap();
+
+    let retry = admin
+        .post(&format!("/admin/reports/jobs/{}/retry", jobs[0]), json!({}))
+        .await;
+    assert_eq!(retry.status, StatusCode::SEE_OTHER);
+    let delete = admin
+        .post(
+            &format!("/admin/reports/jobs/{}/delete", jobs[1]),
+            json!({}),
+        )
+        .await;
+    assert_eq!(delete.status, StatusCode::SEE_OTHER);
+    let props = admin.get("/admin/reports/status").await.props();
+    assert_eq!(props["failedJobs"].as_array().unwrap().len(), 0);
+    let missing = admin
+        .post(
+            &format!("/admin/reports/jobs/{}/delete", jobs[1]),
+            json!({}),
+        )
+        .await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn the_log_page_filters_and_searches(db: PgPool) {
+    let admin = Client::site(&db).await.log_in("admin").await;
+    sqlx::query!(
+        "INSERT INTO log_entries (level, target, message) VALUES
+        ('WARN', 't', 'disk is slow'), ('ERROR', 't', 'disk is full'), ('INFO', 'audit', 'logged in')"
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    let count = |reply: Reply| reply.props()["entries"].as_array().unwrap().len();
+    assert_eq!(count(admin.get("/admin/reports/logs").await), 3);
+    assert_eq!(count(admin.get("/admin/reports/logs?level=error").await), 1);
+    assert_eq!(count(admin.get("/admin/reports/logs?search=DISK").await), 2);
+    assert_eq!(
+        count(
+            admin
+                .get("/admin/reports/logs?level=warn&search=full")
+                .await
+        ),
+        0
+    );
+}
+
+/// Runs `action` while the log layer is installed, then returns what was logged.
+async fn logged_while(
+    db: &PgPool,
+    action: impl std::future::Future<Output = ()>,
+) -> Vec<rustpal_system::LogEntry> {
+    use tracing_subscriber::layer::SubscriberExt;
+    let (layer, writer) = rustpal_system::log_layer();
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let _guard = tracing::subscriber::set_default(tracing_subscriber::registry().with(layer));
+    action.await;
+    drop(_guard);
+    let writer = tokio::spawn(writer.run(db.clone(), stopped));
+    stop.send_replace(true);
+    writer.await.unwrap();
+    let filter = rustpal_system::LogFilter {
+        page: 1,
+        ..Default::default()
+    };
+    rustpal_system::log_entries(db, &filter).await.unwrap().0
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn creating_a_role_and_logging_in_are_audited(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let entries = logged_while(&db, async {
+        let admin = visitor.log_in("admin").await;
+        admin
+            .post("/admin/roles", json!({ "id": "staff", "label": "Staff" }))
+            .await;
+        // A name that already exists fails, and must not be reported as created.
+        admin
+            .post("/admin/roles", json!({ "id": "staff", "label": "Staff" }))
+            .await;
+    })
+    .await;
+    let messages: Vec<_> = entries.iter().map(|entry| entry.message.as_str()).collect();
+    assert_eq!(messages.iter().filter(|m| **m == "role created").count(), 1);
+    assert!(messages.contains(&"logged in"), "{messages:?}");
+    assert!(entries.iter().all(|entry| entry.target == "audit"));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_very_long_login_name_is_stored_cut_short(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let name = "x".repeat(100_000);
+    let entries = logged_while(&db, async {
+        visitor
+            .post("/user/login", json!({ "name": name, "password": "wrong" }))
+            .await;
+    })
+    .await;
+    assert_eq!(entries.len(), 1);
+    let stored = entries[0].fields["user"].as_str().unwrap();
+    assert_eq!(stored.len(), 100);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn restoring_a_version_brings_back_references_the_editor_cannot_view(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    article_with_new_fields(&admin).await;
+    // A page, which editors of articles cannot view while it is unpublished.
+    let secret = json!({ "title": "Secret", "state": "draft", "alias": "/secret", "fields": {} });
+    let reply = admin.post("/node/add/page", secret).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+    let secret = admin.get("/secret").await.props()["node"]["id"].clone();
+
+    // The event links to the unpublished page, and later the link is removed.
+    let mut meetup = article("Meetup", None);
+    meetup["alias"] = json!("/meetup");
+    admin.post("/node/add/article", meetup.clone()).await;
+    let id = admin.get("/meetup").await.props()["node"]["id"].to_string();
+    let edit = format!("/node/{id}/edit");
+    let revision = admin.get(&edit).await.props()["node"]["revision"].as_i64();
+    meetup["revision"] = json!(revision);
+    meetup["fields"] = json!({ "related": [{ "type": "ref", "value": secret }] });
+    assert_eq!(
+        admin.post(&edit, meetup.clone()).await.status,
+        StatusCode::SEE_OTHER
+    );
+    let history = format!("/node/{id}/history");
+    let linked = admin.get(&history).await.props()["revisions"][0]["id"].clone();
+    meetup["revision"] = admin.get(&edit).await.props()["node"]["revision"].clone();
+    meetup["fields"] = json!({});
+    assert_eq!(
+        admin.post(&edit, meetup).await.status,
+        StatusCode::SEE_OTHER
+    );
+
+    // An editor who cannot view unpublished content restores the first version.
+    admin
+        .post("/admin/roles", json!({ "id": "writer", "label": "Writer" }))
+        .await;
+    for permission in [
+        "edit any article content",
+        "view all revisions",
+        "revert all revisions",
+    ] {
+        let grant = json!({ "role": "writer", "permission": permission, "granted": true });
+        admin.post("/admin/permissions", grant).await;
+    }
+    let writer = rustpal_auth::RoleId::new("writer").unwrap();
+    User::create(&db, "ada", PASSWORD, &[writer]).await.unwrap();
+    let ada = visitor.log_in("ada").await;
+    let seen = ada.get("/secret").await;
+    assert_eq!(seen.status, StatusCode::FORBIDDEN, "{}", seen.body);
+    let restored = ada
+        .post(&format!("{history}/{linked}/restore"), json!({}))
+        .await;
+    assert_eq!(restored.status, StatusCode::SEE_OTHER, "{}", restored.body);
+    let form = admin.get(&edit).await.props();
+    assert_eq!(form["node"]["fields"]["related"][0]["value"], secret);
 }
 
 async fn person(db: &PgPool, name: &str, email: &str) {

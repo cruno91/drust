@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE media_file SET focal_x = $2, focal_y = $3 WHERE entity_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Float4",
+        "Float4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ce3efbbcf5efa9d892d9e091e196134731dd68247679f4605a8c2070bfd65b2f"
+}

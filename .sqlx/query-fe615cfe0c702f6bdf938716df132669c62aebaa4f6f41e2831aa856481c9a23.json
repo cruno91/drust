@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT substr(name, length($1) + 1) AS \"name!\" FROM config\n        WHERE starts_with(name, $1) ORDER BY name FOR SHARE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "fe615cfe0c702f6bdf938716df132669c62aebaa4f6f41e2831aa856481c9a23"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO log_entries (level, target, message) VALUES\n        ('WARN', 't', 'disk is slow'), ('ERROR', 't', 'disk is full'), ('INFO', 'audit', 'logged in')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "c6f4c105ac9a5c04bac297364ab526a6cf669e9639076a4e48d9eb365655f0c3"
+}

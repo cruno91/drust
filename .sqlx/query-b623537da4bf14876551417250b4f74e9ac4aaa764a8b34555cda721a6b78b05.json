@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE jobs SET attempts = attempts + 1, last_error = 'second try'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "b623537da4bf14876551417250b4f74e9ac4aaa764a8b34555cda721a6b78b05"
+}

@@ -19,6 +19,9 @@ use crate::{App, Error, Result, media, views::term_options, visitor::Visitor};
 #[derive(Deserialize)]
 pub(crate) struct Search {
     text: String,
+    /// Content types to look in, separated by commas. Without it, all of them.
+    #[serde(default)]
+    types: String,
 }
 
 /// Content to link to.
@@ -30,7 +33,13 @@ pub(crate) async fn search_content(
     if visitor.user.is_none() {
         return Err(Error::Denied);
     }
-    let nodes = app.content.search(&search.text, 20).await?;
+    let types: Vec<_> = search
+        .types
+        .split(',')
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let nodes = app.content.search(&search.text, &types, 20).await?;
     let visible = nodes.iter().filter(|node| {
         node.access(Operation::View, &visitor.account, &visitor.permissions)
             .is_allowed()

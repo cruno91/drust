@@ -16,32 +16,48 @@ use rustpal_transfer::{Snapshot, read_folder, write_folder};
 use rustpal_views::Views;
 use rustpal_web::{App, Assets, Renderer, setup};
 use tokio::net::TcpListener;
-use tracing_subscriber::EnvFilter;
+use tracing_subscriber::{EnvFilter, Layer, layer::SubscriberExt, util::SubscriberInitExt};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     dotenvy::dotenv().ok();
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
-    tracing_subscriber::fmt().with_env_filter(filter).init();
+    // The log layer is installed before the database is connected; entries wait
+    // in its queue until the writer starts.
+    let (log_layer, log_writer) = rustpal_system::log_layer();
+    tracing_subscriber::registry()
+        .with(tracing_subscriber::fmt::layer().with_filter(filter))
+        .with(log_layer.with_filter(tracing_subscriber::filter::LevelFilter::INFO))
+        .init();
 
     let url = env::var("DATABASE_URL").context("DATABASE_URL is not set")?;
     let db = rustpal_db::connect(&url).await?;
 
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let log = tokio::spawn(log_writer.run(db.clone(), stopped));
+    let result = run(&db).await;
+    // Whatever happened, write what is still waiting in the log.
+    stop.send_replace(true);
+    drop(log.await);
+    result
+}
+
+async fn run(db: &sqlx::PgPool) -> anyhow::Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        [] => serve(db).await,
+        [] => serve(db.clone()).await,
         ["setup", name] => {
             eprintln!("Password for {name}:");
             let mut password = String::new();
             stdin().read_line(&mut password)?;
-            setup(&db, name, password.trim_end_matches(['\r', '\n'])).await?;
+            setup(db, name, password.trim_end_matches(['\r', '\n'])).await?;
             eprintln!("Created {name}.");
             Ok(())
         }
-        ["export", folder] => export(&db, Path::new(folder)).await,
-        ["import", folder] => import(&db, Path::new(folder), Mode::Ask).await,
-        ["import", folder, "--dry-run"] => import(&db, Path::new(folder), Mode::DryRun).await,
-        ["import", folder, "--yes"] => import(&db, Path::new(folder), Mode::Yes).await,
+        ["export", folder] => export(db, Path::new(folder)).await,
+        ["import", folder] => import(db, Path::new(folder), Mode::Ask).await,
+        ["import", folder, "--dry-run"] => import(db, Path::new(folder), Mode::DryRun).await,
+        ["import", folder, "--yes"] => import(db, Path::new(folder), Mode::Yes).await,
         _ => {
             bail!("usage: rustpal [setup NAME | export FOLDER | import FOLDER [--dry-run | --yes]]")
         }
@@ -103,6 +119,7 @@ async fn import(db: &sqlx::PgPool, folder: &Path, mode: Mode) -> anyhow::Result<
     if !saved {
         bail!("the site changed in the meantime, so nothing was imported; try again");
     }
+    tracing::info!(target: "audit", user = "command line", "configuration imported");
     println!("Imported.");
     Ok(())
 }
@@ -114,8 +131,8 @@ async fn serve(db: sqlx::PgPool) -> anyhow::Result<()> {
     let assets = Assets::load(&dist)?;
     let media = PathBuf::from(env::var("MEDIA_DIR").unwrap_or("media".into()));
     std::fs::create_dir_all(&media).context("could not create the media folder")?;
-    let files = Arc::new(LocalFileSystem::new_with_prefix(&media)?);
-    let mut app = App::new(db, files, assets, secure_cookies)?;
+    let files = Arc::new(LocalFileSystem::new_with_prefix(&media)?.with_automatic_cleanup(true));
+    let mut app = App::new(db.clone(), files, assets, secure_cookies)?;
     if let Ok(url) = env::var("SSR_URL") {
         app = app.with_renderer(Renderer::new(&url)?);
     }
@@ -138,8 +155,13 @@ async fn serve(db: sqlx::PgPool) -> anyhow::Result<()> {
         .await
         .context("could not open the port")?;
     tracing::info!("listening on http://{address}");
-    axum::serve(listener, router)
+
+    let (stop_work, work_stopped) = tokio::sync::watch::channel(false);
+    let work = tokio::spawn(rustpal_system::System::new(db).run(work_stopped));
+    let result = axum::serve(listener, router)
         .with_graceful_shutdown(async { drop(tokio::signal::ctrl_c().await) })
-        .await?;
-    Ok(())
+        .await;
+    stop_work.send_replace(true);
+    drop(work.await);
+    Ok(result?)
 }

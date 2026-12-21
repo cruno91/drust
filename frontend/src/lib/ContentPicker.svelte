@@ -4,16 +4,30 @@
     title: string;
   }
   /** `known` has the title of the content chosen before. */
-  let { value = $bindable(), known }: { value: number | null; known: Item[] } = $props();
+  let {
+    value = $bindable(),
+    known,
+    label = 'Search content',
+    types = [],
+  }: {
+    value: number | null;
+    known: Item[];
+    /** Names the search box, such as the label of the field. */
+    label?: string;
+    /** Content types to look in. Empty means any. */
+    types?: string[];
+  } = $props();
 
   let picked = $state<Item>();
   let text = $state('');
   let results = $state<Item[]>([]);
   const current = $derived([picked, ...known].find((item) => item?.id === value));
+  // Something is chosen, but the editor may not view it. It is kept as it is.
+  const hidden = $derived(value !== null && !current);
 
   $effect(() => {
-    const query = new URLSearchParams({ text });
-    if (current) return;
+    const query = new URLSearchParams({ text, types: types.join(',') });
+    if (current || hidden) return;
     const request = new AbortController();
     const timer = setTimeout(async () => {
       try {
@@ -40,10 +54,15 @@
     <span>{current.title}</span>
     <button type="button" class="plain" onclick={() => (value = null)}>Change</button>
   </div>
+{:else if hidden}
+  <div class="row">
+    <span class="muted">Content you cannot see</span>
+    <button type="button" class="plain" onclick={() => (value = null)}>Change</button>
+  </div>
 {:else}
   <input
     type="search"
-    aria-label="Search content"
+    aria-label={label}
     placeholder="Search by title"
     bind:value={text}
     onkeydown={(event) => event.key === 'Enter' && event.preventDefault()}

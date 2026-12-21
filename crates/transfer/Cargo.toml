@@ -11,6 +11,7 @@ rustpal-cache.workspace = true
 rustpal-core.workspace = true
 rustpal-entity.workspace = true
 rustpal-layout.workspace = true
+rustpal-system.workspace = true
 rustpal-media.workspace = true
 rustpal-views.workspace = true
 serde.workspace = true

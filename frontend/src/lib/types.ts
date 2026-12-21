@@ -1,5 +1,12 @@
+export interface LinkValue {
+  url: string;
+  title: string;
+}
+
 export type FieldValue =
   | { type: 'text' | 'html'; value: string }
+  | { type: 'date' | 'date_time'; value: string }
+  | { type: 'link'; value: LinkValue }
   | { type: 'int' | 'float' | 'ref'; value: number | null }
   | { type: 'bool'; value: boolean };
 
@@ -11,6 +18,8 @@ export interface ShownField {
   values: FieldValue[];
   terms: { name: string; url: string }[];
   media: MediaItem[];
+  /** Content that a content reference field refers to and the visitor may view. */
+  nodes: { title: string; url: string }[];
 }
 
 /** A file in the library. `alt`, `width` and `height` are only for images. */
@@ -24,6 +33,8 @@ export interface MediaItem {
   width: number | null;
   height: number | null;
   bytes: number;
+  /** Where the important part of an image is, from 0 to 1 from the top left. */
+  focalPoint?: [number, number];
 }
 
 export interface RevisionSummary {
@@ -53,6 +64,21 @@ export interface FormField {
   widget: string;
   /** Terms to choose from. */
   options: { id: number; name: string }[];
+  /** What a list field offers. */
+  choices: ListOption[];
+  /** The content types a content reference may refer to. Empty means any. */
+  contentTypes: string[];
+}
+
+export interface ListOption {
+  key: string;
+  label: string;
+}
+
+/** Content that a form refers to. */
+export interface LinkedContent {
+  id: number;
+  title: string;
 }
 
 export interface FieldDefinition {
@@ -62,6 +88,19 @@ export interface FieldDefinition {
   required: boolean;
   multiple: boolean;
   vocabulary: string | null;
+  /** Only for lists. */
+  options?: ListOption[];
+  /** Only for content references. No types means any type. */
+  content_types?: string[];
+  image_style?: string | null;
+}
+
+export interface ImageStyle {
+  id: string;
+  label: string;
+  width: number;
+  height: number | null;
+  crop: boolean;
 }
 
 export interface Vocabulary {
@@ -90,11 +129,13 @@ export interface CurrentUser {
   canManageTerms: boolean;
   canManageViews: boolean;
   canBrowseMedia: boolean;
+  canManageImageStyles: boolean;
   canManageMenus: boolean;
   canManageBlocks: boolean;
   canManageSite: boolean;
   canManagePermissions: boolean;
   canManagePeople: boolean;
+  canViewReports: boolean;
 }
 
 /** Messages by form field. */

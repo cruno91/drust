@@ -12,8 +12,7 @@ fn field(name: &str, field_type: &str, required: bool) -> FieldDefinition {
         label: name.into(),
         field_type: field_type.into(),
         required,
-        multiple: false,
-        vocabulary: None,
+        ..Default::default()
     }
 }
 
@@ -72,13 +71,13 @@ async fn profile_values_are_checked_against_the_fields(db: PgPool) {
     };
     let profile = settings.profile_type();
     let mut values = BTreeMap::new();
-    let errors = profile.check_fields(&values, &content.field_types);
+    let errors = profile.check_fields(&values, &content.field_types, None);
     assert_eq!(errors.keys().collect::<Vec<_>>(), ["fields.bio"]);
 
     values.insert("bio".to_owned(), vec![FieldValue::Text("Hi".into())]);
     values.insert("age".to_owned(), vec![FieldValue::Text("old".into())]);
     values.insert("other".to_owned(), vec![FieldValue::Text("x".into())]);
-    let errors = profile.check_fields(&values, &content.field_types);
+    let errors = profile.check_fields(&values, &content.field_types, None);
     assert_eq!(
         errors.keys().collect::<Vec<_>>(),
         ["fields.age", "fields.other"]

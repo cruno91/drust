@@ -8,6 +8,8 @@
 </script>
 
 {#each fields as field}
+  <!-- Content that the visitor may not view is left out, label included. -->
+  {#if field.formatter !== 'ContentLinks' || field.nodes.length}
   <section>
     {#if !['Paragraphs', 'Html'].includes(field.formatter)}<h2 class="label">{field.label}</h2>{/if}
     {#if field.terms.length}
@@ -17,7 +19,8 @@
     {:else if field.media.length}
       {#each field.media as item (item.id)}<MediaView {item} />{/each}
     {:else}
-      <FieldValues formatter={field.formatter} values={field.values} />
+      <FieldValues formatter={field.formatter} values={field.values} nodes={field.nodes} />
     {/if}
   </section>
+  {/if}
 {/each}

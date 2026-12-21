@@ -52,6 +52,17 @@ async fn responses_keep_to_the_contract(db: PgPool) {
     assert_eq!(photo, photo_uuid);
     let (_, media) = site.get(&format!("/media/{photo}")).await;
     site.check("/media/{id}", &media).await;
+    let styles = media["styles"].as_object().unwrap();
+    assert_eq!(
+        styles.keys().collect::<Vec<_>>(),
+        ["large", "medium", "thumbnail", "wide"]
+    );
+    assert!(
+        styles["thumbnail"]
+            .as_str()
+            .unwrap()
+            .starts_with("/files/styles/thumbnail/")
+    );
     let body = full["fields"]["body"].as_str().unwrap();
     assert!(
         body.contains(photo) && body.contains(media["url"].as_str().unwrap()),

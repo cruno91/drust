@@ -493,3 +493,30 @@ header .block > nav > ul {
   font-weight: 600;
   text-decoration: none;
 }
+
+.focal {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: crosshair;
+}
+
+.focal img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.focal .marker {
+  position: absolute;
+  width: 1.5rem;
+  height: 1.5rem;
+  translate: -50% -50%;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px #000;
+  pointer-events: none;
+}

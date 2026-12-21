@@ -82,10 +82,17 @@ pub(crate) async fn log_in(
     let address = client_address(&app, &headers, peer);
     let error = match User::log_in(&app.db, &form.name, &form.password, address).await {
         Ok(Some(token)) => {
+            tracing::info!(target: "audit", user = %audit_name(&form.name), "logged in");
             return Ok((set_cookie(&app, &token, TWO_WEEKS), Redirect::to("/")).into_response());
         }
-        Ok(None) => "The name or password is incorrect.".to_owned(),
-        Err(error @ AuthError::TooManyAttempts) => error.to_string(),
+        Ok(None) => {
+            tracing::info!(target: "audit", user = %audit_name(&form.name), "login failed: wrong name or password");
+            "The name or password is incorrect.".to_owned()
+        }
+        Err(error @ AuthError::TooManyAttempts) => {
+            tracing::info!(target: "audit", user = %audit_name(&form.name), "login refused: too many attempts");
+            error.to_string()
+        }
         Err(error) => return Err(error.into()),
     };
     Ok(visitor.invalid(
@@ -100,4 +107,9 @@ pub(crate) async fn log_out(State(app): State<App>, headers: HeaderMap) -> Resul
         User::log_out(&app.db, token).await?;
     }
     Ok((set_cookie(&app, "", 0), Redirect::to("/")).into_response())
+}
+
+/// The name as an audit event stores it. Anyone can submit a name, so it is cut.
+fn audit_name(name: &str) -> String {
+    name.chars().take(100).collect()
 }

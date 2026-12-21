@@ -11,6 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
+async-trait.workspace = true
 axum.workspace = true
 dotenvy.workspace = true
 object_store.workspace = true
@@ -24,6 +25,7 @@ rustpal-entity.workspace = true
 rustpal-layout.workspace = true
 rustpal-mail.workspace = true
 rustpal-media.workspace = true
+rustpal-system.workspace = true
 rustpal-transfer.workspace = true
 rustpal-views.workspace = true
 serde.workspace = true

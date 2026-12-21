@@ -17,9 +17,13 @@ pub use access::{
     ACCESS_CONTENT, ADMINISTER_CONTENT_TYPES, Operation, can_write_content, permissions,
 };
 pub use accounts::{AccountSettings, Registration};
+pub use config::IMAGE_STYLE_PREFIX;
 pub use content::{Content, LANGCODE, NodePresave, Revision};
-pub use content_type::{ContentType, FieldDefinition, id_error, path_error};
+pub use content_type::{
+    ContentType, FieldDefinition, ListOption, TypeContext, id_error, path_error,
+};
 pub use error::{Error, Result};
+pub use field_types::is_email;
 pub use node::{Fields, NODE_LIST_TAG, Node, WaitingDraft};
 pub use references::{References, index_references, referenced_ids};
 pub use state::State;

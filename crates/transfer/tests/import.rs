@@ -251,6 +251,139 @@ async fn settings_from_before_an_update_are_not_a_change(db: PgPool) {
 }
 
 #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn lists_and_content_references_are_checked_on_import(db: PgPool) {
+    let site = Site::new(db).await;
+    let field = |name: &str, field_type: &str, settings: Value| {
+        let mut field = json!({ "name": name, "label": name, "field_type": field_type });
+        field
+            .as_object_mut()
+            .unwrap()
+            .extend(settings.as_object().unwrap().clone());
+        field
+    };
+    let kind = |fields: Vec<Value>| json!({ "id": "event", "label": "Event", "moderated": false, "fields": fields });
+    let mut items = site.items().await;
+    items.insert(
+        "content_type.event".into(),
+        kind(vec![
+            field("size", "list", json!({ "options": [] })),
+            field(
+                "again",
+                "list",
+                json!({ "options": [
+                { "key": "a", "label": "A" }, { "key": "a", "label": "B" }
+            ] }),
+            ),
+            field(
+                "related",
+                "content",
+                json!({ "content_types": ["missing"] }),
+            ),
+        ]),
+    );
+    let report = site.check(&items).await;
+    assert_eq!(report.problems.len(), 3, "{:?}", report.problems);
+
+    // A type may refer to itself and to the other types of the site.
+    items.insert(
+        "content_type.event".into(),
+        kind(vec![
+            field(
+                "size",
+                "list",
+                json!({ "options": [{ "key": "a", "label": "A" }] }),
+            ),
+            field(
+                "related",
+                "content",
+                json!({ "content_types": ["event", "page"] }),
+            ),
+        ]),
+    );
+    let report = site.import(&items).await;
+    assert!(report.problems.is_empty(), "{:?}", report.problems);
+    let event = site.content.content_type("event").await.unwrap();
+    assert_eq!(event.fields[0].options.len(), 1);
+    assert_eq!(event.fields[1].content_types, ["event", "page"]);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn limits_cannot_name_a_type_that_the_same_import_deletes(db: PgPool) {
+    let site = Site::new(db).await;
+    let mut items = site.items().await;
+    let kind = json!({ "id": "article", "label": "Article", "moderated": false, "fields": [
+        { "name": "related", "label": "Related", "field_type": "content",
+          "content_types": ["page"] },
+    ] });
+    items.insert("content_type.article".into(), kind);
+    // `page` is in the files, so this is fine.
+    assert!(site.check(&items).await.problems.is_empty());
+    // Without `page` in the files, the import deletes it.
+    items.remove("content_type.page");
+    let report = site.check(&items).await;
+    assert_eq!(report.problems.len(), 1, "{:?}", report.problems);
+    assert!(report.problems[0].contains("Choose content types that exist."));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn image_styles_move_between_sites(db: PgPool) {
+    let site = Site::new(db).await;
+    let mut items = site.items().await;
+    for style in ["thumbnail", "medium", "large", "wide"] {
+        assert!(
+            items.contains_key(&format!("image_style.{style}")),
+            "{style}"
+        );
+    }
+    let banner =
+        json!({ "id": "banner", "label": "Banner", "width": 1200, "height": 300, "crop": true });
+    items.insert("image_style.banner".into(), banner);
+    items.get_mut("image_style.medium").unwrap()["width"] = json!(500);
+    items.remove("image_style.wide");
+
+    let report = site.check(&items).await;
+    assert_eq!(names(&report.added), ["image_style.banner"]);
+    assert_eq!(names(&report.changed), ["image_style.medium"]);
+    assert_eq!(names(&report.deleted), ["image_style.wide"]);
+    site.import(&items).await;
+    assert_eq!(site.items().await, items);
+    assert!(!site.check(&items).await.has_changes());
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn wrong_image_styles_are_not_imported(db: PgPool) {
+    let site = Site::new(db).await;
+    let items = site.items().await;
+    // Nothing is wrong yet.
+    assert!(site.check(&items).await.problems.is_empty());
+    let wrong = |change: &dyn Fn(&mut Items)| {
+        let mut items = items.clone();
+        change(&mut items);
+        items
+    };
+    let cases = [
+        wrong(&|items| items.get_mut("image_style.medium").unwrap()["width"] = json!(3)),
+        wrong(&|items| items.get_mut("image_style.medium").unwrap()["crop"] = json!(true)),
+        wrong(&|items| items.get_mut("image_style.medium").unwrap()["id"] = json!("other")),
+        // A field that uses a style that is not there.
+        wrong(&|items| {
+            let field = json!({
+                "name": "photo", "label": "Photo", "field_type": "media", "image_style": "banner"
+            });
+            items.get_mut("content_type.page").unwrap()["fields"]
+                .as_array_mut()
+                .unwrap()
+                .push(field);
+        }),
+    ];
+    for items in cases {
+        let report = site.check(&items).await;
+        assert!(!report.problems.is_empty());
+        assert!(site.items().await != items);
+    }
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
 async fn account_settings_are_moved_and_checked(db: PgPool) {
     let site = Site::new(db).await;
     let mut items = site.items().await;

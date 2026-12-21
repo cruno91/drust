@@ -4,7 +4,7 @@ use axum::{
 };
 use rustpal_core::EntityId;
 use rustpal_entity::ACCESS_CONTENT;
-use rustpal_media::{Media, MediaFile, can_browse};
+use rustpal_media::{ImageStyle, Media, MediaFile, can_browse};
 use serde_json::{Value, json};
 
 use crate::{
@@ -39,11 +39,15 @@ pub(crate) async fn terms(
     Ok(Json(json!({ "data": data, "next_cursor": next_cursor })))
 }
 
-fn represent(media: &Media, details: &Details) -> Value {
+fn represent(media: &Media, details: &Details, styles: &[ImageStyle]) -> Value {
     let (kind, alt, width, height) = match &media.file {
         MediaFile::Image { alt, width, height } => ("image", Some(alt), Some(width), Some(height)),
         MediaFile::Document => ("document", None, None, None),
     };
+    let styles: serde_json::Map<_, _> = styles
+        .iter()
+        .filter_map(|style| Some((style.id.clone(), json!(media.style_url(style)?))))
+        .collect();
     json!({
         "id": details.uuid,
         "kind": kind,
@@ -53,6 +57,7 @@ fn represent(media: &Media, details: &Details) -> Value {
         "alt": alt,
         "width": width,
         "height": height,
+        "styles": styles,
     })
 }
 
@@ -80,9 +85,10 @@ pub(crate) async fn media_list(
     let ids: Vec<_> = ids.into_iter().map(EntityId).collect();
     let details = details(&api.db, &ids).await?;
     let media = api.media.by_ids(&ids).await?;
+    let styles = api.media.styles().await?;
     let data: Vec<_> = media
         .iter()
-        .filter_map(|item| Some(represent(item, details.get(&item.id)?)))
+        .filter_map(|item| Some(represent(item, details.get(&item.id)?, &styles)))
         .collect();
     Ok(Json(json!({ "data": data, "next_cursor": next_cursor })))
 }
@@ -99,5 +105,6 @@ pub(crate) async fn media(
     let details = details
         .get(&media.id)
         .ok_or_else(crate::problem::Problem::not_found)?;
-    Ok(Json(represent(&media, details)))
+    let styles = api.media.styles().await?;
+    Ok(Json(represent(&media, details, &styles)))
 }

@@ -1,5 +1,7 @@
 use std::io::Cursor;
 
+use crate::style::ImageStyle;
+
 use image::{
     DynamicImage, ImageBuffer, ImageDecoder, ImageEncoder, ImageFormat, ImageReader, ImageResult,
     Limits, PixelWithColorType,
@@ -39,9 +41,14 @@ pub(crate) struct Copies {
     pub files: Vec<(u32, Vec<u8>)>,
 }
 
-/// Makes copies to show on the site. They contain nothing but the picture, so
-/// details such as where a photo was taken are gone.
-pub(crate) fn make_copies(bytes: &[u8]) -> ImageResult<Copies> {
+/// An image as it should be shown: turned upright, with its color profile.
+struct Decoded {
+    image: DynamicImage,
+    profile: Option<Vec<u8>>,
+}
+
+/// Reads an image, within limits on its size and memory use.
+fn decode(bytes: &[u8]) -> ImageResult<Decoded> {
     let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
     let mut limits = Limits::default();
     limits.max_image_width = Some(MAX_SIDE);
@@ -52,15 +59,48 @@ pub(crate) fn make_copies(bytes: &[u8]) -> ImageResult<Copies> {
     let orientation = decoder.orientation()?;
     // Without its color profile, a photo can look dull.
     let profile = decoder.icc_profile().unwrap_or_default();
-    let mut original = DynamicImage::from_decoder(decoder)?;
-    original.apply_orientation(orientation);
+    let mut image = DynamicImage::from_decoder(decoder)?;
+    image.apply_orientation(orientation);
+    Ok(Decoded { image, profile })
+}
+
+fn has_transparency(image: &DynamicImage) -> bool {
+    image.color().has_alpha() && image.to_rgba8().pixels().any(|pixel| pixel.0[3] < u8::MAX)
+}
+
+/// Makes the image in a style, as PNG if `png` and as JPEG otherwise. Like the
+/// copies, it contains nothing but the picture.
+pub(crate) fn make_styled(
+    bytes: &[u8],
+    style: &ImageStyle,
+    focal: (f32, f32),
+    png: bool,
+) -> ImageResult<Vec<u8>> {
+    let Decoded { image, profile } = decode(bytes)?;
+    let (width, height) = (image.width(), image.height());
+    let image = match style.crop_rectangle(width, height, focal) {
+        Some((x, y, crop_width, crop_height)) => image.crop_imm(x, y, crop_width, crop_height),
+        None => image,
+    };
+    let (out_width, out_height) = style.output_size(width, height);
+    let image = if (image.width(), image.height()) == (out_width, out_height) {
+        image
+    } else {
+        image.resize_exact(out_width, out_height, FilterType::CatmullRom)
+    };
+    encode(&image, png, profile)
+}
+
+/// Makes copies to show on the site. They contain nothing but the picture, so
+/// details such as where a photo was taken are gone.
+pub(crate) fn make_copies(bytes: &[u8]) -> ImageResult<Copies> {
+    let Decoded {
+        image: original,
+        profile,
+    } = decode(bytes)?;
 
     let (width, height) = (original.width(), original.height());
-    let transparent = original.color().has_alpha()
-        && original
-            .to_rgba8()
-            .pixels()
-            .any(|pixel| pixel.0[3] < u8::MAX);
+    let transparent = has_transparency(&original);
     let files = widths(width)
         .into_iter()
         .map(|copy_width| {

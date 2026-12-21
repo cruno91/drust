@@ -1,9 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use rustpal_core::{FieldType, PluginRegistry};
+use rustpal_core::{EntityId, FieldType, FieldValue, PluginRegistry};
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, Fields, Node, Result, Vocabulary, field_types::TERM};
+use crate::{
+    Error, Fields, Node, Result, Vocabulary,
+    field_types::{CONTENT, LIST, MEDIA, TERM},
+};
 
 /// A kind of node, and the fields it has.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -16,7 +19,7 @@ pub struct ContentType {
     pub fields: Vec<FieldDefinition>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FieldDefinition {
     pub name: String,
     pub label: String,
@@ -29,6 +32,26 @@ pub struct FieldDefinition {
     /// Where a term field's terms come from.
     #[serde(default)]
     pub vocabulary: Option<String>,
+    /// The image style that a media field shows its images in. Without one,
+    /// the images are offered in several sizes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_style: Option<String>,
+    /// What a list field offers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<ListOption>,
+    /// The content types that a content reference may refer to. Empty means
+    /// any type.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub content_types: Vec<String>,
+}
+
+/// One choice in a list field.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListOption {
+    /// What is stored. A machine name.
+    pub key: String,
+    /// What people see.
+    pub label: String,
 }
 
 impl FieldDefinition {
@@ -37,6 +60,27 @@ impl FieldDefinition {
             .as_deref()
             .filter(|_| self.field_type == TERM)
     }
+
+    /// Whether the value is one of the list's options. Other kinds of values
+    /// always are.
+    pub(crate) fn offers(&self, value: &FieldValue) -> bool {
+        match (self.field_type.as_str(), value) {
+            (LIST, FieldValue::Text(key)) => self.options.iter().any(|option| option.key == *key),
+            _ => true,
+        }
+    }
+}
+
+/// What a content type is checked against: what the site has.
+#[derive(Clone, Copy)]
+pub struct TypeContext<'a> {
+    pub field_types: &'a PluginRegistry<dyn FieldType>,
+    pub vocabularies: &'a [Vocabulary],
+    /// All the content types that the site will have, which can include the
+    /// one being checked.
+    pub types: &'a [ContentType],
+    /// The IDs of the image styles.
+    pub image_styles: &'a [String],
 }
 
 impl ContentType {
@@ -69,12 +113,14 @@ impl ContentType {
         }
     }
 
-    /// Checks the content type against what it can use.
-    pub fn check(
-        &self,
-        field_types: &PluginRegistry<dyn FieldType>,
-        vocabularies: &[Vocabulary],
-    ) -> Result<()> {
+    /// Checks the content type against what the site has.
+    pub fn check(&self, site: &TypeContext<'_>) -> Result<()> {
+        let TypeContext {
+            field_types,
+            vocabularies,
+            types,
+            image_styles,
+        } = *site;
         let mut errors = BTreeMap::new();
         if let Some(error) = id_error(&self.id) {
             errors.insert("id".into(), error.into());
@@ -99,8 +145,23 @@ impl ContentType {
             if field.field_type == TERM && !field.term_vocabulary().is_some_and(exists) {
                 error("vocabulary", "Choose a vocabulary.");
             }
+            let style_exists = |id: &str| image_styles.iter().any(|style| style == id);
+            if let Some(style) = field.image_style.as_deref()
+                && (field.field_type != MEDIA || !style_exists(style))
+            {
+                error("image_style", "Choose an image style.");
+            }
             if field_types.get(&field.field_type).is_none() {
                 error("field_type", "Choose a field type.");
+            }
+            if field.field_type == LIST
+                && let Some(message) = options_error(&field.options)
+            {
+                error("options", message);
+            }
+            let known = |id: &String| *id == self.id || types.iter().any(|kind| kind.id == *id);
+            if field.field_type == CONTENT && !field.content_types.iter().all(known) {
+                error("content_types", "Choose content types that exist.");
             }
         }
         if errors.is_empty() {
@@ -115,6 +176,8 @@ impl ContentType {
         &self,
         fields: &Fields,
         field_types: &PluginRegistry<dyn FieldType>,
+        // The content the fields belong to, which cannot refer to itself.
+        own_id: Option<EntityId>,
     ) -> BTreeMap<String, String> {
         let mut errors = BTreeMap::new();
         for field in &self.fields {
@@ -122,10 +185,18 @@ impl ContentType {
                 .get(&field.name)
                 .map(Vec::as_slice)
                 .unwrap_or_default();
+            let refers_to_itself = field.field_type == CONTENT
+                && values
+                    .iter()
+                    .any(|value| matches!(value, FieldValue::Ref(id) if Some(*id) == own_id));
             let error = if field.required && values.is_empty() {
                 Some("This field is required.".to_owned())
             } else if !field.multiple && values.len() > 1 {
                 Some("Enter only one value.".to_owned())
+            } else if refers_to_itself {
+                Some("Content cannot refer to itself.".to_owned())
+            } else if values.iter().any(|value| !field.offers(value)) {
+                Some("Choose one of the options.".to_owned())
             } else if let Some(field_type) = field_types.get(&field.field_type) {
                 values
                     .iter()
@@ -164,12 +235,28 @@ impl ContentType {
         if let Some(error) = node.alias.as_deref().and_then(path_error) {
             errors.insert("alias".into(), error.into());
         }
-        errors.extend(self.check_fields(&node.fields, field_types));
+        errors.extend(self.check_fields(&node.fields, field_types, node.id));
         if errors.is_empty() {
             Ok(())
         } else {
             Err(Error::Invalid(errors))
         }
+    }
+}
+
+/// What is wrong with the options of a list, if anything.
+fn options_error(options: &[ListOption]) -> Option<&'static str> {
+    let mut keys = BTreeSet::new();
+    if options.is_empty() {
+        Some("Add at least one option.")
+    } else if options.iter().any(|option| id_error(&option.key).is_some()) {
+        Some("Use lowercase letters, digits and underscores in the keys.")
+    } else if options.iter().any(|option| option.label.trim().is_empty()) {
+        Some("Enter a label for every option.")
+    } else if !options.iter().all(|option| keys.insert(&option.key)) {
+        Some("Every option needs its own key.")
+    } else {
+        None
     }
 }
 

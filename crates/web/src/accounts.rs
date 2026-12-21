@@ -407,5 +407,5 @@ pub(crate) fn profile_errors(
 ) -> BTreeMap<String, String> {
     settings
         .profile_type()
-        .check_fields(fields, &app.content.field_types)
+        .check_fields(fields, &app.content.field_types, None)
 }

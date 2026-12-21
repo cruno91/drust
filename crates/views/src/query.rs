@@ -1,7 +1,7 @@
 use rustpal_entity::{Error, LANGCODE, Node, Result};
 use sqlx::{Postgres, QueryBuilder, types::Json};
 
-use crate::{Filter, SortBy, View, Views};
+use crate::{Bound, Filter, SortBy, View, Views};
 
 /// One page of a view.
 #[derive(Debug)]
@@ -97,8 +97,8 @@ fn push_matches(query: &mut QueryBuilder<Postgres>, view: &View) {
                     .push(") @> ")
                     .push_bind(Json(vec![value.clone()]));
             }
-            Filter::AtLeast { field, value } => push_comparison(query, field, " >= ", *value),
-            Filter::AtMost { field, value } => push_comparison(query, field, " <= ", *value),
+            Filter::AtLeast { field, value } => push_comparison(query, field, " >= ", value),
+            Filter::AtMost { field, value } => push_comparison(query, field, " <= ", value),
         }
     }
 }
@@ -113,16 +113,24 @@ fn push_any_value<'q>(
         .push(") AS item WHERE ")
 }
 
+/// Compares numbers with numbers and text with text. Postgres does that for
+/// JSON values, and it puts ISO dates in the right order.
 fn push_comparison(
     query: &mut QueryBuilder<Postgres>,
     field: &str,
     operator: &'static str,
-    value: i64,
+    value: &Bound,
 ) {
+    let kind = if value.is_text() { "string" } else { "number" };
     push_any_value(query, field)
-        .push("jsonb_typeof(item -> 'value') = 'number' AND item -> 'value'")
-        .push(operator)
-        .push("to_jsonb(")
-        .push_bind(value)
-        .push("))");
+        .push("jsonb_typeof(item -> 'value') = '")
+        .push(kind)
+        .push("' AND item -> 'value'")
+        .push(operator);
+    match value {
+        Bound::Int(number) => query.push("to_jsonb(").push_bind(*number),
+        Bound::Float(number) => query.push("to_jsonb(").push_bind(*number),
+        Bound::Text(text) => query.push("to_jsonb(").push_bind(text.clone()),
+    }
+    .push("))");
 }

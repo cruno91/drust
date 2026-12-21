@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO log_entries (at, level, target, message) VALUES (now() - interval '31 days', 'WARN', 't', 'old'), (now() - interval '29 days', 'WARN', 't', 'recent')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "de63f3ac6422af48d59aaab329b2f1d8bee5754e3969a61a589dea73ced87877"
+}
