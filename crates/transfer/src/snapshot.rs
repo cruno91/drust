@@ -31,7 +31,8 @@ pub(crate) fn is_known(name: &str) -> bool {
         "view.",
         "vocabulary.",
     ];
-    matches!(name, "blocks" | "site") || prefixes.iter().any(|prefix| name.starts_with(prefix))
+    matches!(name, "accounts" | "blocks" | "site")
+        || prefixes.iter().any(|prefix| name.starts_with(prefix))
 }
 
 /// Fills in settings that did not exist yet when the item was saved, so that

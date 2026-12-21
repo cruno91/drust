@@ -16,6 +16,7 @@ rustpal-core = { path = "crates/core" }
 rustpal-db = { path = "crates/db" }
 rustpal-entity = { path = "crates/entity" }
 rustpal-layout = { path = "crates/layout" }
+rustpal-mail = { path = "crates/mail" }
 rustpal-media = { path = "crates/media" }
 rustpal-system = { path = "crates/system" }
 rustpal-transfer = { path = "crates/transfer" }
@@ -27,6 +28,7 @@ async-trait = "0.1"
 axum = { version = "0.8", features = ["multipart"] }
 dotenvy = "0.15"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls-tls"] }
 jsonschema = { version = "0.64", default-features = false }
 moka = { version = "0.12", features = ["sync"] }
 object_store = { version = "0.14", default-features = false, features = ["fs"] }
@@ -42,6 +44,7 @@ time = { version = "0.3", features = ["parsing", "formatting", "macros"] }
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.7", features = ["fs", "trace"] }
 tracing = "0.1"
+url = "2"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tokio = { version = "1", features = ["macros", "rt"] }
 

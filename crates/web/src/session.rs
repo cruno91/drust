@@ -5,15 +5,18 @@ use std::{
 
 use axum::{
     Extension, Json,
-    extract::{ConnectInfo, State},
+    extract::{ConnectInfo, Query, State},
     http::{HeaderMap, header},
     response::{IntoResponse, Redirect, Response},
 };
 use rustpal_auth::{Error as AuthError, User};
 use serde::Deserialize;
-use serde_json::json;
 
-use crate::{App, Result, visitor::Visitor};
+use crate::{
+    App, Result,
+    accounts::{LoginQuery, login_props},
+    visitor::Visitor,
+};
 
 const COOKIE: &str = "session";
 const TWO_WEEKS: u32 = 14 * 24 * 60 * 60;
@@ -40,11 +43,15 @@ pub(crate) struct Credentials {
     password: String,
 }
 
-pub(crate) async fn form(Extension(visitor): Extension<Visitor>) -> Response {
+pub(crate) async fn form(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+    query: Query<LoginQuery>,
+) -> Result<Response> {
     if visitor.user.is_some() {
-        return Redirect::to("/").into_response();
+        return Ok(Redirect::to("/").into_response());
     }
-    visitor.page("Login", json!({}))
+    Ok(visitor.page("Login", login_props(&app, Some(query)).await?))
 }
 
 /// Where the visitor is connecting from.
@@ -90,7 +97,7 @@ pub(crate) async fn log_in(
     };
     Ok(visitor.invalid(
         "Login",
-        json!({}),
+        login_props(&app, None).await?,
         &BTreeMap::from([("name".to_owned(), error)]),
     ))
 }
@@ -103,6 +110,6 @@ pub(crate) async fn log_out(State(app): State<App>, headers: HeaderMap) -> Resul
 }
 
 /// The name as an audit event stores it. Anyone can submit a name, so it is cut.
-fn audit_name(name: &str) -> String {
+pub(crate) fn audit_name(name: &str) -> String {
     name.chars().take(100).collect()
 }

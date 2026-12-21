@@ -1,6 +1,8 @@
 //! The website: HTTP routes, and the data behind each Svelte page.
 
 mod account;
+mod account_tasks;
+mod accounts;
 mod admin;
 mod assets;
 mod error;
@@ -29,11 +31,13 @@ use rustpal_api::Api;
 use rustpal_cache::Cache;
 use rustpal_entity::Content;
 use rustpal_layout::Layout;
+use rustpal_mail::Mailer;
 use rustpal_media::MediaLibrary;
 use rustpal_views::Views;
 use sqlx::PgPool;
 use tower_http::{services::ServeDir, trace::TraceLayer};
 
+pub use account_tasks::account_tasks;
 pub use assets::Assets;
 pub use error::{Error, Result};
 pub use renderer::Renderer;
@@ -54,6 +58,8 @@ pub struct App {
     secure_cookies: bool,
     renderer: Option<Renderer>,
     behind_proxy: bool,
+    mailer: Mailer,
+    site_url: String,
 }
 
 impl App {
@@ -80,6 +86,8 @@ impl App {
             secure_cookies,
             renderer: None,
             behind_proxy: false,
+            mailer: Mailer::log("rustpal@localhost"),
+            site_url: "http://localhost".to_owned(),
         })
     }
 
@@ -98,6 +106,15 @@ impl App {
         self
     }
 
+    /// Sends email with `mailer`, and builds the links in it from `site_url`,
+    /// such as `https://example.com`. Without this, email is written to the log.
+    #[must_use]
+    pub fn with_mail(mut self, mailer: Mailer, site_url: &str) -> Self {
+        self.mailer = mailer;
+        self.site_url = site_url.to_owned();
+        self
+    }
+
     /// `dist` is the folder with the built frontend.
     pub fn router(self, dist: &Path) -> Router {
         let api = Api::new(self.db.clone(), self.content.clone(), self.media.clone())
@@ -110,7 +127,30 @@ impl App {
             .route("/", get(node::home))
             .route("/user/login", get(session::form).post(session::log_in))
             .route("/user/logout", post(session::log_out))
+            .route(
+                "/user/register",
+                get(accounts::register_form).post(accounts::register),
+            )
+            .route(
+                "/user/verify/{token}",
+                get(accounts::verify_form).post(accounts::verify),
+            )
+            .route(
+                "/user/email/{token}",
+                get(accounts::email_form).post(accounts::email_confirm),
+            )
+            .route(
+                "/user/password",
+                get(accounts::reset_request_form).post(accounts::reset_request),
+            )
+            .route(
+                "/user/reset/{token}",
+                get(accounts::reset_form).post(accounts::reset),
+            )
             .route("/user/account", get(account::show))
+            .route("/user/account/password", post(account::change_password))
+            .route("/user/account/profile", post(account::change_profile))
+            .route("/user/account/email", post(account::change_email))
             .route("/user/account/tokens", post(account::create_token))
             .route(
                 "/user/account/tokens/{id}/delete",
@@ -183,6 +223,10 @@ impl App {
             .route("/admin/roles", post(admin::create_role))
             .route("/admin/roles/{id}/delete", post(admin::delete_role))
             .route("/admin/people", get(admin::people).post(admin::create_user))
+            .route(
+                "/admin/people/settings",
+                get(admin::account_settings).post(admin::save_account_settings),
+            )
             .route("/admin/people/{id}", post(admin::update_user))
             .route("/admin/reports/logs", get(reports::logs))
             .route("/admin/reports/status", get(reports::status))

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO users (name, email, password_hash, active, signup, created_at)\n            VALUES ($1, $1 || '@example.com', 'x', false, 'unverified', now() - $2 * interval '1 day')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9e12365622bec253d73ccdfa6b1100630dd69f53a135bd218d8174341c6c9961"
+}

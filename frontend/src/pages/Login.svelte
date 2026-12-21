@@ -1,7 +1,9 @@
 <script lang="ts">
   import Title from '../lib/Title.svelte';
-  import { useForm } from '@inertiajs/svelte';
+  import { Link, useForm } from '@inertiajs/svelte';
   import Field from '../lib/Field.svelte';
+
+  let { canRegister, notice }: { canRegister: boolean; notice: string | null } = $props();
 
   const form = useForm({ name: '', password: '' });
 
@@ -14,8 +16,9 @@
 <Title text="Log in" />
 
 <h1>Log in</h1>
+{#if notice}<p class="moderation" role="status">{notice}</p>{/if}
 <form onsubmit={submit}>
-  <Field label="Name" error={form.errors.name}>
+  <Field label="Name or email address" error={form.errors.name}>
     <input type="text" autocomplete="username" required bind:value={form.name} />
   </Field>
   <Field label="Password">
@@ -23,3 +26,9 @@
   </Field>
   <button disabled={form.processing}>Log in</button>
 </form>
+<p>
+  <Link href="/user/password">Forgot your password?</Link>
+  {#if canRegister}
+    · <Link href="/user/register">Create an account</Link>
+  {/if}
+</p>
