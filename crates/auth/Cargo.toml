@@ -10,6 +10,7 @@ argon2.workspace = true
 rand.workspace = true
 rustpal-cache.workspace = true
 rustpal-core.workspace = true
+serde_json.workspace = true
 sha2.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true

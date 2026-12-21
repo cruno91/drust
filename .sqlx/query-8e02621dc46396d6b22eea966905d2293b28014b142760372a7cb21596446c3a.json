@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO account_links (token_hash, user_id, purpose, data, expires_at)\n            VALUES ($1, $2, $3, $4, now() + make_interval(hours => $5))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Int8",
+        "Text",
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8e02621dc46396d6b22eea966905d2293b28014b142760372a7cb21596446c3a"
+}

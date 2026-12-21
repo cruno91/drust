@@ -16,13 +16,15 @@ use axum::{
     http::{Method, Request, StatusCode, header},
 };
 use object_store::memory::InMemory;
-use rustpal_auth::User;
+use rustpal_auth::{NewUser, User};
+use rustpal_mail::{Mailer, Outbox};
 use rustpal_web::{App, Assets, Renderer, setup};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
 
 const PASSWORD: &str = "correct horse";
+const SITE_URL: &str = "https://site.example";
 
 fn router(app: App) -> Router {
     let peer = SocketAddr::from(([192, 0, 2, 1], 1000));
@@ -62,6 +64,25 @@ impl Client {
             router: router(app),
             cookie: None,
         }
+    }
+
+    /// Like `site`, with email kept in memory and links built for `SITE_URL`.
+    async fn site_with_mail(db: &PgPool) -> (Self, Outbox) {
+        setup(db, "admin", PASSWORD).await.unwrap();
+        let (mailer, outbox) = Mailer::memory();
+        let app = App::new(
+            db.clone(),
+            Arc::new(InMemory::new()),
+            Assets::default(),
+            true,
+        )
+        .unwrap()
+        .with_mail(mailer, SITE_URL);
+        let client = Self {
+            router: router(app),
+            cookie: None,
+        };
+        (client, outbox)
     }
 
     async fn log_in(&self, name: &str) -> Self {
@@ -1438,6 +1459,694 @@ async fn tokens_open_the_api_for_their_owner(db: PgPool) {
     );
 }
 
+async fn person(db: &PgPool, name: &str, email: &str) {
+    let user = NewUser {
+        name,
+        email: Some(email),
+        password: PASSWORD,
+        roles: &[],
+        active: true,
+        unverified: false,
+    };
+    User::create_with(db, user).await.unwrap();
+}
+
+async fn set_registration(db: &PgPool, mode: &str) {
+    sqlx::query!(
+        "UPDATE config SET data = jsonb_set(data, '{registration}', to_jsonb($1::text))
+        WHERE name = 'accounts'",
+        mode
+    )
+    .execute(db)
+    .await
+    .unwrap();
+}
+
+/// The path of the only link in an email, after checking that it is for the site.
+async fn link(outbox: &Outbox, to: &str) -> String {
+    let message = outbox
+        .wait_for_to(to)
+        .await
+        .into_iter()
+        .rev()
+        .find(|message| message.to == to)
+        .unwrap();
+    let url = message
+        .text
+        .split_whitespace()
+        .find(|word| word.starts_with("https://"))
+        .unwrap();
+    url.strip_prefix(SITE_URL).unwrap().to_owned()
+}
+
+/// Follows the link in the confirmation email and chooses the password.
+async fn confirm_and_choose(visitor: &Client, outbox: &Outbox, to: &str, password: &str) -> Reply {
+    let path = link(outbox, to).await;
+    let confirmed = visitor.post(&path, json!({})).await;
+    assert_eq!(confirmed.status, StatusCode::SEE_OTHER);
+    let choose = confirmed.location.unwrap();
+    assert!(choose.starts_with("/user/reset/"), "{choose}");
+    assert_eq!(visitor.get(&choose).await.props()["signingUp"], true);
+    visitor.post(&choose, json!({ "password": password })).await
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_forgotten_password_is_reset_by_email(db: PgPool) {
+    let (visitor, outbox) = Client::site_with_mail(&db).await;
+    person(&db, "ada", "ada@example.com").await;
+    let old = visitor.log_in("ada").await;
+
+    let reply = visitor
+        .post("/user/password", json!({ "email": "ADA@example.com" }))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK);
+    let path = link(&outbox, "ada@example.com").await;
+    assert!(path.starts_with("/user/reset/"));
+    assert_eq!(visitor.get(&path).await.status, StatusCode::OK);
+
+    let short = visitor.post(&path, json!({ "password": "short" })).await;
+    assert_eq!(short.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(short.props()["errors"]["password"].is_string());
+    let reply = visitor
+        .post(&path, json!({ "password": "a new password" }))
+        .await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    assert_eq!(reply.location.as_deref(), Some("/user/login?notice=reset"));
+    assert!(visitor.get("/user/login?notice=reset").await.props()["notice"].is_string());
+
+    // The old session ended, and the new password works.
+    assert_eq!(old.get("/user/account").await.status, StatusCode::FORBIDDEN);
+    let reply = visitor
+        .post(
+            "/user/login",
+            json!({ "name": "ada", "password": "a new password" }),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_reset_link_works_once_and_expires(db: PgPool) {
+    let (visitor, outbox) = Client::site_with_mail(&db).await;
+    person(&db, "ada", "ada@example.com").await;
+    let ask = async || {
+        visitor
+            .post("/user/password", json!({ "email": "ada@example.com" }))
+            .await;
+        link(&outbox, "ada@example.com").await
+    };
+
+    let used = ask().await;
+    let form = json!({ "password": "a new password" });
+    assert_eq!(
+        visitor.post(&used, form.clone()).await.status,
+        StatusCode::SEE_OTHER
+    );
+    let again = visitor.post(&used, form.clone()).await;
+    assert_eq!(again.status, StatusCode::OK);
+    assert_eq!(again.props()["link"]["url"], "/user/password");
+    assert_eq!(
+        visitor.get(&used).await.props()["link"]["url"],
+        "/user/password"
+    );
+
+    let old = ask().await;
+    sqlx::query!("UPDATE account_links SET expires_at = now() - interval '1 minute'")
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(
+        visitor.get(&old).await.props()["link"]["url"],
+        "/user/password"
+    );
+    assert_eq!(
+        visitor.post(&old, form).await.props()["link"]["url"],
+        "/user/password"
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_reset_request_does_not_reveal_which_addresses_have_accounts(db: PgPool) {
+    let (visitor, outbox) = Client::site_with_mail(&db).await;
+    person(&db, "ada", "ada@example.com").await;
+    let known = visitor
+        .post("/user/password", json!({ "email": "ada@example.com" }))
+        .await;
+    assert_eq!(outbox.wait_for(1).await.len(), 1);
+    let unknown = visitor
+        .post("/user/password", json!({ "email": "nobody@example.com" }))
+        .await;
+    assert_eq!(
+        outbox.settle().await.len(),
+        1,
+        "nothing is sent to strangers"
+    );
+    assert_eq!(known.status, unknown.status);
+    assert_eq!(known.body, unknown.body);
+    assert!(known.body.contains("If an account uses this address"));
+
+    // Blocked accounts get nothing either, and look the same.
+    person(&db, "bob", "bob@example.com").await;
+    sqlx::query!("UPDATE users SET active = false WHERE name = 'bob'")
+        .execute(&db)
+        .await
+        .unwrap();
+    let blocked = visitor
+        .post("/user/password", json!({ "email": "bob@example.com" }))
+        .await;
+    assert_eq!(blocked.body, known.body);
+    assert_eq!(outbox.settle().await.len(), 1);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn reset_requests_are_limited(db: PgPool) {
+    let (visitor, outbox) = Client::site_with_mail(&db).await;
+    person(&db, "ada", "ada@example.com").await;
+    let ask = async || {
+        visitor
+            .post("/user/password", json!({ "email": "ada@example.com" }))
+            .await
+    };
+    for _ in 0..5 {
+        assert_eq!(ask().await.status, StatusCode::OK);
+    }
+    let refused = ask().await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(refused.props()["errors"]["email"].is_string());
+    assert_eq!(outbox.wait_for(5).await.len(), 5);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn registration_does_not_exist_while_it_is_closed(db: PgPool) {
+    let (visitor, outbox) = Client::site_with_mail(&db).await;
+    assert_eq!(
+        visitor.get("/user/register").await.status,
+        StatusCode::NOT_FOUND
+    );
+    let form = json!({ "name": "eve", "email": "eve@example.com", "password": PASSWORD });
+    let reply = visitor.post("/user/register", form).await;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND);
+    assert!(outbox.settle().await.is_empty());
+    assert_eq!(
+        visitor.get("/user/login").await.props()["canRegister"],
+        false
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn registering_needs_a_confirmed_email_address(db: PgPool) {
+    let (visitor, outbox) = Client::site_with_mail(&db).await;
+    set_registration(&db, "visitors").await;
+    assert_eq!(
+        visitor.get("/user/login").await.props()["canRegister"],
+        true
+    );
+    assert_eq!(visitor.get("/user/register").await.status, StatusCode::OK);
+
+    // There is no password to choose yet.
+    let form = json!({ "name": "eve", "email": "eve@example.com" });
+    assert_eq!(
+        visitor.post("/user/register", form).await.status,
+        StatusCode::OK
+    );
+    let login = json!({ "name": "eve", "password": PASSWORD });
+    let before = visitor.post("/user/login", login.clone()).await;
+    assert_eq!(
+        before.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "not verified yet"
+    );
+
+    let path = link(&outbox, "eve@example.com").await;
+    assert!(path.starts_with("/user/verify/"));
+    let confirm = visitor.get(&path).await;
+    assert_eq!(confirm.props()["button"], "Confirm my address");
+    assert!(confirm.props()["message"].as_str().unwrap().contains("eve"));
+    assert_eq!(
+        visitor.post("/user/login", login.clone()).await.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "opening the link does nothing"
+    );
+    let confirmed = visitor.post(&path, json!({})).await;
+    assert_eq!(confirmed.status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        visitor.post("/user/login", login.clone()).await.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "no password yet"
+    );
+    // The link only works once.
+    assert_eq!(
+        visitor.post(&path, json!({})).await.props()["heading"],
+        "This link does not work"
+    );
+
+    let choose = confirmed.location.unwrap();
+    let short = visitor.post(&choose, json!({ "password": "short" })).await;
+    assert_eq!(short.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let done = visitor.post(&choose, json!({ "password": PASSWORD })).await;
+    assert_eq!(done.location.as_deref(), Some("/user/login?notice=welcome"));
+    assert_eq!(
+        visitor.post("/user/login", login).await.status,
+        StatusCode::SEE_OTHER
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn registration_can_wait_for_an_administrators_approval(db: PgPool) {
+    let (visitor, outbox) = Client::site_with_mail(&db).await;
+    set_registration(&db, "visitors_with_approval").await;
+    let form = json!({ "name": "eve", "email": "eve@example.com" });
+    visitor.post("/user/register", form).await;
+    let login = json!({ "name": "eve", "password": PASSWORD });
+
+    let done = confirm_and_choose(&visitor, &outbox, "eve@example.com", PASSWORD).await;
+    assert_eq!(done.status, StatusCode::OK);
+    assert_eq!(done.props()["heading"], "Thank you");
+    let waiting = visitor.post("/user/login", login.clone()).await;
+    assert_eq!(
+        waiting.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "not approved yet"
+    );
+
+    let admin = visitor.log_in("admin").await;
+    let people = admin.get("/admin/people").await.props();
+    let eve = people["users"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|user| user["name"] == "eve")
+        .unwrap();
+    assert_eq!(eve["awaitingApproval"], true);
+    assert_eq!(eve["email"], "eve@example.com");
+    let url = format!("/admin/people/{}", eve["id"]);
+    admin.post(&url, json!({ "active": true })).await;
+    assert_eq!(
+        visitor.post("/user/login", login).await.status,
+        StatusCode::SEE_OTHER
+    );
+    let people = admin.get("/admin/people").await.props();
+    assert!(
+        people["users"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|user| user["awaitingApproval"] == false)
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn an_address_that_has_an_account_is_not_revealed_by_registering(db: PgPool) {
+    let (visitor, outbox) = Client::site_with_mail(&db).await;
+    set_registration(&db, "visitors").await;
+    person(&db, "ada", "ada@example.com").await;
+    let fresh = json!({ "name": "eve", "email": "eve@example.com" });
+    let first = visitor.post("/user/register", fresh).await;
+    let taken = json!({ "name": "bob", "email": "ADA@example.com" });
+    let second = visitor.post("/user/register", taken).await;
+    assert_eq!(first.status, second.status);
+    assert_eq!(first.body, second.body);
+
+    let names: Vec<_> = sqlx::query_scalar!("SELECT name FROM users ORDER BY name")
+        .fetch_all(&db)
+        .await
+        .unwrap();
+    assert_eq!(names, ["ada", "admin", "eve"]);
+    // The owner is told, and nobody else gets a link.
+    let messages = outbox.wait_for(2).await;
+    assert_eq!(messages.len(), 2);
+    let notice = messages
+        .iter()
+        .find(|message| message.to.eq_ignore_ascii_case("ada@example.com"))
+        .unwrap();
+    assert!(!notice.text.contains("/user/verify/"));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn changing_the_password_needs_the_current_one_and_ends_other_sessions(db: PgPool) {
+    let (visitor, outbox) = Client::site_with_mail(&db).await;
+    person(&db, "ada", "ada@example.com").await;
+    let here = visitor.log_in("ada").await;
+    let elsewhere = visitor.log_in("ada").await;
+
+    let wrong = here
+        .post(
+            "/user/account/password",
+            json!({ "current": "wrong password", "new": "a new password" }),
+        )
+        .await;
+    assert_eq!(wrong.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(wrong.props()["errors"]["current"].is_string());
+    assert_eq!(elsewhere.get("/user/account").await.status, StatusCode::OK);
+    assert!(outbox.settle().await.is_empty());
+
+    let reply = here
+        .post(
+            "/user/account/password",
+            json!({ "current": PASSWORD, "new": "a new password" }),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    assert_eq!(here.get("/user/account").await.status, StatusCode::OK);
+    assert_eq!(
+        elsewhere.get("/user/account").await.status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(outbox.wait_for(1).await[0].to, "ada@example.com");
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn people_log_in_with_their_email_address(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    person(&db, "ada", "ada@example.com").await;
+    let reply = visitor
+        .post(
+            "/user/login",
+            json!({ "name": "Ada@Example.com", "password": PASSWORD }),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn an_email_address_cannot_be_used_twice(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    person(&db, "ada", "ada@example.com").await;
+    person(&db, "bob", "bob@example.com").await;
+    let admin = visitor.log_in("admin").await;
+    let reply = admin
+        .post(
+            "/admin/people",
+            json!({ "name": "cy", "email": "ada@example.com", "password": PASSWORD }),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(reply.props()["errors"]["email"].is_string());
+    let reply = admin
+        .post(
+            "/admin/people",
+            json!({ "name": "cy", "email": "cy@example.com", "password": PASSWORD }),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn profile_fields_are_edited_on_the_account_page(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    person(&db, "ada", "ada@example.com").await;
+    let admin = visitor.log_in("admin").await;
+    let page = admin.get("/admin/people/settings").await.props();
+    let original = page["settings"].clone();
+    let changed = json!({ "registration": "admins_only", "fields": [
+        { "name": "bio", "label": "About you", "field_type": "text", "required": true }
+    ] });
+    let reply = admin
+        .post(
+            "/admin/people/settings",
+            json!({ "original": original, "changed": changed }),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+
+    let ada = visitor.log_in("ada").await;
+    assert_eq!(
+        ada.get("/user/account").await.props()["profile"]["fields"][0]["name"],
+        "bio"
+    );
+    let missing = ada
+        .post("/user/account/profile", json!({ "fields": {} }))
+        .await;
+    assert_eq!(missing.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(missing.props()["errors"]["fields.bio"].is_string());
+
+    let fields = json!({ "bio": [{ "type": "text", "value": "Hello" }] });
+    let saved = ada
+        .post("/user/account/profile", json!({ "fields": fields }))
+        .await;
+    assert_eq!(saved.status, StatusCode::SEE_OTHER);
+    let account = ada.get("/user/account").await.props();
+    assert_eq!(account["email"], "ada@example.com");
+    assert_eq!(account["profile"]["values"], fields);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn links_in_email_use_the_site_address_and_not_the_host_header(db: PgPool) {
+    let (visitor, outbox) = Client::site_with_mail(&db).await;
+    person(&db, "ada", "ada@example.com").await;
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/user/password")
+        .header("host", "evil.example")
+        .header("x-forwarded-host", "evil.example")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            json!({ "email": "ada@example.com" }).to_string(),
+        ))
+        .unwrap();
+    visitor.send(request).await;
+    let text = outbox.wait_for(1).await[0].text.clone();
+    assert!(text.contains(&format!("{SITE_URL}/user/reset/")));
+    assert!(!text.contains("evil.example"));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn only_user_administrators_manage_accounts(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    person(&db, "ada", "ada@example.com").await;
+    sqlx::query!("UPDATE users SET active = false, signup = 'pending' WHERE name = 'ada'")
+        .execute(&db)
+        .await
+        .unwrap();
+    person(&db, "bob", "bob@example.com").await;
+    let bob = visitor.log_in("bob").await;
+    let settings = json!({ "registration": "visitors", "fields": [] });
+    for client in [&visitor, &bob] {
+        assert_eq!(
+            client.get("/admin/people/settings").await.status,
+            StatusCode::FORBIDDEN
+        );
+        let reply = client
+            .post(
+                "/admin/people/settings",
+                json!({ "original": settings, "changed": settings }),
+            )
+            .await;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN);
+        assert_eq!(
+            client.get("/admin/people").await.status,
+            StatusCode::FORBIDDEN
+        );
+        let ada = sqlx::query_scalar!("SELECT id FROM users WHERE name = 'ada'")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        let approve = client
+            .post(&format!("/admin/people/{ada}"), json!({ "active": true }))
+            .await;
+        assert_eq!(approve.status, StatusCode::FORBIDDEN);
+    }
+    let waiting = sqlx::query_scalar!("SELECT active FROM users WHERE name = 'ada'")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert!(!waiting);
+}
+
+async fn change_email(client: &Client, email: &str, password: &str) -> Reply {
+    client
+        .post(
+            "/user/account/email",
+            json!({ "email": email, "password": password }),
+        )
+        .await
+}
+
+async fn email_of(db: &PgPool, name: &str) -> Option<String> {
+    sqlx::query_scalar!("SELECT email FROM users WHERE name = $1", name)
+        .fetch_one(db)
+        .await
+        .unwrap()
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn an_email_address_changes_only_after_the_new_one_is_confirmed(db: PgPool) {
+    let (visitor, outbox) = Client::site_with_mail(&db).await;
+    person(&db, "ada", "ada@example.com").await;
+    let ada = visitor.log_in("ada").await;
+
+    let wrong = change_email(&ada, "new@example.com", "wrong password").await;
+    assert_eq!(wrong.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(wrong.props()["errors"]["password"].is_string());
+    let invalid = change_email(&ada, "not an address", PASSWORD).await;
+    assert!(invalid.props()["errors"]["email"].is_string());
+    assert!(outbox.settle().await.is_empty());
+
+    let asked = change_email(&ada, "new@example.com", PASSWORD).await;
+    assert_eq!(asked.status, StatusCode::OK);
+    assert!(asked.props()["emailNotice"].is_string());
+    assert_eq!(
+        email_of(&db, "ada").await.as_deref(),
+        Some("ada@example.com")
+    );
+    let path = link(&outbox, "new@example.com").await;
+    assert!(path.starts_with("/user/email/"));
+
+    // Opening the link changes nothing. The button does, once.
+    assert_eq!(ada.get(&path).await.props()["button"], "Confirm my address");
+    assert_eq!(
+        email_of(&db, "ada").await.as_deref(),
+        Some("ada@example.com")
+    );
+    let done = visitor.post(&path, json!({})).await;
+    assert_eq!(done.props()["heading"], "Your email address is changed");
+    assert_eq!(
+        email_of(&db, "ada").await.as_deref(),
+        Some("new@example.com")
+    );
+    let again = visitor.post(&path, json!({})).await;
+    assert_eq!(again.props()["heading"], "This link does not work");
+
+    // The old address is told.
+    let messages = outbox.wait_for(2).await;
+    assert_eq!(messages[1].to, "ada@example.com");
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn asking_for_a_taken_address_looks_the_same_as_a_free_one(db: PgPool) {
+    let (visitor, outbox) = Client::site_with_mail(&db).await;
+    person(&db, "ada", "ada@example.com").await;
+    person(&db, "bob", "bob@example.com").await;
+    let bob = visitor.log_in("bob").await;
+
+    let free = change_email(&bob, "free@example.com", PASSWORD).await;
+    let taken = change_email(&bob, "ADA@example.com", PASSWORD).await;
+    assert_eq!(free.status, taken.status);
+    assert_eq!(free.body, taken.body);
+
+    let messages = outbox.wait_for(2).await;
+    assert!(messages[0].text.contains("/user/email/"));
+    assert!(messages[1].to.eq_ignore_ascii_case("ada@example.com"));
+    assert!(!messages[1].text.contains("/user/email/"));
+    assert_eq!(
+        email_of(&db, "bob").await.as_deref(),
+        Some("bob@example.com")
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn an_address_taken_in_the_meantime_is_not_used(db: PgPool) {
+    let (visitor, outbox) = Client::site_with_mail(&db).await;
+    person(&db, "bob", "bob@example.com").await;
+    let bob = visitor.log_in("bob").await;
+    change_email(&bob, "free@example.com", PASSWORD).await;
+    let path = link(&outbox, "free@example.com").await;
+    person(&db, "ada", "free@example.com").await;
+    let done = visitor.post(&path, json!({})).await;
+    assert_eq!(done.props()["heading"], "This link does not work");
+    assert_eq!(
+        email_of(&db, "bob").await.as_deref(),
+        Some("bob@example.com")
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn the_first_to_register_an_address_cannot_use_the_account_of_its_owner(db: PgPool) {
+    let (visitor, outbox) = Client::site_with_mail(&db).await;
+    set_registration(&db, "visitors").await;
+    // Mallory tries to leave a password of their own behind.
+    let mallory = json!({
+        "name": "mallory", "email": "vic@example.com", "password": "mallory password"
+    });
+    visitor.post("/user/register", mallory).await;
+    let stale = link(&outbox, "vic@example.com").await;
+    let owner = json!({ "name": "vic", "email": "vic@example.com" });
+    visitor.post("/user/register", owner).await;
+    outbox.wait_for(2).await;
+
+    // The old link and the old account are gone.
+    assert_eq!(
+        visitor.post(&stale, json!({})).await.props()["heading"],
+        "This link does not work"
+    );
+    let done = confirm_and_choose(&visitor, &outbox, "vic@example.com", "owner password").await;
+    assert_eq!(done.status, StatusCode::SEE_OTHER);
+
+    let login = |name: &str, password: &str| {
+        let form = json!({ "name": name, "password": password });
+        let visitor = &visitor;
+        async move { visitor.post("/user/login", form).await.status }
+    };
+    assert_eq!(login("vic", "owner password").await, StatusCode::SEE_OTHER);
+    assert_eq!(
+        login("vic@example.com", "owner password").await,
+        StatusCode::SEE_OTHER
+    );
+    for (name, password) in [
+        ("vic", "mallory password"),
+        ("vic@example.com", "mallory password"),
+        ("mallory", "mallory password"),
+        ("vic", PASSWORD),
+    ] {
+        assert_eq!(
+            login(name, password).await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{name}"
+        );
+    }
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn registering_looks_the_same_for_new_taken_and_unconfirmed_addresses(db: PgPool) {
+    let (visitor, outbox) = Client::site_with_mail(&db).await;
+    set_registration(&db, "visitors").await;
+    person(&db, "ada", "ada@example.com").await;
+    let register = async |name: &str, email: &str| {
+        let form = json!({ "name": name, "email": email });
+        visitor.post("/user/register", form).await
+    };
+    let fresh = register("eve", "eve@example.com").await;
+    let unconfirmed = register("eve2", "EVE@example.com").await;
+    let taken = register("bob", "ada@example.com").await;
+    for other in [&unconfirmed, &taken] {
+        assert_eq!(fresh.status, other.status);
+        assert_eq!(fresh.body, other.body);
+    }
+    let messages = outbox.wait_for(3).await;
+    assert_eq!(messages.len(), 3);
+    assert_eq!(outbox.settle().await.len(), 3);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_password_reset_deletes_access_tokens(db: PgPool) {
+    let (visitor, outbox) = Client::site_with_mail(&db).await;
+    person(&db, "ada", "ada@example.com").await;
+    let ada = visitor.log_in("ada").await;
+    ada.post(
+        "/user/account/tokens",
+        json!({ "name": "app", "read_only": true, "days": 30 }),
+    )
+    .await;
+    let tokens = sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM api_token"#)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(tokens, 1);
+    visitor
+        .post("/user/password", json!({ "email": "ada@example.com" }))
+        .await;
+    let path = link(&outbox, "ada@example.com").await;
+    assert!(outbox.wait_for(1).await[0].text.contains("access tokens"));
+    visitor
+        .post(&path, json!({ "password": "a new password" }))
+        .await;
+    let tokens = sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM api_token"#)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(tokens, 0);
+}
+
 /// Adds a field of every new type to articles.
 async fn article_with_new_fields(admin: &Client) {
     let url = "/admin/types/article";
@@ -1858,4 +2567,81 @@ async fn restoring_a_version_brings_back_references_the_editor_cannot_view(db: P
     assert_eq!(restored.status, StatusCode::SEE_OTHER, "{}", restored.body);
     let form = admin.get(&edit).await.props();
     assert_eq!(form["node"]["fields"]["related"][0]["value"], secret);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_reset_cancels_an_email_change_that_an_attacker_started(db: PgPool) {
+    let (visitor, outbox) = Client::site_with_mail(&db).await;
+    person(&db, "ada", "ada@example.com").await;
+    let attacker = visitor.log_in("ada").await;
+    change_email(&attacker, "thief@example.com", PASSWORD).await;
+    let pending = link(&outbox, "thief@example.com").await;
+
+    // The owner notices and resets the password.
+    visitor
+        .post("/user/password", json!({ "email": "ada@example.com" }))
+        .await;
+    let reset = link(&outbox, "ada@example.com").await;
+    visitor
+        .post(&reset, json!({ "password": "a new password" }))
+        .await;
+
+    let late = visitor.post(&pending, json!({})).await;
+    assert_eq!(late.props()["heading"], "This link does not work");
+    assert_eq!(
+        email_of(&db, "ada").await.as_deref(),
+        Some("ada@example.com")
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn old_unconfirmed_accounts_and_links_are_deleted_by_a_scheduled_task(db: PgPool) {
+    set_registration(&db, "visitors").await;
+    person(&db, "ada", "ada@example.com").await;
+    for (name, days) in [("old", 8), ("recent", 6)] {
+        sqlx::query!(
+            "INSERT INTO users (name, email, password_hash, active, signup, created_at)
+            VALUES ($1, $1 || '@example.com', 'x', false, 'unverified', now() - $2 * interval '1 day')",
+            name,
+            f64::from(days)
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+    }
+    // An old account that was confirmed stays, and so does a link that is valid.
+    sqlx::query!("UPDATE users SET created_at = now() - interval '30 days' WHERE name = 'ada'")
+        .execute(&db)
+        .await
+        .unwrap();
+    let ada = sqlx::query_scalar!("SELECT id FROM users WHERE name = 'ada'")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    sqlx::query!(
+        "INSERT INTO account_links (token_hash, user_id, purpose, expires_at) VALUES
+        ('\\x01', $1, 'reset', now() - interval '1 minute'),
+        ('\\x02', $1, 'reset', now() + interval '1 hour')",
+        ada
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+
+    let mut system = rustpal_system::System::new(db.clone());
+    for task in rustpal_web::account_tasks(&db) {
+        system.add_task(task);
+    }
+    system.tick().await.unwrap();
+
+    let names: Vec<_> = sqlx::query_scalar!("SELECT name FROM users ORDER BY name")
+        .fetch_all(&db)
+        .await
+        .unwrap();
+    assert_eq!(names, ["ada", "recent"]);
+    let links = sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM account_links"#)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(links, 1);
 }

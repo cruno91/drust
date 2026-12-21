@@ -10,7 +10,7 @@ use rustpal_auth::{
     PermissionRegistry, Role, RoleId, Roles, User, UserId,
 };
 use rustpal_entity::{
-    ADMINISTER_CONTENT_TYPES, ContentType, Error as EntityError, Node, Operation,
+    ADMINISTER_CONTENT_TYPES, AccountSettings, ContentType, Error as EntityError, Node, Operation,
     State as ContentState,
 };
 use serde::Deserialize;
@@ -314,7 +314,10 @@ async fn people_props(app: &App, visitor: &Visitor) -> Result<Value> {
             json!({
                 "id": user.id.0,
                 "name": user.name,
+                "email": user.email,
                 "active": user.active,
+                "awaitingApproval": user.awaiting_approval,
+                "unverified": user.unverified,
                 "roles": user.roles.iter().map(RoleId::as_str).collect::<Vec<_>>(),
                 "isSelf": visitor.account.id() == Some(user.id),
             })
@@ -338,6 +341,8 @@ pub(crate) async fn people(
 #[derive(Deserialize)]
 pub(crate) struct NewUser {
     name: String,
+    #[serde(default)]
+    email: String,
     password: String,
 }
 
@@ -347,12 +352,23 @@ pub(crate) async fn create_user(
     Json(form): Json<NewUser>,
 ) -> Result<Response> {
     visitor.require(&ADMINISTER_USERS)?;
-    let (field, error) = match User::create(&app.db, &form.name, &form.password, &[]).await {
+    let user = rustpal_auth::NewUser {
+        name: &form.name,
+        email: Some(&form.email),
+        password: &form.password,
+        roles: &[],
+        active: true,
+        unverified: false,
+    };
+    let (field, error) = match User::create_with(&app.db, user).await {
         Ok(_) => {
             tracing::info!(target: "audit", user = actor(&visitor), created = %form.name, "user created");
             return Ok(Redirect::to("/admin/people").into_response());
         }
-        Err(error @ (AuthError::NameTaken(_) | AuthError::EmptyName)) => ("name", error),
+        Err(error @ (AuthError::NameTaken(_) | AuthError::EmptyName | AuthError::InvalidName)) => {
+            ("name", error)
+        }
+        Err(error @ (AuthError::InvalidEmail | AuthError::EmailTaken(_))) => ("email", error),
         Err(error @ AuthError::ShortPassword(_)) => ("password", error),
         Err(error) => return Err(error.into()),
     };
@@ -363,6 +379,7 @@ pub(crate) async fn create_user(
 #[derive(Deserialize)]
 pub(crate) struct UserChange {
     active: Option<bool>,
+    email: Option<String>,
     roles: Option<Vec<String>>,
 }
 
@@ -371,7 +388,7 @@ pub(crate) async fn update_user(
     Extension(visitor): Extension<Visitor>,
     Path(id): Path<i64>,
     Json(change): Json<UserChange>,
-) -> Result<Redirect> {
+) -> Result<Response> {
     visitor.require(&ADMINISTER_USERS)?;
     let id = UserId(id);
     if visitor.account.id() == Some(id) {
@@ -388,14 +405,74 @@ pub(crate) async fn update_user(
         User::set_roles(&app.db, id, &roles).await?;
         tracing::info!(target: "audit", user = actor(&visitor), affected = id.0, "user roles changed");
     }
+    if let Some(email) = change.email {
+        match User::set_email(&app.db, id, Some(&email)).await {
+            Ok(()) => {}
+            Err(error @ (AuthError::InvalidEmail | AuthError::EmailTaken(_))) => {
+                let errors = BTreeMap::from([("email".to_owned(), error.to_string())]);
+                return Ok(visitor.invalid(
+                    "AdminPeople",
+                    people_props(&app, &visitor).await?,
+                    &errors,
+                ));
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
     if let Some(active) = change.active {
         User::set_active(&app.db, id, active).await?;
         let what = if active {
-            "user unblocked"
+            "user approved or unblocked"
         } else {
             "user blocked"
         };
         tracing::info!(target: "audit", user = actor(&visitor), affected = id.0, "{what}");
     }
-    Ok(Redirect::to("/admin/people"))
+    Ok(Redirect::to("/admin/people").into_response())
+}
+
+async fn settings_props(app: &App) -> Result<Value> {
+    Ok(json!({
+        "settings": app.content.account_settings().await?,
+        "fieldTypes": [
+            { "id": "text", "label": "Text" },
+            { "id": "long_text", "label": "Long text" },
+            { "id": "integer", "label": "Whole number" },
+            { "id": "boolean", "label": "Yes or no" },
+        ],
+    }))
+}
+
+pub(crate) async fn account_settings(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+) -> Result<Response> {
+    visitor.require(&ADMINISTER_USERS)?;
+    Ok(visitor.page("AdminAccountSettings", settings_props(&app).await?))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct SettingsChange {
+    /// The settings as they were when the form was opened.
+    original: AccountSettings,
+    changed: AccountSettings,
+}
+
+pub(crate) async fn save_account_settings(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+    Json(change): Json<SettingsChange>,
+) -> Result<Response> {
+    visitor.require(&ADMINISTER_USERS)?;
+    match app
+        .content
+        .save_account_settings(&change.original, &change.changed)
+        .await
+    {
+        Ok(()) => Ok(Redirect::to("/admin/people").into_response()),
+        Err(EntityError::Invalid(errors)) => {
+            Ok(visitor.invalid("AdminAccountSettings", settings_props(&app).await?, &errors))
+        }
+        Err(error) => Err(error.into()),
+    }
 }

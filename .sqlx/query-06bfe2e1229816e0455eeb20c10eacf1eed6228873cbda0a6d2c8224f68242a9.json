@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE users SET created_at = now() - interval '30 days' WHERE name = 'ada'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "06bfe2e1229816e0455eeb20c10eacf1eed6228873cbda0a6d2c8224f68242a9"
+}

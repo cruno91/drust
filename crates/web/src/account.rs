@@ -1,26 +1,32 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, net::SocketAddr};
 
 use axum::{
     Extension, Json,
-    extract::{Path, State},
-    http::StatusCode,
+    extract::{ConnectInfo, Path, State},
+    http::{HeaderMap, StatusCode},
     response::{IntoResponse, Redirect, Response},
 };
-use rustpal_auth::{ApiToken, Error as AuthError, TOKEN_DAYS, UserId};
+use rustpal_auth::{
+    ApiToken, EmailChange as AuthEmailChange, Error as AuthError, TOKEN_DAYS, User, UserId,
+};
+use rustpal_entity::Fields;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
-use crate::{App, Error, Result, visitor::Visitor};
+use crate::{
+    App, Error, Result,
+    accounts::{clean_profile, profile_errors},
+    session::{client_address, session_token},
+    visitor::Visitor,
+};
 
 fn user_id(visitor: &Visitor) -> Result<UserId> {
     visitor.account.id().ok_or(Error::Denied)
 }
 
-pub(crate) async fn show(
-    State(app): State<App>,
-    Extension(visitor): Extension<Visitor>,
-) -> Result<Response> {
-    let tokens = ApiToken::list(&app.db, user_id(&visitor)?).await?;
+async fn props(app: &App, visitor: &Visitor) -> Result<Value> {
+    let id = user_id(visitor)?;
+    let tokens = ApiToken::list(&app.db, id).await?;
     let tokens: Vec<_> = tokens
         .iter()
         .map(|token| {
@@ -33,7 +39,169 @@ pub(crate) async fn show(
             })
         })
         .collect();
-    Ok(visitor.page("Account", json!({ "tokens": tokens, "days": TOKEN_DAYS })))
+    let (email, fields) = User::profile(&app.db, id).await?;
+    let settings = app.content.account_settings().await?;
+    let form_fields: Vec<_> = settings
+        .fields
+        .iter()
+        .filter_map(|field| {
+            let field_type = app.content.field_types.get(&field.field_type)?;
+            Some(json!({
+                "name": field.name,
+                "label": field.label,
+                "required": field.required,
+                "multiple": field.multiple,
+                "widget": field_type.widget(),
+                "options": [],
+            }))
+        })
+        .collect();
+    Ok(json!({
+        "tokens": tokens,
+        "days": TOKEN_DAYS,
+        "email": email,
+        "profile": { "fields": form_fields, "values": fields },
+    }))
+}
+
+pub(crate) async fn show(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+) -> Result<Response> {
+    Ok(visitor.page("Account", props(&app, &visitor).await?))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct PasswordChange {
+    current: String,
+    new: String,
+}
+
+pub(crate) async fn change_password(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+    headers: HeaderMap,
+    Json(form): Json<PasswordChange>,
+) -> Result<Response> {
+    let id = user_id(&visitor)?;
+    // A session without a token cannot exist, but if it did, every session
+    // would end, which is the safe way to fail.
+    let session = session_token(&headers).unwrap_or_default();
+    let (field, error) =
+        match User::change_password(&app.db, id, &form.current, &form.new, session).await {
+            Ok(()) => {
+                let (email, _) = User::profile(&app.db, id).await?;
+                if let Some(email) = email {
+                    let name = &visitor.site.name;
+                    let text = format!(
+                        "The password of your account on {name} was just changed, and your \
+                         other sessions were ended.\n\nIf it was not you, reset your password \
+                         now:\n\n{}\n",
+                        app.link("/user/password")
+                    );
+                    app.send_mail(
+                        &email,
+                        &format!("Your password on {name} was changed"),
+                        text,
+                    );
+                }
+                return Ok(Redirect::to("/user/account").into_response());
+            }
+            Err(error @ AuthError::WrongPassword) => ("current", error),
+            Err(error @ AuthError::ShortPassword(_)) => ("new", error),
+            Err(error) => return Err(error.into()),
+        };
+    let errors = BTreeMap::from([(field.to_owned(), error.to_string())]);
+    Ok(visitor.invalid("Account", props(&app, &visitor).await?, &errors))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ProfileChange {
+    #[serde(default)]
+    fields: Fields,
+}
+
+pub(crate) async fn change_profile(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+    Json(form): Json<ProfileChange>,
+) -> Result<Response> {
+    let id = user_id(&visitor)?;
+    let settings = app.content.account_settings().await?;
+    let fields = clean_profile(&settings, form.fields);
+    let errors = profile_errors(&app, &settings, &fields);
+    if errors.is_empty() {
+        User::set_fields(&app.db, id, &json!(fields)).await?;
+        return Ok(Redirect::to("/user/account").into_response());
+    }
+    Ok(visitor.invalid("Account", props(&app, &visitor).await?, &errors))
+}
+
+/// What people are told after asking to change their address. It is the same
+/// whether or not someone else uses the new one.
+const EMAIL_SENT: &str =
+    "If this address can be used, we sent a link to it. Your address changes when you open it.";
+
+#[derive(Deserialize)]
+pub(crate) struct EmailChange {
+    email: String,
+    password: String,
+}
+
+/// Changes the address only once the person has proved that they own the new
+/// one, and know the password, so that a stolen session is not enough to take
+/// the account over.
+pub(crate) async fn change_email(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(form): Json<EmailChange>,
+) -> Result<Response> {
+    let id = user_id(&visitor)?;
+    let address = client_address(&app, &headers, peer);
+    let started = match User::limit(&app.db, &format!("email:{}", id.0), address).await {
+        Ok(()) => User::start_email_change(&app.db, id, &form.password, &form.email).await,
+        Err(error) => Err(error),
+    };
+    let name = &visitor.site.name;
+    let field = match started {
+        Ok(AuthEmailChange::Link { email, token }) => {
+            let text = format!(
+                "Someone asked to use this address for an account on {name}. To confirm it, \
+                 open this link within 24 hours:\n\n{}\n\nIf it was not you, ignore this \
+                 message.\n",
+                app.link(&format!("/user/email/{token}"))
+            );
+            app.send_mail(
+                &email,
+                &format!("Confirm your email address on {name}"),
+                text,
+            );
+            None
+        }
+        // The owner is told, and the person who asked cannot tell.
+        Ok(AuthEmailChange::Taken(email)) => {
+            let text = format!(
+                "Someone tried to use this email address for another account on {name}, but \
+                 it already has one. If that was you, you do not need to do anything.\n"
+            );
+            app.send_mail(&email, &format!("Your account on {name}"), text);
+            None
+        }
+        Ok(AuthEmailChange::Same) => None,
+        Err(error @ AuthError::WrongPassword) => Some(("password", error)),
+        Err(error @ AuthError::InvalidEmail) => Some(("email", error)),
+        Err(error @ AuthError::TooManyAttempts) => Some(("email", error)),
+        Err(error) => return Err(error.into()),
+    };
+    let mut props = props(&app, &visitor).await?;
+    let Some((field, error)) = field else {
+        props["emailNotice"] = json!(EMAIL_SENT);
+        return Ok(visitor.page("Account", props));
+    };
+    let errors = BTreeMap::from([(field.to_owned(), error.to_string())]);
+    Ok(visitor.invalid("Account", props, &errors))
 }
 
 #[derive(Deserialize)]
