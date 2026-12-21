@@ -10,6 +10,7 @@ use anyhow::{Context, bail};
 use object_store::{local::LocalFileSystem, memory::InMemory};
 use rustpal_entity::Content;
 use rustpal_layout::Layout;
+use rustpal_mail::Mailer;
 use rustpal_media::MediaLibrary;
 use rustpal_transfer::{Snapshot, read_folder, write_folder};
 use rustpal_views::Views;
@@ -135,6 +136,14 @@ async fn serve(db: sqlx::PgPool) -> anyhow::Result<()> {
     if let Ok(url) = env::var("SSR_URL") {
         app = app.with_renderer(Renderer::new(&url)?);
     }
+    let site_url = env::var("SITE_URL").unwrap_or_else(|_| {
+        tracing::warn!("SITE_URL is not set, so links in email will only work on this computer");
+        format!("http://{address}")
+    });
+    if env::var("SMTP_URL").is_err() {
+        tracing::warn!("SMTP_URL is not set, so email is written to the log instead of sent");
+    }
+    app = app.with_mail(Mailer::from_env()?, &site_url);
     if env::var("BEHIND_PROXY").is_ok() {
         app = app.behind_proxy();
     }
@@ -148,7 +157,11 @@ async fn serve(db: sqlx::PgPool) -> anyhow::Result<()> {
     tracing::info!("listening on http://{address}");
 
     let (stop_work, work_stopped) = tokio::sync::watch::channel(false);
-    let work = tokio::spawn(rustpal_system::System::new(db).run(work_stopped));
+    let mut system = rustpal_system::System::new(db.clone());
+    for task in rustpal_web::account_tasks(&db) {
+        system.add_task(task);
+    }
+    let work = tokio::spawn(system.run(work_stopped));
     let result = axum::serve(listener, router)
         .with_graceful_shutdown(async { drop(tokio::signal::ctrl_c().await) })
         .await;

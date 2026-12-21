@@ -8,7 +8,7 @@ use axum::{
 };
 use rustpal_core::{Access, CacheMetadata, Renderable};
 use rustpal_entity::{Error as EntityError, NODE_LIST_TAG};
-use rustpal_views::{ADMINISTER_VIEWS, Results, View};
+use rustpal_views::{ADMINISTER_VIEWS, Display, Results, Table, View, Viewer};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -16,7 +16,9 @@ use crate::{App, Error, Result, admin::defined_permissions, node::summary, visit
 
 struct ViewPage {
     view: View,
+    headings: Vec<String>,
     results: Results,
+    table: Table,
     path: String,
     access: Access,
 }
@@ -32,10 +34,15 @@ impl Renderable for ViewPage {
             "page": self.results.page,
             "pages": self.results.pages,
             "path": self.path,
+            "display": self.view.display,
+            "headings": self.headings,
+            "rows": self.table.rows,
+            "grouped": self.view.group_by.is_some(),
         }))
     }
     fn cache_metadata(&self) -> CacheMetadata {
-        self.access.cache.clone().with_tag(NODE_LIST_TAG)
+        let cache = self.access.cache.clone().merge(self.table.cache.clone());
+        cache.with_tag(NODE_LIST_TAG)
     }
 }
 
@@ -51,12 +58,28 @@ pub(crate) async fn show(app: &App, visitor: &Visitor, view: View, uri: &Uri) ->
         .and_then(|page| page.parse().ok())
         .unwrap_or(1);
     let results = app.views.run(&view, page).await?;
+    let table = rows(app, visitor, &view, &results).await?;
+    let headings = view.headings(&app.content.types().await?);
     visitor.show(&ViewPage {
         view,
+        headings,
         results,
+        table,
         path: uri.path().to_owned(),
         access,
     })
+}
+
+async fn rows(app: &App, visitor: &Visitor, view: &View, results: &Results) -> Result<Table> {
+    let viewer = Viewer {
+        account: &visitor.account,
+        permissions: &visitor.permissions,
+    };
+    let table = app
+        .views
+        .rows(view, &results.nodes, &viewer, &app.media)
+        .await?;
+    Ok(table)
 }
 
 pub(crate) async fn list(
@@ -177,6 +200,20 @@ pub(crate) async fn preview(
         Err(error) => return Err(error.into()),
     }
     let results = app.views.run(&view, 1).await?;
-    let nodes: Vec<_> = results.nodes.iter().take(10).map(summary).collect();
-    Ok(Json(json!({ "nodes": nodes, "total": results.total })).into_response())
+    let shown = &results.nodes[..results.nodes.len().min(10)];
+    let table = match view.display {
+        Display::Teasers => Table::default(),
+        _ => {
+            let viewer = Viewer {
+                account: &visitor.account,
+                permissions: &visitor.permissions,
+            };
+            app.views.rows(&view, shown, &viewer, &app.media).await?
+        }
+    };
+    let nodes: Vec<_> = shown.iter().map(summary).collect();
+    let headings = view.headings(&app.content.types().await?);
+    let body =
+        json!({ "nodes": nodes, "rows": table.rows, "headings": headings, "total": results.total });
+    Ok(Json(body).into_response())
 }

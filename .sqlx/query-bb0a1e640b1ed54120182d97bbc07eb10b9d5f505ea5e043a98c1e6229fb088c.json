@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE users SET active = false WHERE name = 'bob'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "bb0a1e640b1ed54120182d97bbc07eb10b9d5f505ea5e043a98c1e6229fb088c"
+}

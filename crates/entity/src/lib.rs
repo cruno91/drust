@@ -1,6 +1,7 @@
 //! Content types and the content made from them.
 
 mod access;
+mod accounts;
 pub mod config;
 mod content;
 mod content_type;
@@ -16,6 +17,7 @@ mod workflow;
 pub use access::{
     ACCESS_CONTENT, ADMINISTER_CONTENT_TYPES, Operation, can_write_content, permissions,
 };
+pub use accounts::{AccountSettings, Registration};
 pub use config::IMAGE_STYLE_PREFIX;
 pub use content::{Content, LANGCODE, NodePresave, Revision};
 pub use content_type::{

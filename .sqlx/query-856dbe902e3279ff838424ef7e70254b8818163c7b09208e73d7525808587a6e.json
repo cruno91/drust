@@ -1,40 +1,40 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, password_hash FROM users WHERE lower(name) = lower($1) AND active",
+  "query": "SELECT email, fields AS \"fields: serde_json::Value\" FROM users WHERE id = $1",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "id",
-        "type_info": "Int8",
+        "name": "email",
+        "type_info": "Text",
         "origin": {
           "Table": {
             "table": "users",
-            "name": "id"
+            "name": "email"
           }
         }
       },
       {
         "ordinal": 1,
-        "name": "password_hash",
-        "type_info": "Text",
+        "name": "fields: serde_json::Value",
+        "type_info": "Jsonb",
         "origin": {
           "Table": {
             "table": "users",
-            "name": "password_hash"
+            "name": "fields"
           }
         }
       }
     ],
     "parameters": {
       "Left": [
-        "Text"
+        "Int8"
       ]
     },
     "nullable": [
-      false,
+      true,
       false
     ]
   },
-  "hash": "580a320e02b39f0fca1639ec37f8c786b251ba642e056b4463dbd6d390ee78e7"
+  "hash": "856dbe902e3279ff838424ef7e70254b8818163c7b09208e73d7525808587a6e"
 }

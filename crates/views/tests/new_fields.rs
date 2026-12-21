@@ -79,6 +79,8 @@ fn view(filters: Vec<Filter>, by: SortBy, descending: bool) -> View {
         filters,
         sort: Sort { by, descending },
         page_size: 10,
+        display: Default::default(),
+        group_by: None,
     }
 }
 

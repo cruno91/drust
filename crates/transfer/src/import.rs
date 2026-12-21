@@ -3,8 +3,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use rustpal_auth::{PermissionId, PermissionRegistry, Role, RoleId, Roles};
 use rustpal_core::EntityId;
 use rustpal_entity::{
-    Content, ContentType, Error as EntityError, LANGCODE, NODE_LIST_TAG, TypeContext, Vocabulary,
-    WORKFLOW_PREFIX, Workflow, config, index_references, insert_term, set_published,
+    AccountSettings, Content, ContentType, Error as EntityError, LANGCODE, NODE_LIST_TAG,
+    TypeContext, Vocabulary, WORKFLOW_PREFIX, Workflow, config, index_references, insert_term,
+    set_published,
 };
 use rustpal_layout::{Block, Known as KnownLayout, Layout, Menu, Site};
 use rustpal_media::{IMAGE_STYLE_PREFIX, ImageStyle};
@@ -65,6 +66,11 @@ pub async fn import(
     for (name, item) in &mut items {
         fill_defaults(name, item);
     }
+    // Every site has account settings, so files from before they existed mean
+    // the defaults.
+    items
+        .entry("accounts".to_owned())
+        .or_insert_with(|| json!(AccountSettings::default()));
     let mut tx = db.begin().await?;
     // Nobody else changes the setup in the meantime.
     sqlx::query!("LOCK TABLE config, roles IN SHARE ROW EXCLUSIVE MODE")
@@ -279,6 +285,7 @@ async fn apply(
     let menus: Vec<Menu> = parser.all("menu.");
     let blocks: Option<Vec<Block>> = parser.one("blocks");
     let site: Option<Site> = parser.one("site");
+    let accounts: Option<AccountSettings> = parser.one("accounts");
     let permissions = defined_permissions(&types, &vocabularies, &workflows)?;
 
     let problems = &mut report.problems;
@@ -349,6 +356,9 @@ async fn apply(
     }
     if let Some(site) = &site {
         add_errors("site".into(), site.errors(&known));
+    }
+    if let Some(accounts) = &accounts {
+        add_errors("accounts".into(), accounts.errors(content));
     }
     let roles = read_roles(&items, &permissions, problems)?;
     if !report.problems.is_empty() {

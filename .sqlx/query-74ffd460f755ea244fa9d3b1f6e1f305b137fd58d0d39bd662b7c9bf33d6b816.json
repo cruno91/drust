@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (\n                SELECT 1 FROM users\n                WHERE lower(email) = lower($1) AND id <> $2 AND signup IS DISTINCT FROM 'unverified'\n            ) AS \"taken!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "taken!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "74ffd460f755ea244fa9d3b1f6e1f305b137fd58d0d39bd662b7c9bf33d6b816"
+}

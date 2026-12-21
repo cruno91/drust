@@ -1,10 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use rustpal_core::{FieldType, FieldValue, PluginRegistry};
+use rustpal_core::{EntityId, FieldType, FieldValue, PluginRegistry};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Error, Node, Result, Vocabulary,
+    Error, Fields, Node, Result, Vocabulary,
     field_types::{CONTENT, LIST, MEDIA, TERM},
 };
 
@@ -207,28 +207,24 @@ impl ContentType {
         }
     }
 
-    pub(crate) fn validate_node(
+    /// What is wrong with the values of the fields, by `fields.<name>`.
+    pub fn check_fields(
         &self,
-        node: &Node,
+        fields: &Fields,
         field_types: &PluginRegistry<dyn FieldType>,
-    ) -> Result<()> {
+        // The content the fields belong to, which cannot refer to itself.
+        own_id: Option<EntityId>,
+    ) -> BTreeMap<String, String> {
         let mut errors = BTreeMap::new();
-        if node.title.trim().is_empty() {
-            errors.insert("title".into(), "Enter a title.".into());
-        }
-        if let Some(error) = node.alias.as_deref().and_then(path_error) {
-            errors.insert("alias".into(), error.into());
-        }
         for field in &self.fields {
-            let values = node
-                .fields
+            let values = fields
                 .get(&field.name)
                 .map(Vec::as_slice)
                 .unwrap_or_default();
             let refers_to_itself = field.field_type == CONTENT
                 && values
                     .iter()
-                    .any(|value| matches!(value, FieldValue::Ref(id) if Some(*id) == node.id));
+                    .any(|value| matches!(value, FieldValue::Ref(id) if Some(*id) == own_id));
             let error = if field.required && values.is_empty() {
                 Some("This field is required.".to_owned())
             } else if !field.multiple && values.len() > 1 {
@@ -252,7 +248,7 @@ impl ContentType {
                 errors.insert(format!("fields.{}", field.name), error);
             }
         }
-        for name in node.fields.keys() {
+        for name in fields.keys() {
             if !self.fields.iter().any(|field| field.name == *name) {
                 errors.insert(
                     format!("fields.{name}"),
@@ -260,6 +256,22 @@ impl ContentType {
                 );
             }
         }
+        errors
+    }
+
+    pub(crate) fn validate_node(
+        &self,
+        node: &Node,
+        field_types: &PluginRegistry<dyn FieldType>,
+    ) -> Result<()> {
+        let mut errors = BTreeMap::new();
+        if node.title.trim().is_empty() {
+            errors.insert("title".into(), "Enter a title.".into());
+        }
+        if let Some(error) = node.alias.as_deref().and_then(path_error) {
+            errors.insert("alias".into(), error.into());
+        }
+        errors.extend(self.check_fields(&node.fields, field_types, node.id));
         if errors.is_empty() {
             Ok(())
         } else {

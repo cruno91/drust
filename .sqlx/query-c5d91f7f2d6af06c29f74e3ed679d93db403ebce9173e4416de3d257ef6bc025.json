@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM config WHERE name = 'accounts'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "c5d91f7f2d6af06c29f74e3ed679d93db403ebce9173e4416de3d257ef6bc025"
+}

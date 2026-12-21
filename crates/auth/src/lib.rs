@@ -1,6 +1,7 @@
 //! Accounts, roles and permissions.
 
 mod account;
+mod account_link;
 mod api_token;
 mod error;
 mod login_limit;
@@ -10,6 +11,7 @@ mod role_store;
 mod user;
 
 pub use account::{Account, AccountPermissions, UserId};
+pub use account_link::{AccountLink, Purpose, Verified};
 pub use api_token::{ApiToken, TOKEN_DAYS};
 pub use error::{Error, Result};
 pub use login_limit::network;
@@ -18,4 +20,4 @@ pub use permission::{
     permissions,
 };
 pub use role::{Grants, Role, RoleId, Roles};
-pub use user::{User, UserSummary};
+pub use user::{EmailChange, NewUser, User, UserSummary};
