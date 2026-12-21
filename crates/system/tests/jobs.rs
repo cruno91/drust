@@ -218,26 +218,45 @@ async fn a_job_that_never_finishes_fails_and_does_not_block_others(db: PgPool) {
     assert_eq!(error.as_deref(), Some("the job took too long"));
 }
 
+/// Acts like another server that claims the job while this one still runs it.
+struct Taken(PgPool);
+
+impl Plugin for Taken {
+    fn id(&self) -> &str {
+        "taken"
+    }
+    fn label(&self) -> &str {
+        "Taken"
+    }
+}
+
+#[async_trait]
+impl JobHandler for Taken {
+    async fn run(&self, _: Value) -> Result<(), JobError> {
+        sqlx::query!("UPDATE jobs SET attempts = attempts + 1, last_error = 'second try'")
+            .execute(&self.0)
+            .await
+            .unwrap();
+        Ok(())
+    }
+}
+
 #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
 async fn a_job_that_is_claimed_again_is_not_changed_by_the_older_try(db: PgPool) {
-    // Simulates a slow first try finishing after a second server took over.
-    let runs = Arc::new(AtomicUsize::new(0));
-    let system = system(&db, &runs, true);
-    let id = add(&db).await;
-    system.tick().await.unwrap();
-    sqlx::query!("UPDATE jobs SET attempts = 4, last_error = 'second try'")
-        .execute(&db)
+    let mut system = System::new(db.clone());
+    system.register_job(Arc::new(Taken(db.clone()))).unwrap();
+    let mut connection = db.acquire().await.unwrap();
+    enqueue(&mut connection, "taken", &json!({}), None)
         .await
         .unwrap();
-    // The old try (attempt 1) reports nothing that matches, so this is a no-op.
-    let done = sqlx::query!(
-        "UPDATE jobs SET last_error = 'old' WHERE id = $1 AND attempts = 1",
-        id
-    )
-    .execute(&db)
-    .await
-    .unwrap();
-    assert_eq!(done.rows_affected(), 0);
+    system.tick().await.unwrap();
+    // The first try succeeded, but it no longer owns the job, so it must not
+    // delete it.
+    let error = sqlx::query_scalar!("SELECT last_error FROM jobs")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(error.as_deref(), Some("second try"));
 }
 
 #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]

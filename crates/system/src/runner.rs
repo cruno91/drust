@@ -44,7 +44,8 @@ impl System {
     /// How long a job may run before it fails.
     #[must_use]
     pub fn with_job_limit(mut self, limit: Duration) -> Self {
-        self.job_limit = limit;
+        // Never longer than the lock, or another server could start the job too.
+        self.job_limit = limit.min(JOB_LIMIT);
         self
     }
 

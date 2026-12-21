@@ -19,13 +19,17 @@ const BACKOFF_SECONDS: i32 = 30;
 pub enum JobError {
     #[error("{0}")]
     Failed(String),
-    #[error("the job's data is not valid: {0}")]
+    #[error("the job's data is not valid")]
     Payload(#[from] serde_json::Error),
     #[error("no handler is registered for {0:?}")]
     UnknownKind(String),
 }
 
 /// Does the work for one kind of job. Its `id` is the kind.
+///
+/// Handlers must be async all the way: a job that times out is only stopped at
+/// its next `.await`. Use `spawn_blocking`, with a limit of your own, for work
+/// that blocks.
 #[async_trait]
 pub trait JobHandler: Plugin {
     async fn run(&self, payload: serde_json::Value) -> Result<(), JobError>;
