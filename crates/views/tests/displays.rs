@@ -38,7 +38,7 @@ fn event() -> ContentType {
     ContentType {
         id: "event".into(),
         label: "Event".into(),
-        moderated: false,
+        workflow: None,
         fields: vec![
             tags,
             field("poster", "media"),
@@ -61,7 +61,7 @@ fn place() -> ContentType {
     ContentType {
         id: "place".into(),
         label: "Place".into(),
-        moderated: false,
+        workflow: None,
         fields: vec![field("city", "text"), field("capacity", "integer")],
     }
 }
@@ -195,7 +195,7 @@ async fn a_view_saved_before_displays_shows_teasers(db: PgPool) {
     assert_eq!(old.group_by, None);
 
     let site = Site::new(&db).await;
-    site.add("event", "Concert", State::Published, &[]).await;
+    site.add("event", "Concert", State::published(), &[]).await;
     assert!(site.rows(&old, &visitor()).await.is_empty());
     assert_eq!(site.views.run(&old, 1).await.unwrap().nodes.len(), 1);
 }
@@ -234,7 +234,7 @@ async fn a_table_shows_terms_media_dates_and_referenced_content(db: PgPool) {
         .add(
             "place",
             "Hall",
-            State::Published,
+            State::published(),
             &[
                 ("city", FieldValue::Text("Oslo".into())),
                 ("capacity", FieldValue::Int(300)),
@@ -244,7 +244,7 @@ async fn a_table_shows_terms_media_dates_and_referenced_content(db: PgPool) {
     site.add(
         "event",
         "Concert",
-        State::Published,
+        State::published(),
         &[
             ("tags", FieldValue::Ref(rust)),
             ("tags", FieldValue::Ref(web)),
@@ -254,7 +254,7 @@ async fn a_table_shows_terms_media_dates_and_referenced_content(db: PgPool) {
         ],
     )
     .await;
-    site.add("event", "Quiet", State::Published, &[]).await;
+    site.add("event", "Quiet", State::published(), &[]).await;
 
     let columns = vec![
         Column::Title,
@@ -329,14 +329,14 @@ async fn unpublished_referenced_content_is_not_shown_to_visitors(db: PgPool) {
         .add(
             "place",
             "Secret",
-            State::Draft,
+            State::draft(),
             &[("city", FieldValue::Text("Bergen".into()))],
         )
         .await;
     site.add(
         "event",
         "Party",
-        State::Published,
+        State::published(),
         &[("venue", FieldValue::Ref(EntityId(secret)))],
     )
     .await;
@@ -363,7 +363,7 @@ async fn results_are_grouped_by_the_value_next_to_each_other(db: PgPool) {
     let site = Site::new(&db).await;
     let note = |text: &str| [("note", FieldValue::Text(text.into()))];
     for (title, group) in [("A", "one"), ("B", "one"), ("C", "two")] {
-        site.add("event", title, State::Published, &note(group))
+        site.add("event", title, State::published(), &note(group))
             .await;
     }
     let view = View {
@@ -451,7 +451,7 @@ async fn addresses_and_documents_are_not_pages_and_unsafe_values_are_dropped(db:
     site.add(
         "event",
         "Good",
-        State::Published,
+        State::published(),
         &[
             ("website", link),
             ("poster", FieldValue::Ref(notes)),
@@ -459,7 +459,7 @@ async fn addresses_and_documents_are_not_pages_and_unsafe_values_are_dropped(db:
         ],
     )
     .await;
-    let bad = site.add("event", "Old", State::Published, &[]).await;
+    let bad = site.add("event", "Old", State::published(), &[]).await;
     // Values that were stored before the checks existed.
     let stored = json!({
         "website": [{ "type": "link", "value": { "url": "javascript:alert(1)", "title": "Click" } }],
@@ -515,7 +515,7 @@ async fn a_thumbnail_style_made_later_changes_the_cached_table(db: PgPool) {
     site.add(
         "event",
         "Concert",
-        State::Published,
+        State::published(),
         &[("poster", FieldValue::Ref(poster))],
     )
     .await;
@@ -541,7 +541,7 @@ fn a_referenced_column_is_named_after_the_types_the_reference_allows() {
     let labelled = |label: &str| ContentType {
         id: label.to_lowercase(),
         label: label.into(),
-        moderated: false,
+        workflow: None,
         fields: vec![FieldDefinition {
             label: label.into(),
             ..field("when", "date")

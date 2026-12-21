@@ -30,6 +30,7 @@ pub(crate) fn is_known(name: &str) -> bool {
         "role.",
         "view.",
         "vocabulary.",
+        "workflow.",
     ];
     matches!(name, "accounts" | "blocks" | "site")
         || prefixes.iter().any(|prefix| name.starts_with(prefix))

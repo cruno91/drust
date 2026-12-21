@@ -9,7 +9,7 @@ use rustpal_auth::{
     ADMINISTER_PERMISSIONS, ADMINISTER_USERS, Account, AccountPermissions, PermissionId, User,
 };
 use rustpal_core::{CacheMetadata, Renderable};
-use rustpal_entity::{ADMINISTER_CONTENT_TYPES, can_manage_terms};
+use rustpal_entity::{ADMINISTER_CONTENT_TYPES, ADMINISTER_WORKFLOWS, can_manage_terms};
 use rustpal_layout::{ADMINISTER_BLOCKS, ADMINISTER_MENUS, ADMINISTER_SITE, BuiltBlock, Site};
 use rustpal_media::{ADMINISTER_IMAGE_STYLES, can_browse};
 use rustpal_system::VIEW_SITE_REPORTS;
@@ -102,6 +102,7 @@ impl Visitor {
             "canManageViews": self.permissions.has(&ADMINISTER_VIEWS),
             "canBrowseMedia": can_browse(&self.permissions),
             "canManageImageStyles": self.permissions.has(&ADMINISTER_IMAGE_STYLES),
+            "canManageWorkflows": self.permissions.has(&ADMINISTER_WORKFLOWS),
             "canManageMenus": self.permissions.has(&ADMINISTER_MENUS),
             "canManageBlocks": self.permissions.has(&ADMINISTER_BLOCKS),
             "canManageSite": self.permissions.has(&ADMINISTER_SITE),

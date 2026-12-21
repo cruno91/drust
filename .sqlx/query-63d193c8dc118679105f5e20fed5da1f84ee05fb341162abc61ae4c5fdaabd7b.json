@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT state AS \"state: State\" FROM revision_translation\n                        WHERE revision_id = $1 AND langcode = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "state: State",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "revision_translation",
+            "name": "state"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "63d193c8dc118679105f5e20fed5da1f84ee05fb341162abc61ae4c5fdaabd7b"
+}

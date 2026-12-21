@@ -42,7 +42,7 @@ impl AccountSettings {
         ContentType {
             id: "account".into(),
             label: "Account".into(),
-            moderated: false,
+            workflow: None,
             fields: self.fields.clone(),
         }
     }
@@ -55,6 +55,7 @@ impl AccountSettings {
             vocabularies: &[],
             types: &[],
             image_styles: &[],
+            workflows: &[],
         }) {
             Ok(()) => BTreeMap::new(),
             Err(Error::Invalid(errors)) => errors,

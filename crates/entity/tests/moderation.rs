@@ -8,7 +8,7 @@ fn page(moderated: bool) -> ContentType {
     ContentType {
         id: "page".into(),
         label: "Page".into(),
-        moderated,
+        workflow: moderated.then(|| "editorial".to_owned()),
         fields: vec![],
     }
 }
@@ -31,7 +31,7 @@ async fn published(content: &Content) -> EntityId {
     let mut node = Node::new("page", None);
     node.title = "Live".into();
     node.alias = Some("/live".into());
-    node.state = State::Published;
+    node.state = State::published();
     content.save(node, None).await.unwrap()
 }
 
@@ -49,20 +49,20 @@ async fn drafts_wait_beside_the_live_page(db: PgPool) {
     let mut draft = latest(&content, id).await;
     draft.title = "New".into();
     draft.alias = Some("/new".into());
-    draft.state = State::Draft;
+    draft.state = State::draft();
     content.save(draft, None).await.unwrap();
-    change(&content, id, "Newer", State::Review).await;
+    change(&content, id, "Newer", State::new("review")).await;
 
     let node = live(&content, id).await;
     assert_eq!(
         (node.title.as_str(), node.state),
-        ("Live", State::Published)
+        ("Live", State::published())
     );
-    assert_eq!(node.draft.unwrap().state, State::Review);
+    assert_eq!(node.draft.unwrap().state, State::new("review"));
     assert!(content.load_by_alias("/new").await.unwrap().is_none());
     assert_eq!(content.recent(true, 10).await.unwrap()[0].title, "Live");
 
-    change(&content, id, "Newest", State::Published).await;
+    change(&content, id, "Newest", State::published()).await;
     let node = content.load_by_alias("/new").await.unwrap().unwrap();
     assert_eq!((node.title.as_str(), node.draft), ("Newest", None));
     assert!(content.load_by_alias("/live").await.unwrap().is_none());
@@ -72,17 +72,17 @@ async fn drafts_wait_beside_the_live_page(db: PgPool) {
 async fn unpublished_content_has_one_version(db: PgPool) {
     let content = content(&db).await;
     let id = published(&content).await;
-    change(&content, id, "Offline", State::Archived).await;
+    change(&content, id, "Offline", State::new("archived")).await;
     assert!(!live(&content, id).await.is_published());
-    change(&content, id, "Again", State::Draft).await;
+    change(&content, id, "Again", State::draft()).await;
     let node = live(&content, id).await;
     assert_eq!(
         (node.title.as_str(), node.state, node.draft),
-        ("Again", State::Draft, None)
+        ("Again", State::draft(), None)
     );
 
     let mut draft = latest(&content, id).await;
-    draft.state = State::Archived;
+    draft.state = State::new("archived");
     assert!(matches!(
         content.save(draft, None).await,
         Err(Error::Invalid(_))
@@ -94,7 +94,7 @@ async fn a_newer_draft_is_not_overwritten(db: PgPool) {
     let content = content(&db).await;
     let id = published(&content).await;
     let opened = latest(&content, id).await;
-    change(&content, id, "Draft", State::Draft).await;
+    change(&content, id, "Draft", State::draft()).await;
     assert!(matches!(
         content.save(opened, None).await,
         Err(Error::Conflict)
@@ -111,7 +111,7 @@ async fn drafts_cannot_take_a_path_that_is_in_use(db: PgPool) {
     content.save(other, None).await.unwrap();
     let mut draft = latest(&content, id).await;
     draft.alias = Some("/other".into());
-    draft.state = State::Draft;
+    draft.state = State::draft();
     let result = content.save(draft, None).await;
     assert!(matches!(result, Err(Error::Invalid(errors)) if errors.contains_key("alias")));
 }
@@ -120,7 +120,7 @@ async fn drafts_cannot_take_a_path_that_is_in_use(db: PgPool) {
 async fn moderation_can_be_turned_off_while_a_draft_waits(db: PgPool) {
     let content = content(&db).await;
     let id = published(&content).await;
-    change(&content, id, "Draft", State::Draft).await;
+    change(&content, id, "Draft", State::draft()).await;
     content
         .update_type(&page(true), &page(false))
         .await
@@ -130,9 +130,9 @@ async fn moderation_can_be_turned_off_while_a_draft_waits(db: PgPool) {
     node.title = "Direct".into();
     content.save(node, None).await.unwrap();
     let node = live(&content, id).await;
-    assert_eq!((node.title.as_str(), node.draft), ("Direct", None));
+    assert_eq!((node.title.as_str(), node.draft.as_ref()), ("Direct", None));
     let mut review = node;
-    review.state = State::Review;
+    review.state = State::new("review");
     assert!(matches!(
         content.save(review, None).await,
         Err(Error::Invalid(_))

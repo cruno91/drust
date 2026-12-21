@@ -5,10 +5,11 @@ use sqlx::{PgConnection, PgPool, types::Json};
 
 use crate::{
     ContentType, Error, FieldDefinition, NODE_LIST_TAG, Node, Operation, Result, State,
-    TypeContext, WaitingDraft, config,
+    TypeContext, WORKFLOW_PREFIX, WaitingDraft, Workflow, config,
     field_types::{self, CONTENT},
     node::Fields,
     references::{References, index_references},
+    workflow::set_published,
 };
 
 /// Content is stored per language, but only this one can be edited so far.
@@ -77,6 +78,10 @@ impl Content {
         let mut tx = self.db.begin().await?;
         self.validate_type(&mut tx, changed).await?;
         original.check_change(changed)?;
+        let mut tags = vec![changed.cache_tag(), NODE_LIST_TAG.to_owned()];
+        if original.workflow != changed.workflow {
+            tags.extend(self.change_workflow(&mut tx, changed).await?);
+        }
         config::update(
             &mut tx,
             &format!("{TYPE_PREFIX}{}", original.id),
@@ -85,21 +90,75 @@ impl Content {
         )
         .await?;
         index_references(&mut tx, changed, None).await?;
-        invalidate(&mut tx, &[changed.cache_tag(), NODE_LIST_TAG.to_owned()]).await?;
+        invalidate(&mut tx, &tags).await?;
         tx.commit().await?;
         Ok(())
+    }
+
+    /// Moves the content of a type to another workflow, or to none. Versions
+    /// can only be in states that the new workflow has. Returns the cache tags
+    /// of the content that is published or not as a result.
+    async fn change_workflow(
+        &self,
+        tx: &mut PgConnection,
+        content_type: &ContentType,
+    ) -> Result<Vec<String>> {
+        let (known, published): (Vec<String>, Vec<String>) = match &content_type.workflow {
+            Some(id) => {
+                let workflow = self
+                    .workflow(id)
+                    .await?
+                    .ok_or_else(|| Error::invalid("workflow", "This workflow does not exist."))?;
+                let ids = |published_only: bool| {
+                    workflow
+                        .states
+                        .iter()
+                        .filter(|state| state.published || !published_only)
+                        .map(|state| state.id.clone())
+                        .collect()
+                };
+                (ids(false), ids(true))
+            }
+            None => (
+                vec!["draft".into(), "published".into()],
+                vec!["published".into()],
+            ),
+        };
+        let used = sqlx::query_scalar!(
+            r#"SELECT DISTINCT state FROM revision_translation
+            JOIN revision ON revision.id = revision_id
+            JOIN entity ON entity.id = entity_id
+            WHERE entity_type = 'node' AND bundle = $1 AND NOT state = ANY($2)
+            ORDER BY state"#,
+            content_type.id,
+            &known
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        if !used.is_empty() {
+            return Err(Error::invalid(
+                "workflow",
+                format!(
+                    "Versions of this content are in states that this choice does not have: {}. Change them first.",
+                    used.join(", ")
+                ),
+            ));
+        }
+        set_published(tx, std::slice::from_ref(&content_type.id), &published).await
     }
 
     /// Checks the content type in the transaction that saves it, which keeps
     /// the image styles it uses from being deleted in between.
     async fn validate_type(&self, tx: &mut PgConnection, content_type: &ContentType) -> Result<()> {
         let image_styles = config::names_locked(tx, config::IMAGE_STYLE_PREFIX).await?;
+        let workflows = config::names_locked(tx, WORKFLOW_PREFIX).await?;
         let types = self.types().await?;
         content_type.check(&TypeContext {
             field_types: &self.field_types,
             vocabularies: &self.vocabularies().await?,
             types: &types,
             image_styles: &image_styles,
+            workflows: &workflows,
         })
     }
 
@@ -155,15 +214,16 @@ impl Content {
         self.load_many(&ids).await
     }
 
-    /// Nodes whose newest version waits for someone to check it, longest first.
-    pub async fn in_review(&self, limit: i64) -> Result<Vec<Node>> {
+    /// Nodes whose newest version is in the state, longest first.
+    pub async fn in_state(&self, state: &State, limit: i64) -> Result<Vec<Node>> {
         let ids = sqlx::query_scalar!(
             "SELECT entity.id FROM entity
             JOIN revision_translation ON revision_id = latest_revision AND langcode = $1
-            WHERE entity_type = 'node' AND state = 'review'
+            WHERE entity_type = 'node' AND state = $3
             ORDER BY latest_revision LIMIT $2",
             LANGCODE,
-            limit
+            limit,
+            state.as_str()
         )
         .fetch_all(&self.db)
         .await?;
@@ -193,10 +253,11 @@ impl Content {
     pub async fn load_many(&self, ids: &[i64]) -> Result<Vec<Node>> {
         let rows = sqlx::query!(
             r#"SELECT entity.id, bundle, owner_id, current_revision, live.title,
-                live.state AS "state: State", live.fields AS "fields: Json<Fields>",
+                live.state AS "state: State", live.published, live.fields AS "fields: Json<Fields>",
                 path_alias.alias AS "alias?",
                 extract(epoch FROM created_at)::bigint AS "created!",
-                latest_revision, latest.state AS "latest_state?: State"
+                latest_revision, latest.state AS "latest_state?: State",
+                latest.published AS "latest_published?"
             FROM entity
             JOIN revision_translation AS live
                 ON live.revision_id = current_revision AND live.langcode = $1
@@ -217,10 +278,15 @@ impl Content {
             content_type: row.bundle,
             title: row.title,
             state: row.state,
-            draft: row
-                .latest_revision
-                .zip(row.latest_state)
-                .map(|(revision, state)| WaitingDraft { revision, state }),
+            published: row.published,
+            draft: match (row.latest_revision, row.latest_state, row.latest_published) {
+                (Some(revision), Some(state), Some(published)) => Some(WaitingDraft {
+                    revision,
+                    state,
+                    published,
+                }),
+                _ => None,
+            },
             owner: row.owner_id.map(UserId),
             alias: row.alias,
             fields: row.fields.0,
@@ -232,8 +298,8 @@ impl Content {
     /// The version to continue from: the waiting draft, or else the live one.
     pub async fn latest(&self, node: Node) -> Result<Node> {
         match node.draft {
-            Some(draft) => {
-                let revision = self.revision(&node, draft.revision).await?;
+            Some(WaitingDraft { revision, .. }) => {
+                let revision = self.revision(&node, revision).await?;
                 Ok(revision.ok_or(Error::NotFound)?.node)
             }
             None => Ok(node),
@@ -251,7 +317,7 @@ impl Content {
 
     async fn revisions(&self, node: &Node, id: Option<i64>) -> Result<Vec<Revision>> {
         let rows = sqlx::query!(
-            r#"SELECT revision.id, title, state AS "state: State", alias, note,
+            r#"SELECT revision.id, title, state AS "state: State", published, alias, note,
                 revision_translation.fields AS "fields: Json<Fields>",
                 users.name AS "author?",
                 extract(epoch FROM revision.created_at)::bigint AS "created!"
@@ -275,6 +341,7 @@ impl Content {
                 revision: Some(row.id),
                 title: row.title,
                 state: row.state,
+                published: row.published,
                 alias: row.alias,
                 fields: row.fields.0,
                 ..node.clone()
@@ -286,7 +353,7 @@ impl Content {
     /// The content type of a node, and the version of it to continue from.
     pub async fn version_to_edit(&self, node: Node) -> Result<(ContentType, Node)> {
         let content_type = self.content_type(&node.content_type).await?;
-        let node = if content_type.moderated {
+        let node = if content_type.workflow.is_some() {
             self.latest(node).await?
         } else {
             node
@@ -304,6 +371,33 @@ impl Content {
         note: &str,
     ) -> Result<EntityId> {
         self.save_as_keeping(node, account, permissions, note, None)
+            .await
+    }
+
+    /// Like `save_as`, for a change to the live version while a newer draft
+    /// waits, such as taking the page offline. `node` is the live version. The
+    /// draft keeps waiting. Only states that go live are possible.
+    pub async fn save_live_as(
+        &self,
+        node: Node,
+        account: &Account,
+        permissions: &AccountPermissions,
+        note: &str,
+    ) -> Result<EntityId> {
+        let content_type = self.content_type(&node.content_type).await?;
+        let Some(workflow) = self.workflow_of(&content_type).await? else {
+            return Err(Error::Denied);
+        };
+        let from = self.live_states(&node).await?;
+        if !workflow
+            .usable(&from, permissions)
+            .any(|transition| transition.to == *node.state.as_str())
+        {
+            return Err(Error::Denied);
+        }
+        self.check_new_references(&content_type, &node, account, permissions, None)
+            .await?;
+        self.store(node, account.id(), note, true, Some(permissions))
             .await
     }
 
@@ -329,12 +423,55 @@ impl Content {
         kept: Option<&Fields>,
     ) -> Result<EntityId> {
         let content_type = self.content_type(&node.content_type).await?;
-        if content_type.moderated && !node.state.access(permissions).is_allowed() {
-            return Err(Error::Denied);
+        if let Some(workflow) = self.workflow_of(&content_type).await? {
+            let from = self.states_to_leave(&node, &workflow).await?;
+            if !workflow
+                .usable(&from, permissions)
+                .any(|transition| transition.to == *node.state.as_str())
+            {
+                return Err(Error::Denied);
+            }
         }
         self.check_new_references(&content_type, &node, account, permissions, kept)
             .await?;
-        self.save_with_note(node, account.id(), note).await
+        self.store(node, account.id(), note, false, Some(permissions))
+            .await
+    }
+
+    /// The state that a node is changed from: that of the version being
+    /// edited, which is the newest one, or the first state for new content.
+    pub async fn states_to_leave(&self, node: &Node, workflow: &Workflow) -> Result<Vec<State>> {
+        let Some(EntityId(id)) = node.id else {
+            return Ok(vec![workflow.initial_state()]);
+        };
+        let states = sqlx::query_scalar!(
+            r#"SELECT state AS "state: State" FROM revision_translation
+            JOIN entity ON revision_id = latest_revision
+            WHERE entity.id = $1 AND langcode = $2"#,
+            id,
+            LANGCODE
+        )
+        .fetch_all(&self.db)
+        .await?;
+        Ok(states)
+    }
+
+    /// The state of the live version, which is what actions on the live page
+    /// start from.
+    pub async fn live_states(&self, node: &Node) -> Result<Vec<State>> {
+        let Some(EntityId(id)) = node.id else {
+            return Ok(vec![]);
+        };
+        let states = sqlx::query_scalar!(
+            r#"SELECT state AS "state: State" FROM revision_translation
+            JOIN entity ON revision_id = current_revision
+            WHERE entity.id = $1 AND langcode = $2"#,
+            id,
+            LANGCODE
+        )
+        .fetch_all(&self.db)
+        .await?;
+        Ok(states)
     }
 
     /// Refuses references to content that the account cannot view, unless the
@@ -361,7 +498,7 @@ impl Content {
                 .await?;
                 match stored {
                     Some(stored) => {
-                        let expected = if content_type.moderated {
+                        let expected = if content_type.workflow.is_some() {
                             stored.latest_revision
                         } else {
                             stored.current_revision
@@ -424,6 +561,19 @@ impl Content {
         author: Option<UserId>,
         note: &str,
     ) -> Result<EntityId> {
+        self.store(node, author, note, false, None).await
+    }
+
+    /// Saves the node. With `on_live`, it is a new live version made from the
+    /// live one, and a newer draft that waits keeps waiting.
+    async fn store(
+        &self,
+        node: Node,
+        author: Option<UserId>,
+        note: &str,
+        on_live: bool,
+        permissions: Option<&AccountPermissions>,
+    ) -> Result<EntityId> {
         let mut event = NodePresave(node);
         self.presave.dispatch(&mut event).await?;
         let mut node = event.0;
@@ -454,14 +604,38 @@ impl Content {
             }
         }
 
-        if !content_type.moderated && matches!(node.state, State::Review | State::Archived) {
-            return Err(Error::invalid(
-                "state",
-                "This content type is not moderated.",
-            ));
-        }
-
         let mut tx = self.db.begin().await?;
+        // Locked, so that the workflow cannot change before this is saved.
+        let workflow = match &content_type.workflow {
+            Some(id) => Some(
+                config::get_locked::<Workflow>(&mut tx, &format!("{WORKFLOW_PREFIX}{id}"))
+                    .await?
+                    .ok_or_else(|| Error::invalid("workflow", "This workflow does not exist."))?,
+            ),
+            None => None,
+        };
+        // Whether visitors see this version, and whether it replaces the live
+        // one. Without a workflow, content is a draft or published.
+        let (published, live) = match &workflow {
+            Some(workflow) => match workflow.state(node.state.as_str()) {
+                Some(state) => (state.published, state.live),
+                None => {
+                    return Err(Error::invalid(
+                        "state",
+                        "The workflow of this content type does not have this state.",
+                    ));
+                }
+            },
+            None if node.state == State::draft() => (false, true),
+            None if node.state == State::published() => (true, true),
+            None => {
+                return Err(Error::invalid(
+                    "state",
+                    "This content type is not moderated.",
+                ));
+            }
+        };
+
         let mut is_published = false;
         let id = match node.id {
             Some(EntityId(id)) => {
@@ -473,8 +647,8 @@ impl Content {
                 .fetch_optional(&mut *tx)
                 .await?
                 .ok_or(Error::NotFound)?;
-                // Without moderation, a draft that was waiting no longer counts.
-                let expected = if content_type.moderated {
+                // Without a workflow, a draft that was waiting no longer counts.
+                let expected = if workflow.is_some() && !on_live {
                     saved.latest_revision
                 } else {
                     saved.current_revision
@@ -492,9 +666,35 @@ impl Content {
                 )
                 .fetch_one(&mut *tx)
                 .await?;
+                if let Some(workflow) = &workflow {
+                    // The transition starts from the version being changed.
+                    let from = sqlx::query_scalar!(
+                        r#"SELECT state AS "state: State" FROM revision_translation
+                        WHERE revision_id = $1 AND langcode = $2"#,
+                        expected,
+                        LANGCODE
+                    )
+                    .fetch_all(&mut *tx)
+                    .await?;
+                    check_transition(workflow, &from, &node.state, permissions)?;
+                    if on_live && !live {
+                        return Err(Error::invalid(
+                            "state",
+                            "Only a state that goes live can replace the live page.",
+                        ));
+                    }
+                }
                 id
             }
             None => {
+                if let Some(workflow) = &workflow {
+                    check_transition(
+                        workflow,
+                        &[workflow.initial_state()],
+                        &node.state,
+                        permissions,
+                    )?;
+                }
                 sqlx::query_scalar!(
                     "INSERT INTO entity (entity_type, bundle, owner_id)
                     VALUES ('node', $1, $2) RETURNING id",
@@ -505,12 +705,6 @@ impl Content {
                 .await?
             }
         };
-        if node.state == State::Archived && !is_published {
-            return Err(Error::invalid(
-                "state",
-                "Only published content can be archived.",
-            ));
-        }
         let revision = sqlx::query_scalar!(
             "INSERT INTO revision (entity_id, author_id, note) VALUES ($1, $2, $3) RETURNING id",
             id,
@@ -520,28 +714,30 @@ impl Content {
         .fetch_one(&mut *tx)
         .await?;
         sqlx::query!(
-            "INSERT INTO revision_translation (revision_id, langcode, title, state, alias, fields)
-            VALUES ($1, $2, $3, $4, $5, $6)",
+            "INSERT INTO revision_translation (revision_id, langcode, title, state, published, alias, fields)
+            VALUES ($1, $2, $3, $4, $5, $6, $7)",
             revision,
             LANGCODE,
             node.title,
-            node.state as State,
+            &node.state as &State,
+            published,
             node.alias,
             Json(&node.fields) as _
         )
         .execute(&mut *tx)
         .await?;
         // Published content stays as it is while a draft waits beside it.
-        let waits = content_type.moderated
-            && is_published
-            && matches!(node.state, State::Draft | State::Review);
+        let waits = workflow.is_some() && is_published && !live;
         sqlx::query!(
-            "UPDATE entity SET latest_revision = $2,
+            "UPDATE entity SET
+                latest_revision = CASE WHEN $4 AND latest_revision <> current_revision
+                    THEN latest_revision ELSE $2 END,
                 current_revision = CASE WHEN $3 THEN current_revision ELSE $2 END
             WHERE id = $1",
             id,
             revision,
-            waits
+            waits,
+            on_live
         )
         .execute(&mut *tx)
         .await?;
@@ -574,6 +770,31 @@ impl Content {
         tx.commit().await?;
         Ok(())
     }
+}
+
+/// Fails unless a transition leads from one of the states to the new one.
+/// When someone is saving, they also need the permission for one, which is
+/// checked here against the workflow that is locked for the save.
+fn check_transition(
+    workflow: &Workflow,
+    from: &[State],
+    to: &State,
+    permissions: Option<&AccountPermissions>,
+) -> Result<()> {
+    if workflow.leading_to(from, to).next().is_none() {
+        return Err(Error::invalid(
+            "state",
+            "The workflow does not allow this change from where the content is now.",
+        ));
+    }
+    if let Some(permissions) = permissions
+        && !workflow
+            .usable(from, permissions)
+            .any(|transition| transition.to == *to.as_str())
+    {
+        return Err(Error::Denied);
+    }
+    Ok(())
 }
 
 /// Fails if something else has the path.

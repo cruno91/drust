@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT state AS \"state: State\" FROM revision_translation\n            JOIN entity ON revision_id = latest_revision\n            WHERE entity.id = $1 AND langcode = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "state: State",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "revision_translation",
+            "name": "state"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "fa420ec1b3553f7c942169faeba80aad82e5113e110674ffea7413ca9e433eb8"
+}

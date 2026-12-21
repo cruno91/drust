@@ -12,10 +12,12 @@ pub const NODE_LIST_TAG: &str = "node_list";
 pub type Fields = BTreeMap<String, Vec<FieldValue>>;
 
 /// A version of a node that waits beside the live one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WaitingDraft {
     pub revision: i64,
     pub state: State,
+    /// Whether visitors can see it, which its workflow decides.
+    pub published: bool,
 }
 
 /// A piece of content, such as an article.
@@ -28,6 +30,9 @@ pub struct Node {
     pub content_type: String,
     pub title: String,
     pub state: State,
+    /// Whether visitors can see this version. Saving works this out from the
+    /// workflow; it is only read from here once the node is loaded.
+    pub published: bool,
     /// A newer version that is not live yet.
     pub draft: Option<WaitingDraft>,
     pub owner: Option<UserId>,
@@ -45,7 +50,8 @@ impl Node {
             revision: None,
             content_type: content_type.into(),
             title: String::new(),
-            state: State::Draft,
+            state: State::draft(),
+            published: false,
             draft: None,
             owner,
             alias: None,
@@ -57,7 +63,7 @@ impl Node {
 
 impl Node {
     pub fn is_published(&self) -> bool {
-        self.state == State::Published
+        self.published
     }
 
     /// Where the node is shown.

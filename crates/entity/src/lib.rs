@@ -12,6 +12,7 @@ mod references;
 mod state;
 mod store;
 mod taxonomy;
+mod workflow;
 
 pub use access::{
     ACCESS_CONTENT, ADMINISTER_CONTENT_TYPES, Operation, can_write_content, permissions,
@@ -29,3 +30,8 @@ pub use references::{References, index_references, referenced_ids};
 pub use state::State;
 pub use store::{create_entity, update_entity};
 pub use taxonomy::{ADMINISTER_TAXONOMY, Term, Vocabulary, can_manage_terms, insert_term};
+pub use workflow::permissions as workflow_permissions;
+pub use workflow::{
+    ADMINISTER_WORKFLOWS, Transition, WORKFLOW_PREFIX, Workflow, WorkflowState, check_used_states,
+    set_published, transition_permission,
+};

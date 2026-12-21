@@ -13,7 +13,7 @@ fn vocabulary(id: &str) -> Vocabulary {
 
 fn article() -> ContentType {
     ContentType {
-        moderated: false,
+        workflow: None,
         id: "article".into(),
         label: "Article".into(),
         fields: vec![FieldDefinition {
@@ -47,7 +47,7 @@ async fn content(db: &PgPool) -> Content {
 fn tagged(title: &str, terms: &[EntityId]) -> Node {
     let mut node = Node::new("article", None);
     node.title = title.into();
-    node.state = State::Published;
+    node.state = State::published();
     node.fields.insert(
         "tags".into(),
         terms.iter().copied().map(FieldValue::Ref).collect(),

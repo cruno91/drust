@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT data AS \"data: Json<T>\" FROM config WHERE name = $1 FOR SHARE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "data: Json<T>",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "config",
+            "name": "data"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "5cd1f07530d99e058319d8549f650044f031e4535e188d06d66150bf813b0acc"
+}

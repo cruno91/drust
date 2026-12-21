@@ -9,12 +9,15 @@ use rustpal_entity::State;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-const EDITOR: [&str; 5] = [
+const EDITOR: [&str; 8] = [
     "access content",
     "create article content",
     "edit any article content",
     "delete any article content",
     "view any unpublished content",
+    "use editorial transition create_draft",
+    "use editorial transition submit",
+    "use editorial transition send_back",
 ];
 const LIST: &str = "/content/article";
 
@@ -129,7 +132,7 @@ async fn every_mistake_is_pointed_out(db: PgPool) {
 #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
 async fn tokens_can_do_no_more_than_their_owner(db: PgPool) {
     let site = Site::new(db).await;
-    site.add("One", State::Published, &[("seats", FieldValue::Int(1))])
+    site.add("One", State::published(), &[("seats", FieldValue::Int(1))])
         .await;
     let one = site.get(LIST).await.1["data"][0].take();
     let url = format!("{LIST}/{}", one["id"].as_str().unwrap());
@@ -153,10 +156,10 @@ async fn tokens_can_do_no_more_than_their_owner(db: PgPool) {
 #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
 async fn moderation_applies_to_programs_too(db: PgPool) {
     let site = Site::new(db).await;
-    site.add("Live", State::Published, &[]).await;
+    site.add("Live", State::published(), &[]).await;
     let original = site.content.content_type("article").await.unwrap();
     let mut moderated = original.clone();
-    moderated.moderated = true;
+    moderated.workflow = Some("editorial".into());
     site.content
         .update_type(&original, &moderated)
         .await
@@ -190,4 +193,29 @@ async fn moderation_applies_to_programs_too(db: PgPool) {
         .send(Method::GET, &latest, &token, None, &Value::Null)
         .await;
     assert_eq!((&waiting.body, waiting.etag), (&draft.body, draft.etag));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn the_contract_lists_the_states_of_the_workflow(db: PgPool) {
+    let site = Site::new(db).await;
+    let (_, before) = site.get("/openapi.json").await;
+    let states =
+        |document: &Value| document["components"]["schemas"]["state.article"]["enum"].clone();
+    assert_eq!(states(&before), json!(["draft", "published"]));
+
+    let original = site.content.content_type("article").await.unwrap();
+    let mut moderated = original.clone();
+    moderated.workflow = Some("editorial".into());
+    site.content
+        .update_type(&original, &moderated)
+        .await
+        .unwrap();
+    let (_, after) = site.get("/openapi.json").await;
+    assert_eq!(
+        states(&after),
+        json!(["draft", "review", "published", "archived"])
+    );
+    // Content refers to the list of its own type.
+    let state = &after["components"]["schemas"]["content.article"]["properties"]["state"];
+    assert_eq!(state["$ref"], "#/components/schemas/state.article");
 }

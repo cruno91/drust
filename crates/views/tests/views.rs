@@ -21,7 +21,7 @@ fn event() -> ContentType {
         image_style: None,
     };
     ContentType {
-        moderated: false,
+        workflow: None,
         id: "event".into(),
         label: "Event".into(),
         fields: vec![
@@ -52,7 +52,7 @@ impl Site {
     async fn add(&self, title: &str, fields: &[(&str, FieldValue)]) -> EntityId {
         let mut node = Node::new("event", None);
         node.title = title.into();
-        node.state = State::Published;
+        node.state = State::published();
         for (name, value) in fields {
             node.fields
                 .entry((*name).into())

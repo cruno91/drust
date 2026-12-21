@@ -1,8 +1,7 @@
 <script lang="ts">
   import Title from '../lib/Title.svelte';
   import { Link } from '@inertiajs/svelte';
-  import { stateNames } from '../lib/states';
-  import type { NodeSummary, RevisionSummary } from '../lib/types';
+    import type { NodeSummary, RevisionSummary } from '../lib/types';
 
   let { node, revisions }: { node: NodeSummary; revisions: RevisionSummary[] } = $props();
 </script>
@@ -25,7 +24,7 @@
           <td>{revision.author ?? 'Unknown'}</td>
           <td>{revision.title}</td>
           <td>
-            {stateNames[revision.state]}{revision.isCurrent
+            {revision.stateLabel}{revision.isCurrent
               ? ', current version'
               : ''}
           </td>

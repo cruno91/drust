@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Link } from '@inertiajs/svelte';
-  import { stateNames } from '../lib/states';
+  import { stateName } from '../lib/states';
   import Title from '../lib/Title.svelte';
   import type { NodeSummary, State } from '../lib/types';
 
@@ -9,8 +9,14 @@
     draft: State | null;
     canEdit: boolean;
   }
-  /** `review` is whether only content that needs review is listed. */
-  let { nodes, review }: { nodes: Item[]; review: boolean } = $props();
+  /** `state` is the state that the list is limited to, if any. `states` are all that exist. */
+  interface Props {
+    nodes: Item[];
+    state: State | null;
+    states: { id: State; label: string }[];
+  }
+  let { nodes, state, states }: Props = $props();
+  const label = (id: State) => states.find((known) => known.id === id)?.label ?? stateName(id);
 </script>
 
 <Title text="Content" />
@@ -20,12 +26,19 @@
   <span class="spacer"></span>
   <Link href="/node/add" class="button">Add content</Link>
 </div>
-<p class="row">
-  <Link href="/admin/content" aria-current={review ? undefined : 'page'}>All</Link>
-  <Link href="/admin/content?review=true" aria-current={review ? 'page' : undefined}>
-    Needs review
-  </Link>
-</p>
+<nav class="row" aria-label="Show">
+  <Link href="/admin/content" aria-current={state ? undefined : 'page'}>All</Link>
+  {#each states as known (known.id)}
+    {#if known.id !== 'published'}
+      <Link
+        href={`/admin/content?state=${known.id}`}
+        aria-current={state === known.id ? 'page' : undefined}
+      >
+        {known.label}
+      </Link>
+    {/if}
+  {/each}
+</nav>
 {#if nodes.length}
   <div class="scroll">
     <table>
@@ -36,8 +49,8 @@
             <td><Link href={node.draft ? `/node/${node.id}/draft` : node.url}>{node.title}</Link></td>
             <td>{node.type}</td>
             <td>
-              {stateNames[node.state]}{node.draft
-                ? `, newer version: ${stateNames[node.draft].toLowerCase()}`
+              {label(node.state)}{node.draft
+                ? `, newer version: ${label(node.draft).toLowerCase()}`
                 : ''}
             </td>
             <td>{#if node.canEdit}<Link href={`/node/${node.id}/edit`}>Edit</Link>{/if}</td>
@@ -48,6 +61,6 @@
   </div>
 {:else}
   <p class="muted">
-    {review ? 'Nothing needs review.' : 'There is no content you can edit yet.'}
+    {state ? `Nothing is in the state “${label(state)}”.` : 'There is no content you can edit yet.'}
   </p>
 {/if}

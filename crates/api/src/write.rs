@@ -115,18 +115,43 @@ fn check_version(node: &Node, expected: &header::HeaderValue) -> Result<()> {
 }
 
 async fn save(api: &Api, caller: &Caller, node: Node) -> Result<EntityId> {
-    let state = node.state;
+    let before = node.clone();
     let saved = api
         .content
         .save_as(node, &caller.account, &caller.permissions, "")
         .await;
-    saved.map_err(|error| match error {
-        rustpal_entity::Error::Denied if state == ContentState::Published => Problem::new(
-            StatusCode::FORBIDDEN,
-            "You may not publish this. Send the state `draft` or `review`.",
-        ),
-        error => error.into(),
-    })
+    match saved {
+        Err(rustpal_entity::Error::Denied) => {
+            let options = allowed_states(api, caller, &before).await?;
+            let detail = if options.is_empty() {
+                "You may not change the state of this content.".to_owned()
+            } else {
+                format!(
+                    "You may not give this content the state `{}`. Send one of: {}.",
+                    before.state,
+                    options.join(", ")
+                )
+            };
+            Err(Problem::new(StatusCode::FORBIDDEN, detail))
+        }
+        saved => Ok(saved?),
+    }
+}
+
+/// The states that the caller may give the node, from where it is now.
+async fn allowed_states(api: &Api, caller: &Caller, node: &Node) -> Result<Vec<String>> {
+    let content_type = api.content.content_type(&node.content_type).await?;
+    let Some(workflow) = api.content.workflow_of(&content_type).await? else {
+        return Ok(vec![]);
+    };
+    let from = api.content.states_to_leave(node, &workflow).await?;
+    let mut states: Vec<String> = Vec::new();
+    for transition in workflow.usable(&from, &caller.permissions) {
+        if !states.contains(&transition.to) {
+            states.push(transition.to.clone());
+        }
+    }
+    Ok(states)
 }
 
 /// The version that was just saved, which can be a draft beside the live one.
@@ -143,6 +168,10 @@ async fn apply(
     changes: Map<String, Value>,
 ) -> Result<()> {
     let mut errors = BTreeMap::new();
+    let states = match api.content.workflow_of(content_type).await? {
+        Some(workflow) => workflow.states.into_iter().map(|state| state.id).collect(),
+        None => vec!["draft".to_owned(), "published".to_owned()],
+    };
     for (name, value) in changes {
         let wrong = match (name.as_str(), value) {
             ("title", Value::String(title)) => {
@@ -159,13 +188,15 @@ async fn apply(
                 None
             }
             ("path", _) => Some("Send text or null."),
-            ("state", value) => match serde_json::from_value(value) {
-                Ok(state) => {
-                    node.state = state;
-                    None
-                }
-                Err(_) => Some("Send `draft`, `review`, `published` or `archived`."),
-            },
+            ("state", Value::String(state)) if states.contains(&state) => {
+                node.state = ContentState::new(state);
+                None
+            }
+            ("state", _) => {
+                let message = format!("Send one of: {}.", states.join(", "));
+                errors.insert(name, message);
+                continue;
+            }
             ("fields", Value::Object(fields)) => {
                 apply_fields(api, content_type, node, fields, &mut errors).await?;
                 None

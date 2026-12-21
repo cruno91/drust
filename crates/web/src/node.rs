@@ -9,7 +9,7 @@ use axum::{
 use rustpal_core::{Access, CacheMetadata, Entity, EntityId, FieldValue, Renderable};
 use rustpal_entity::{
     ACCESS_CONTENT, ContentType, Error as EntityError, Fields, NODE_LIST_TAG, Node, Operation,
-    References, Revision, State as ContentState, Term, referenced_ids,
+    References, Revision, State as ContentState, Term, Workflow, referenced_ids,
 };
 use rustpal_layout::LinkTarget;
 use rustpal_media::{ImageStyle, Media};
@@ -25,6 +25,7 @@ pub(crate) fn summary(node: &Node) -> Value {
         "url": node.url(),
         "type": node.content_type,
         "state": node.state,
+        "published": node.published,
         "created": node.created,
     })
 }
@@ -218,32 +219,53 @@ async fn field_props(
     Ok((fields, shown))
 }
 
-/// The states that moderated content can go to from here, without editing it.
-fn next_states(visitor: &Visitor, node: &Node, can_edit: bool) -> Vec<ContentState> {
-    use ContentState::{Archived, Draft, Published, Review};
-    let can = |state: ContentState| state.access(&visitor.permissions).is_allowed();
-    let next = match node.state {
-        Draft => vec![Review, Published],
-        Review | Archived => vec![Draft, Published],
-        Published => vec![Archived],
-    };
-    next.into_iter()
-        .filter(|state| match state {
-            // Whoever can publish can also send something back.
-            Draft | Review => can_edit || can(Published),
-            Published | Archived => can(*state),
-        })
-        .collect()
+/// The ways to give a version another state, for buttons: what the visitor may
+/// do from the states, one for each state it leads to. Changes that keep the
+/// state are left out when `others_only` is set, because saving is how those
+/// are done.
+fn changes(
+    visitor: &Visitor,
+    workflow: &Workflow,
+    from: &[ContentState],
+    others_only: bool,
+) -> Vec<Value> {
+    let mut seen = Vec::new();
+    let mut changes = Vec::new();
+    for transition in workflow.usable(from, &visitor.permissions) {
+        let to = ContentState::new(&transition.to);
+        if (others_only && from.contains(&to)) || seen.contains(&to) {
+            continue;
+        }
+        let published = workflow
+            .state(&transition.to)
+            .is_some_and(|state| state.published);
+        changes.push(json!({ "state": to, "label": transition.label, "published": published }));
+        seen.push(to);
+    }
+    changes
 }
 
 /// What to show about moderation with a version of a node.
 async fn moderation_props(
     app: &App,
     visitor: &Visitor,
+    workflow: &Workflow,
     node: &Node,
     can_edit: bool,
 ) -> Result<Value> {
-    let changes = next_states(visitor, node, can_edit);
+    let mut changes = changes(visitor, workflow, std::slice::from_ref(&node.state), true);
+    // Without the right to edit, only reviewers move content (see
+    // `change_state`).
+    let reviews = workflow
+        .usable(std::slice::from_ref(&node.state), &visitor.permissions)
+        .any(|transition| {
+            workflow
+                .state(&transition.to)
+                .is_some_and(|state| state.published)
+        });
+    if !can_edit && !reviews {
+        changes.clear();
+    }
     // Notes are for the people who work on the content.
     let revision = match node.revision {
         Some(id) if can_edit || !changes.is_empty() => app.content.revision(node, id).await?,
@@ -252,9 +274,16 @@ async fn moderation_props(
     Ok(json!({
         "revision": node.revision,
         "state": node.state,
+        "stateLabel": state_label(workflow, &node.state),
         "changes": changes,
         "note": revision.map(|revision| revision.note),
     }))
+}
+
+fn state_label(workflow: &Workflow, state: &ContentState) -> String {
+    workflow
+        .state(state.as_str())
+        .map_or_else(|| state.to_string(), |state| state.label.clone())
 }
 
 async fn node_page(
@@ -274,10 +303,11 @@ async fn node_page(
     if !view.is_allowed() {
         return Err(Error::Denied);
     }
-    let moderation = if content_type.moderated {
-        moderation_props(app, visitor, &node, update.is_allowed()).await?
-    } else {
-        Value::Null
+    let moderation = match app.content.workflow_of(content_type).await? {
+        Some(workflow) => {
+            moderation_props(app, visitor, &workflow, &node, update.is_allowed()).await?
+        }
+        None => Value::Null,
     };
     let (fields, shown) = field_props(app, visitor, content_type, &mut node).await?;
     let shown = shown.with_tag(content_type.cache_tag());
@@ -295,9 +325,10 @@ async fn node_page(
 
 async fn show_node(app: &App, visitor: &Visitor, node: Node) -> Result<Response> {
     let content_type = app.content.content_type(&node.content_type).await?;
-    let draft = node.draft.filter(|draft| {
+    let draft = node.draft.clone().filter(|draft| {
         let draft = Node {
-            state: draft.state,
+            state: draft.state.clone(),
+            published: draft.published,
             ..node.clone()
         };
         can_view(visitor, &draft)
@@ -305,6 +336,9 @@ async fn show_node(app: &App, visitor: &Visitor, node: Node) -> Result<Response>
     let mut page = node_page(app, visitor, &content_type, node).await?;
     if let (Some(draft), false) = (draft, page.moderation.is_null()) {
         page.moderation["draft"] = json!(draft.state);
+        if let Some(workflow) = app.content.workflow_of(&content_type).await? {
+            page.moderation["draftLabel"] = json!(state_label(&workflow, &draft.state));
+        }
     }
     let visitor = Visitor {
         content_type: Some(content_type.id),
@@ -364,21 +398,46 @@ pub(crate) async fn change_state(
     let can_edit = live
         .access(Operation::Update, &visitor.account, &visitor.permissions)
         .is_allowed();
-    let allowed = |node: &Node| {
-        content_type.moderated
-            && can_view(&visitor, node)
-            && next_states(&visitor, node, can_edit).contains(&change.state)
+    let Some(workflow) = app.content.workflow_of(&content_type).await? else {
+        return Err(Error::Denied);
     };
-    // The live page can be archived while a draft waits. The rest is about the
-    // draft.
-    let archives = change.state == ContentState::Archived && allowed(&live);
+    let allowed = |node: &Node| {
+        can_view(&visitor, node)
+            && workflow
+                .usable(std::slice::from_ref(&node.state), &visitor.permissions)
+                .any(|transition| transition.to == *change.state.as_str())
+    };
     let live_revision = live.revision;
-    let mut node = app.content.latest(live).await?;
-    if !archives && !allowed(&node) {
+    let mut node = app.content.latest(live.clone()).await?;
+    // While a draft waits, the live page can still be taken offline, for
+    // instance. What the draft cannot do is about the live page, which
+    // starts from its own state and keeps the draft waiting.
+    let on_live = live.draft.is_some()
+        && allowed(&live)
+        && !allowed(&node)
+        && workflow
+            .state(change.state.as_str())
+            .is_some_and(|state| state.live);
+    if !on_live && !allowed(&node) {
         return Err(Error::Denied);
     }
-    // When archiving, what was looked at is the live page.
-    let seen = if archives {
+    // Moving content around needs the right to edit it, as with Drupal's
+    // content moderation. Reviewers are the exception: whoever can publish
+    // from a state, without editing, can also use their other transitions
+    // from it, such as sending content back. Only the state changes then.
+    let from = if on_live { &live } else { &node };
+    let reviews = workflow
+        .usable(std::slice::from_ref(&from.state), &visitor.permissions)
+        .any(|transition| {
+            workflow
+                .state(&transition.to)
+                .is_some_and(|state| state.published)
+        });
+    if !can_edit && !reviews {
+        return Err(Error::Denied);
+    }
+    // When acting on the live page, that is what was looked at.
+    let seen = if on_live {
         live_revision
     } else {
         node.revision
@@ -386,9 +445,20 @@ pub(crate) async fn change_state(
     if seen != Some(change.revision) {
         return Err(EntityError::Conflict.into());
     }
+    if on_live {
+        let mut live = live;
+        live.state = change.state;
+        if can_edit {
+            app.content.fit(&content_type, &mut live.fields).await?;
+        }
+        app.content
+            .save_live_as(live, &visitor.account, &visitor.permissions, &change.note)
+            .await?;
+        return Ok(Redirect::to(&format!("/node/{id}")).into_response());
+    }
     node.state = change.state;
-    app.content.fit(&content_type, &mut node.fields).await?;
     if can_edit {
+        app.content.fit(&content_type, &mut node.fields).await?;
         // If something is wrong with it, they can fix it right away.
         return save(&app, &visitor, node, &change.note).await;
     }
@@ -467,14 +537,13 @@ async fn form_props(
     node: &Node,
 ) -> Result<Value> {
     // The ways to save moderated content. Other content is published or not.
-    let states = content_type.moderated.then(|| {
-        use ContentState::{Draft, Published, Review};
-        let can = |state: &ContentState| state.access(&visitor.permissions).is_allowed();
-        [Draft, Review, Published]
-            .into_iter()
-            .filter(can)
-            .collect::<Vec<_>>()
-    });
+    let states = match app.content.workflow_of(content_type).await? {
+        Some(workflow) => {
+            let from = app.content.states_to_leave(node, &workflow).await?;
+            Some(changes(visitor, &workflow, &from, false))
+        }
+        None => None,
+    };
     let chosen: Vec<_> = app
         .media
         .by_ids(&referenced_ids(&node.fields))
@@ -624,10 +693,9 @@ pub(crate) async fn new(
 ) -> Result<Response> {
     let content_type = creatable(&app, &visitor, &type_id).await?;
     let mut node = Node::new(type_id, visitor.account.id());
-    node.state = if content_type.moderated {
-        ContentState::Draft
-    } else {
-        ContentState::Published
+    node.state = match app.content.workflow_of(&content_type).await? {
+        Some(workflow) => workflow.initial_state(),
+        None => ContentState::published(),
     };
     let props = form_props(&app, &visitor, &content_type, &node).await?;
     Ok(visitor.page("NodeForm", props))
@@ -705,11 +773,16 @@ pub(crate) async fn delete(
     Ok(Redirect::to("/"))
 }
 
-fn revision_props(revision: &Revision, current: &Node) -> Value {
+fn revision_props(revision: &Revision, current: &Node, workflow: Option<&Workflow>) -> Value {
+    let label = match workflow {
+        Some(workflow) => state_label(workflow, &revision.node.state),
+        None => crate::workflow::plain_label(&revision.node.state),
+    };
     json!({
         "id": revision.id,
         "title": revision.node.title,
         "state": revision.node.state,
+        "stateLabel": label,
         "author": revision.author,
         "created": revision.created,
         "note": revision.note,
@@ -723,13 +796,15 @@ pub(crate) async fn history(
     Path(id): Path<i64>,
 ) -> Result<Response> {
     let node = load_for(&app, &visitor, id, Operation::ViewHistory).await?;
+    let content_type = app.content.content_type(&node.content_type).await?;
+    let workflow = app.content.workflow_of(&content_type).await?;
     let revisions: Vec<_> = app
         .content
         .history(&node)
         .await?
         .iter()
         .filter(|revision| can_view(&visitor, &revision.node))
-        .map(|revision| revision_props(revision, &node))
+        .map(|revision| revision_props(revision, &node, workflow.as_ref()))
         .collect();
     Ok(visitor.page(
         "History",
@@ -773,10 +848,11 @@ pub(crate) async fn show_revision(
         .access(Operation::Restore, &visitor.account, &visitor.permissions)
         .is_allowed();
     let (fields, _) = field_props(&app, &visitor, &content_type, &mut revision.node).await?;
+    let workflow = app.content.workflow_of(&content_type).await?;
     let props = json!({
         "node": summary(&node),
         "fields": fields,
-        "revision": revision_props(&revision, &node),
+        "revision": revision_props(&revision, &node, workflow.as_ref()),
         "canRestore": can_restore,
     });
     Ok(visitor.page("Revision", props))
@@ -791,8 +867,20 @@ pub(crate) async fn restore(
 ) -> Result<Response> {
     let (content_type, mut node) = load_version(&app, &visitor, id, Operation::Restore).await?;
     let revision = load_revision(&app, &visitor, &node, revision).await?;
-    if content_type.moderated {
-        node.state = ContentState::Draft;
+    if let Some(workflow) = app.content.workflow_of(&content_type).await? {
+        node.state = workflow.initial_state();
+        let from = app.content.states_to_leave(&node, &workflow).await?;
+        let possible = workflow
+            .usable(&from, &visitor.permissions)
+            .any(|transition| transition.to == workflow.initial);
+        if !possible {
+            let message = format!(
+                "This version cannot be restored: restoring makes a new version in the state \
+                “{}”, and you cannot move this content there from where it is now.",
+                state_label(&workflow, &node.state)
+            );
+            return Err(EntityError::invalid("state", message).into());
+        }
     }
     node.title = revision.node.title;
     node.fields = revision.node.fields.clone();

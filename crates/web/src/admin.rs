@@ -24,9 +24,9 @@ use crate::{
 
 #[derive(Deserialize)]
 pub(crate) struct ContentFilter {
-    /// Only content that waits for someone to check it.
+    /// Only content whose newest version is in this state.
     #[serde(default)]
-    review: bool,
+    state: Option<String>,
 }
 
 /// Content the visitor can change or review.
@@ -42,35 +42,54 @@ pub(crate) async fn content(
         node.access(Operation::Update, &visitor.account, &visitor.permissions)
             .is_allowed()
     };
-    let nodes = if filter.review {
-        let mut nodes = app.content.in_review(100).await?;
-        nodes.retain(|node| {
-            can_view(
-                &visitor,
-                &Node {
-                    state: ContentState::Review,
-                    ..node.clone()
-                },
-            )
-        });
-        nodes
-    } else {
-        let mut nodes = app.content.recent(false, 100).await?;
-        nodes.retain(can_edit);
-        nodes
+    let nodes = match &filter.state {
+        Some(state) => {
+            let state = ContentState::new(state);
+            let mut nodes = app.content.in_state(&state, 100).await?;
+            nodes.retain(|node| {
+                // What counts is the newest version, which can be a draft.
+                let published = node.draft.as_ref().map_or(node.published, |d| d.published);
+                can_view(
+                    &visitor,
+                    &Node {
+                        state: state.clone(),
+                        published,
+                        ..node.clone()
+                    },
+                )
+            });
+            nodes
+        }
+        None => {
+            let mut nodes = app.content.recent(false, 100).await?;
+            nodes.retain(can_edit);
+            nodes
+        }
     };
     let nodes: Vec<_> = nodes
         .iter()
         .map(|node| {
             let mut props = summary(node);
-            props["draft"] = json!(node.draft.map(|draft| draft.state));
+            props["draft"] = json!(node.draft.as_ref().map(|draft| &draft.state));
             props["canEdit"] = json!(can_edit(node));
             props
         })
         .collect();
+    let mut states = Vec::new();
+    for workflow in app.content.workflows().await? {
+        for state in workflow.states {
+            if !states.iter().any(|(id, _)| *id == state.id) {
+                states.push((state.id, state.label));
+            }
+        }
+    }
+    let states: Vec<_> = states
+        .iter()
+        .map(|(id, label)| json!({ "id": id, "label": label }))
+        .collect();
     Ok(visitor.page(
         "AdminContent",
-        json!({ "nodes": nodes, "review": filter.review }),
+        json!({ "nodes": nodes, "state": filter.state, "states": states }),
     ))
 }
 
@@ -91,6 +110,7 @@ async fn type_props(app: &App) -> Result<Value> {
         "fieldTypes": field_types,
         "vocabularies": app.content.vocabularies().await?,
         "imageStyles": app.media.styles().await?,
+        "workflows": app.content.workflows().await?,
     }))
 }
 
@@ -168,9 +188,11 @@ pub(crate) async fn update_type(
 pub(crate) async fn defined_permissions(app: &App) -> Result<PermissionRegistry> {
     let types = app.content.types().await?;
     let vocabularies = app.content.vocabularies().await?;
+    let workflows = app.content.workflows().await?;
     Ok(rustpal_transfer::defined_permissions(
         &types,
         &vocabularies,
+        &workflows,
     )?)
 }
 

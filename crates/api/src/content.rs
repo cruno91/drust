@@ -60,7 +60,7 @@ pub(crate) struct Filter {
 }
 
 fn published() -> ContentState {
-    ContentState::Published
+    ContentState::published()
 }
 
 pub(crate) async fn list(
@@ -82,7 +82,7 @@ pub(crate) async fn list(
         ORDER BY entity.id DESC LIMIT $5",
         LANGCODE,
         content_type.id,
-        filter.state as ContentState,
+        &filter.state as &ContentState,
         page.cursor(),
         limit as i64 + 1
     )
@@ -254,6 +254,7 @@ async fn represent(
         }
         let is_waiting = node
             .draft
+            .as_ref()
             .is_some_and(|draft| node.revision == Some(draft.revision));
         let url = if is_waiting {
             format!("/node/{}/draft", node.id?)

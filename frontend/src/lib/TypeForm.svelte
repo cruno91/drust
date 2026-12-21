@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import Field from './Field.svelte';
-  import type { ContentType, Errors, ImageStyle, Vocabulary } from './types';
+  import type { ContentType, Errors, ImageStyle, Vocabulary, Workflow } from './types';
 
   interface Props {
     /** The content type to edit, or nothing to create one. */
@@ -11,18 +11,27 @@
     /** The content types that content references may be limited to. */
     contentTypes: ContentType[];
     imageStyles?: ImageStyle[];
+    workflows?: Workflow[];
     errors: Errors;
     onsave: (type: ContentType) => void;
   }
-  let { type, fieldTypes, vocabularies, contentTypes, imageStyles = [], errors, onsave }: Props =
-    $props();
+  let {
+    type,
+    fieldTypes,
+    vocabularies,
+    contentTypes,
+    imageStyles = [],
+    workflows = [],
+    errors,
+    onsave,
+  }: Props = $props();
 
   // `saved` fields hold content, so their ID and type cannot change.
   let form = $state(
     untrack(() => ({
       id: type?.id ?? '',
       label: type?.label ?? '',
-      moderated: type?.moderated ?? false,
+      workflow: type?.workflow ?? '',
       fields: (type?.fields ?? []).map((field) => ({
         ...field,
         options: field.options ?? [],
@@ -54,11 +63,11 @@
 
   function save(event: SubmitEvent) {
     event.preventDefault();
-    const { id, label, moderated, fields } = $state.snapshot(form);
+    const { id, label, workflow, fields } = $state.snapshot(form);
     onsave({
       id,
       label,
-      moderated,
+      ...(workflow ? { workflow } : {}),
       // Settings that a field type does not use are left out.
       fields: fields.map(({ saved, options, content_types, ...field }) => ({
         ...field,
@@ -75,10 +84,14 @@
   <Field label="ID" error={errors.id}>
     <input type="text" placeholder="event" disabled={!!type} bind:value={form.id} />
   </Field>
-  <label class="check">
-    <input type="checkbox" bind:checked={form.moderated} />
-    Changes need approval before they go live
-  </label>
+  <Field label="Workflow" error={errors.workflow}>
+    <select bind:value={form.workflow}>
+      <option value="">None: content is a draft or published</option>
+      {#each workflows as workflow (workflow.id)}
+        <option value={workflow.id}>{workflow.label}</option>
+      {/each}
+    </select>
+  </Field>
   {#each form.fields as field, index (field)}
     <fieldset class="card">
       <legend>Field {index + 1}</legend>
