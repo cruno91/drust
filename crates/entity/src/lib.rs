@@ -32,6 +32,6 @@ pub use store::{create_entity, update_entity};
 pub use taxonomy::{ADMINISTER_TAXONOMY, Term, Vocabulary, can_manage_terms, insert_term};
 pub use workflow::permissions as workflow_permissions;
 pub use workflow::{
-    ADMINISTER_WORKFLOWS, Transition, WORKFLOW_PREFIX, Workflow, WorkflowState, set_published,
-    transition_permission,
+    ADMINISTER_WORKFLOWS, Transition, WORKFLOW_PREFIX, Workflow, WorkflowState, check_used_states,
+    set_published, transition_permission,
 };

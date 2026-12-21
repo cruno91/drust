@@ -53,6 +53,12 @@ FROM role_permissions,
     (VALUES ('create_draft'), ('submit'), ('send_back'), ('restore')) AS transitions (transition)
 WHERE permission ~ '^(create|edit)( (any|own))? [a-z0-9_]+ content$'
 ON CONFLICT DO NOTHING;
+-- Whoever could publish could also send content back, without editing it.
+INSERT INTO role_permissions (role_id, permission)
+SELECT DISTINCT role_id, 'use editorial transition ' || transition
+FROM role_permissions, (VALUES ('create_draft'), ('send_back')) AS transitions (transition)
+WHERE permission = 'publish content'
+ON CONFLICT DO NOTHING;
 UPDATE role_permissions SET permission = 'use editorial transition publish'
 WHERE permission = 'publish content'
     AND NOT EXISTS (

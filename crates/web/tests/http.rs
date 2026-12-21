@@ -2492,6 +2492,16 @@ async fn logged_while(
     action: impl std::future::Future<Output = ()>,
 ) -> Vec<rustpal_system::LogEntry> {
     use tracing_subscriber::layer::SubscriberExt;
+    // Tracing remembers for each place that logs whether anyone listens. Another
+    // test's thread, which has no listener of its own, could make it remember
+    // "nobody" before this test's listener exists. A global listener that takes
+    // everything and does nothing keeps that from happening.
+    static GLOBAL: std::sync::Once = std::sync::Once::new();
+    GLOBAL.call_once(|| {
+        drop(tracing::subscriber::set_global_default(
+            tracing_subscriber::registry(),
+        ));
+    });
     let (layer, writer) = rustpal_system::log_layer();
     let (stop, stopped) = tokio::sync::watch::channel(false);
     let _guard = tracing::subscriber::set_default(tracing_subscriber::registry().with(layer));
@@ -2504,7 +2514,12 @@ async fn logged_while(
         page: 1,
         ..Default::default()
     };
-    rustpal_system::log_entries(db, &filter).await.unwrap().0
+    // Other tests running at the same time may log warnings too.
+    let entries = rustpal_system::log_entries(db, &filter).await.unwrap().0;
+    entries
+        .into_iter()
+        .filter(|entry| entry.target == "audit")
+        .collect()
 }
 
 #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
@@ -3124,4 +3139,108 @@ async fn moving_content_around_needs_the_right_to_edit_it(db: PgPool) {
         admin.get("/hello").await.props()["moderation"]["draft"],
         Value::Null
     );
+}
+
+/// Adds a role with these permissions and a person who has it.
+async fn person_with(db: &PgPool, admin: &Client, role: &str, permissions: &[&str]) {
+    admin
+        .post("/admin/roles", json!({ "id": role, "label": role }))
+        .await;
+    for permission in permissions {
+        let grant = json!({ "role": role, "permission": permission, "granted": true });
+        assert_eq!(
+            admin.post("/admin/permissions", grant).await.status,
+            StatusCode::SEE_OTHER
+        );
+    }
+    let name = role;
+    let role = rustpal_auth::RoleId::new(role).unwrap();
+    User::create(db, name, PASSWORD, &[role]).await.unwrap();
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn reviewers_can_send_content_back_but_not_edit_it(db: PgPool) {
+    let (visitor, admin, ada) = moderated_site(&db).await;
+    let mut node = article("Draft", None);
+    node["state"] = json!("review");
+    let url = ada.post("/node/add/article", node).await.location.unwrap();
+    // What migration 0017 gives to those who could publish.
+    let permissions = [
+        "access content",
+        "view any unpublished content",
+        "use editorial transition publish",
+        "use editorial transition send_back",
+        "use editorial transition create_draft",
+    ];
+    person_with(&db, &admin, "reviewer", &permissions).await;
+    let grace = visitor.log_in("reviewer").await;
+
+    let page = grace.get(&url).await.props();
+    let id = page["node"]["id"].clone();
+    let fields = admin.get(&format!("/node/{id}/edit")).await.props()["node"]["fields"].clone();
+    assert_eq!(page["canEdit"], false);
+    assert_eq!(
+        state_ids(&page["moderation"]["changes"]),
+        json!(["draft", "published"])
+    );
+    // They cannot change what the content says.
+    let edit = format!("/node/{id}/edit");
+    let revision = page["moderation"]["revision"].as_i64();
+    let mut change = article("Changed by a reviewer", revision);
+    change["state"] = json!("draft");
+    assert_eq!(grace.get(&edit).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        grace.post(&edit, change).await.status,
+        StatusCode::FORBIDDEN
+    );
+
+    let back = json!({ "state": "draft", "revision": revision });
+    let state = format!("/node/{id}/state");
+    assert_eq!(grace.post(&state, back).await.status, StatusCode::SEE_OTHER);
+    // The content is as it was, and only the state changed.
+    let page = admin.get(&format!("/node/{id}/edit")).await.props();
+    assert_eq!(page["node"]["state"], "draft");
+    assert_eq!(page["node"]["title"], "Draft");
+    assert_eq!(page["node"]["fields"], fields);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn restoring_explains_when_the_workflow_has_no_way_back(db: PgPool) {
+    let (visitor, admin, _) = moderated_site(&db).await;
+    admin
+        .post("/node/add/article", article("First", None))
+        .await;
+    let page = admin.get("/hello").await.props();
+    let id = page["node"]["id"].clone();
+    let edit = format!("/node/{id}/edit");
+    let revision = page["moderation"]["revision"].as_i64();
+    let mut second = article("Second", revision);
+    second["state"] = json!("published");
+    admin.post(&edit, second).await;
+
+    // They may edit and restore, but have no transition back to a draft, which
+    // is where restored content starts.
+    let permissions = [
+        "access content",
+        "edit any article content",
+        "view any unpublished content",
+        "view all revisions",
+        "revert all revisions",
+        "use editorial transition publish",
+    ];
+    person_with(&db, &admin, "restorer", &permissions).await;
+    let rita = visitor.log_in("restorer").await;
+    let history = format!("/node/{id}/history");
+    let revisions = admin.get(&history).await.props()["revisions"].take();
+    let first = revisions[1]["id"].clone();
+    let reply = rita
+        .post(&format!("{history}/{first}/restore"), json!({}))
+        .await;
+    assert_eq!(
+        reply.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{}",
+        reply.body
+    );
+    assert!(reply.body.contains("cannot be restored"), "{}", reply.body);
 }

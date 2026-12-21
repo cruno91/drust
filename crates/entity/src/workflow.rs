@@ -235,31 +235,7 @@ impl Content {
         )
         .await?;
         let types = self.types_using(&mut tx, &original.id).await?;
-        for state in &original.states {
-            let now = changed.state(&state.id);
-            let flags_change =
-                now.is_some_and(|now| (now.published, now.live) != (state.published, state.live));
-            if now.is_some() && !flags_change {
-                continue;
-            }
-            // Versions keep what the state said when they were saved, so a
-            // state they are in can neither go nor change what it means.
-            let used = versions_in_state(&mut tx, &types, &state.id).await?;
-            if used > 0 {
-                let versions = if used == 1 {
-                    "version uses"
-                } else {
-                    "versions use"
-                };
-                return Err(Error::invalid(
-                    "states",
-                    format!(
-                        "{used} {versions} the state {}. Change them first.",
-                        state.label
-                    ),
-                ));
-            }
-        }
+        check_used_states(&mut tx, &types, original, changed).await?;
         let mut tags = Vec::new();
         let kept: Vec<_> = changed
             .transitions
@@ -306,6 +282,41 @@ impl Content {
         .await?;
         Ok(types)
     }
+}
+
+/// Refuses a change to a workflow that removes a state, or changes what it
+/// means, while versions of content of these types are in it. Versions keep
+/// what the state said when they were saved, so this would hide or show them.
+pub async fn check_used_states(
+    db: &mut PgConnection,
+    types: &[String],
+    original: &Workflow,
+    changed: &Workflow,
+) -> Result<()> {
+    for state in &original.states {
+        let now = changed.state(&state.id);
+        let flags_change =
+            now.is_some_and(|now| (now.published, now.live) != (state.published, state.live));
+        if now.is_some() && !flags_change {
+            continue;
+        }
+        let used = versions_in_state(db, types, &state.id).await?;
+        if used > 0 {
+            let versions = if used == 1 {
+                "version uses"
+            } else {
+                "versions use"
+            };
+            return Err(Error::invalid(
+                "states",
+                format!(
+                    "{used} {versions} the state {}. Change them first.",
+                    state.label
+                ),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// How many versions of content of these types are in the state.

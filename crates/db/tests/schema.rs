@@ -261,18 +261,31 @@ async fn workflows_take_over_what_moderation_did(pool: PgPool) {
         [
             "access content",
             "use editorial transition archive",
+            "use editorial transition create_draft",
             "use editorial transition publish",
+            "use editorial transition send_back",
         ]
     );
     assert_eq!(
         granted("reader").await,
         ["access content", "view own unpublished content"]
     );
-    // Publishing alone gives the right to publish, and nothing else.
+    // Publishing alone gives the right to publish and to send content back.
     assert_eq!(
         granted("publisher").await,
-        ["use editorial transition publish"]
+        [
+            "use editorial transition create_draft",
+            "use editorial transition publish",
+            "use editorial transition send_back",
+        ]
     );
     // Having both the old and the new permission is not a problem.
-    assert_eq!(granted("owner").await, ["use editorial transition publish"]);
+    assert_eq!(
+        granted("owner").await,
+        [
+            "use editorial transition create_draft",
+            "use editorial transition publish",
+            "use editorial transition send_back",
+        ]
+    );
 }

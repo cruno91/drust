@@ -4,8 +4,8 @@ use rustpal_auth::{PermissionId, PermissionRegistry, Role, RoleId, Roles};
 use rustpal_core::EntityId;
 use rustpal_entity::{
     AccountSettings, Content, ContentType, Error as EntityError, LANGCODE, NODE_LIST_TAG,
-    TypeContext, Vocabulary, WORKFLOW_PREFIX, Workflow, config, index_references, insert_term,
-    set_published,
+    TypeContext, Vocabulary, WORKFLOW_PREFIX, Workflow, check_used_states, config,
+    index_references, insert_term, set_published,
 };
 use rustpal_layout::{Block, Known as KnownLayout, Layout, Menu, Site};
 use rustpal_media::{IMAGE_STYLE_PREFIX, ImageStyle};
@@ -333,6 +333,31 @@ async fn apply(
             add_errors(name, BTreeMap::from([("workflow".to_owned(), error)]));
         }
     }
+    // Versions keep what their state said when they were saved, so the flags
+    // of a state that content is in cannot change by importing.
+    let current_workflows = content.workflows().await?;
+    for workflow in &workflows {
+        let Some(old) = current_workflows.iter().find(|old| old.id == workflow.id) else {
+            continue;
+        };
+        let staying: Vec<String> = types
+            .iter()
+            .filter(|new| new.workflow.as_deref() == Some(workflow.id.as_str()))
+            .filter(|new| {
+                before
+                    .iter()
+                    .any(|old| old.id == new.id && old.workflow == new.workflow)
+            })
+            .map(|new| new.id.clone())
+            .collect();
+        match check_used_states(db, &staying, old, workflow).await {
+            Ok(()) => {}
+            Err(EntityError::Invalid(errors)) => {
+                add_errors(format!("workflow.{}", workflow.id), errors);
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
     let known_content = KnownContent {
         field_types: &content.field_types,
         types: &types,
@@ -380,7 +405,12 @@ async fn apply(
         if written.contains(&format!("content_type.{}", content_type.id)) {
             index_references(db, content_type, None).await?;
         }
-        // The workflow decides which versions are published.
+        // A new workflow decides which versions are published. Changes to the
+        // workflow itself are refused above when they would change that.
+        let old = before.iter().find(|old| old.id == content_type.id);
+        if old.is_some_and(|old| old.workflow == content_type.workflow) {
+            continue;
+        }
         let published = match &content_type.workflow {
             Some(id) => workflows
                 .iter()

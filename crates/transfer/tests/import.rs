@@ -557,3 +557,53 @@ async fn workflows_are_exported_and_checked_on_import(db: PgPool) {
         "{report}"
     );
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn importing_cannot_change_what_a_state_with_content_means(db: PgPool) {
+    let site = Site::new(db).await;
+    let page = ContentType {
+        id: "page".into(),
+        label: "Page".into(),
+        workflow: None,
+        fields: vec![],
+    };
+    let moderated = ContentType {
+        workflow: Some("editorial".into()),
+        ..page.clone()
+    };
+    site.content.update_type(&page, &moderated).await.unwrap();
+    // A published page with a draft in review waiting beside it.
+    let mut node = Node::new("page", None);
+    node.title = "Terms".into();
+    node.state = State::published();
+    let id = site.content.save(node, None).await.unwrap();
+    let live = site.content.load(id).await.unwrap().unwrap();
+    let mut draft = site.content.latest(live).await.unwrap();
+    draft.state = State::new("review");
+    site.content.save(draft, None).await.unwrap();
+
+    // An export in which a review is published, as from a site that tried it.
+    let mut items = site.items().await;
+    let editorial = items.get_mut("workflow.editorial").unwrap();
+    editorial["states"][1]["published"] = json!(true);
+    editorial["states"][1]["live"] = json!(true);
+    let report = site.check(&items).await;
+    assert!(
+        report
+            .problems
+            .iter()
+            .any(|problem| problem.starts_with("workflow.editorial")
+                && problem.contains("1 version uses")),
+        "{report}"
+    );
+    let confirmed = Some(&report);
+    let saved = import(&site.db, &site.content, &site.layout, &items, confirmed)
+        .await
+        .unwrap();
+    assert!(!saved.1);
+    let workflow = site.content.workflow("editorial").await.unwrap().unwrap();
+    assert!(!workflow.states[1].published);
+    let live = site.content.load(id).await.unwrap().unwrap();
+    assert!(live.is_published());
+    assert!(!live.draft.unwrap().published);
+}

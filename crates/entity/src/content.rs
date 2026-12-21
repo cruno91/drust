@@ -397,7 +397,8 @@ impl Content {
         }
         self.check_new_references(&content_type, &node, account, permissions, None)
             .await?;
-        self.store(node, account.id(), note, true).await
+        self.store(node, account.id(), note, true, Some(permissions))
+            .await
     }
 
     /// Like `save_as`, for bringing back an earlier version of the same node:
@@ -433,7 +434,8 @@ impl Content {
         }
         self.check_new_references(&content_type, &node, account, permissions, kept)
             .await?;
-        self.store(node, account.id(), note, false).await
+        self.store(node, account.id(), note, false, Some(permissions))
+            .await
     }
 
     /// The state that a node is changed from: that of the version being
@@ -559,7 +561,7 @@ impl Content {
         author: Option<UserId>,
         note: &str,
     ) -> Result<EntityId> {
-        self.store(node, author, note, false).await
+        self.store(node, author, note, false, None).await
     }
 
     /// Saves the node. With `on_live`, it is a new live version made from the
@@ -570,6 +572,7 @@ impl Content {
         author: Option<UserId>,
         note: &str,
         on_live: bool,
+        permissions: Option<&AccountPermissions>,
     ) -> Result<EntityId> {
         let mut event = NodePresave(node);
         self.presave.dispatch(&mut event).await?;
@@ -673,7 +676,7 @@ impl Content {
                     )
                     .fetch_all(&mut *tx)
                     .await?;
-                    check_transition(workflow, &from, &node.state)?;
+                    check_transition(workflow, &from, &node.state, permissions)?;
                     if on_live && !live {
                         return Err(Error::invalid(
                             "state",
@@ -685,7 +688,12 @@ impl Content {
             }
             None => {
                 if let Some(workflow) = &workflow {
-                    check_transition(workflow, &[workflow.initial_state()], &node.state)?;
+                    check_transition(
+                        workflow,
+                        &[workflow.initial_state()],
+                        &node.state,
+                        permissions,
+                    )?;
                 }
                 sqlx::query_scalar!(
                     "INSERT INTO entity (entity_type, bundle, owner_id)
@@ -765,12 +773,26 @@ impl Content {
 }
 
 /// Fails unless a transition leads from one of the states to the new one.
-fn check_transition(workflow: &Workflow, from: &[State], to: &State) -> Result<()> {
+/// When someone is saving, they also need the permission for one, which is
+/// checked here against the workflow that is locked for the save.
+fn check_transition(
+    workflow: &Workflow,
+    from: &[State],
+    to: &State,
+    permissions: Option<&AccountPermissions>,
+) -> Result<()> {
     if workflow.leading_to(from, to).next().is_none() {
         return Err(Error::invalid(
             "state",
             "The workflow does not allow this change from where the content is now.",
         ));
+    }
+    if let Some(permissions) = permissions
+        && !workflow
+            .usable(from, permissions)
+            .any(|transition| transition.to == *to.as_str())
+    {
+        return Err(Error::Denied);
     }
     Ok(())
 }

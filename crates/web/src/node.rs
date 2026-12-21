@@ -253,7 +253,19 @@ async fn moderation_props(
     node: &Node,
     can_edit: bool,
 ) -> Result<Value> {
-    let changes = changes(visitor, workflow, std::slice::from_ref(&node.state), true);
+    let mut changes = changes(visitor, workflow, std::slice::from_ref(&node.state), true);
+    // Without the right to edit, only reviewers move content (see
+    // `change_state`).
+    let reviews = workflow
+        .usable(std::slice::from_ref(&node.state), &visitor.permissions)
+        .any(|transition| {
+            workflow
+                .state(&transition.to)
+                .is_some_and(|state| state.published)
+        });
+    if !can_edit && !reviews {
+        changes.clear();
+    }
     // Notes are for the people who work on the content.
     let revision = match node.revision {
         Some(id) if can_edit || !changes.is_empty() => app.content.revision(node, id).await?,
@@ -395,15 +407,6 @@ pub(crate) async fn change_state(
                 .usable(std::slice::from_ref(&node.state), &visitor.permissions)
                 .any(|transition| transition.to == *change.state.as_str())
     };
-    // Moving content around needs the right to edit it, as with Drupal's
-    // content moderation. Holders of a transition into a published state may
-    // publish without it, so that reviewers need not be editors.
-    let publishes = workflow
-        .state(change.state.as_str())
-        .is_some_and(|state| state.published);
-    if !can_edit && !publishes {
-        return Err(Error::Denied);
-    }
     let live_revision = live.revision;
     let mut node = app.content.latest(live.clone()).await?;
     // While a draft waits, the live page can still be taken offline, for
@@ -418,6 +421,21 @@ pub(crate) async fn change_state(
     if !on_live && !allowed(&node) {
         return Err(Error::Denied);
     }
+    // Moving content around needs the right to edit it, as with Drupal's
+    // content moderation. Reviewers are the exception: whoever can publish
+    // from a state, without editing, can also use their other transitions
+    // from it, such as sending content back. Only the state changes then.
+    let from = if on_live { &live } else { &node };
+    let reviews = workflow
+        .usable(std::slice::from_ref(&from.state), &visitor.permissions)
+        .any(|transition| {
+            workflow
+                .state(&transition.to)
+                .is_some_and(|state| state.published)
+        });
+    if !can_edit && !reviews {
+        return Err(Error::Denied);
+    }
     // When acting on the live page, that is what was looked at.
     let seen = if on_live {
         live_revision
@@ -430,15 +448,17 @@ pub(crate) async fn change_state(
     if on_live {
         let mut live = live;
         live.state = change.state;
-        app.content.fit(&content_type, &mut live.fields).await?;
+        if can_edit {
+            app.content.fit(&content_type, &mut live.fields).await?;
+        }
         app.content
             .save_live_as(live, &visitor.account, &visitor.permissions, &change.note)
             .await?;
         return Ok(Redirect::to(&format!("/node/{id}")).into_response());
     }
     node.state = change.state;
-    app.content.fit(&content_type, &mut node.fields).await?;
     if can_edit {
+        app.content.fit(&content_type, &mut node.fields).await?;
         // If something is wrong with it, they can fix it right away.
         return save(&app, &visitor, node, &change.note).await;
     }
