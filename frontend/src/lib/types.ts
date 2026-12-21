@@ -1,5 +1,12 @@
+export interface LinkValue {
+  url: string;
+  title: string;
+}
+
 export type FieldValue =
   | { type: 'text' | 'html'; value: string }
+  | { type: 'date' | 'date_time'; value: string }
+  | { type: 'link'; value: LinkValue }
   | { type: 'int' | 'float' | 'ref'; value: number | null }
   | { type: 'bool'; value: boolean };
 
@@ -11,6 +18,8 @@ export interface ShownField {
   values: FieldValue[];
   terms: { name: string; url: string }[];
   media: MediaItem[];
+  /** Content that a content reference field refers to and the visitor may view. */
+  nodes: { title: string; url: string }[];
 }
 
 /** A file in the library. `alt`, `width` and `height` are only for images. */
@@ -53,6 +62,19 @@ export interface FormField {
   widget: string;
   /** Terms to choose from. */
   options: { id: number; name: string }[];
+  /** What a list field offers. */
+  choices: ListOption[];
+}
+
+export interface ListOption {
+  key: string;
+  label: string;
+}
+
+/** Content that a form refers to. */
+export interface LinkedContent {
+  id: number;
+  title: string;
 }
 
 export interface FieldDefinition {
@@ -62,6 +84,10 @@ export interface FieldDefinition {
   required: boolean;
   multiple: boolean;
   vocabulary: string | null;
+  /** Only for lists. */
+  options?: ListOption[];
+  /** Only for content references. No types means any type. */
+  content_types?: string[];
 }
 
 export interface Vocabulary {

@@ -9,9 +9,10 @@
     type: ContentType;
     fieldTypes: { id: string; label: string }[];
     vocabularies: Vocabulary[];
+    types: ContentType[];
     errors: Errors;
   }
-  let { type, fieldTypes, vocabularies, errors }: Props = $props();
+  let { type, fieldTypes, vocabularies, types, errors }: Props = $props();
 
   // Kept as it was when the form opened, so that the server can tell whether
   // someone else has changed it since.
@@ -25,4 +26,4 @@
 <Title text={`Edit ${type.label}`} />
 
 <h1>Edit {type.label.toLowerCase()}</h1>
-<TypeForm type={original} {fieldTypes} {vocabularies} {errors} onsave={save} />
+<TypeForm type={original} {fieldTypes} {vocabularies} contentTypes={types} {errors} onsave={save} />

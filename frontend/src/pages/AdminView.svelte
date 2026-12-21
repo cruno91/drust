@@ -36,7 +36,7 @@
   const kinds = $derived(filterKinds(type));
   const sortable = $derived(
     (type?.fields ?? []).filter(({ field_type }) =>
-      ['text', 'integer', 'boolean'].includes(field_type),
+      ['text', 'integer', 'boolean', 'date', 'date_time', 'decimal', 'list'].includes(field_type),
     ),
   );
   const complete = $derived(rows.every(isComplete));
@@ -158,8 +158,18 @@
             <option value={true}>Yes</option>
             <option value={false}>No</option>
           </select>
+        {:else if inputOf(row) === 'option'}
+          <select aria-label={`Value ${index + 1}`} bind:value={row.value}>
+            {#each kinds.find(({ id }) => id === row.kind)?.options ?? [] as option (option.key)}
+              <option value={option.key}>{option.label}</option>
+            {/each}
+          </select>
+        {:else if inputOf(row) === 'date'}
+          <input type="date" aria-label={`Value ${index + 1}`} bind:value={row.value} />
+        {:else if inputOf(row) === 'datetime'}
+          <input type="datetime-local" aria-label={`Value ${index + 1}`} bind:value={row.value} />
         {:else if inputOf(row) === 'number'}
-          <input type="number" aria-label={`Value ${index + 1}`} bind:value={row.value} />
+          <input type="number" step="any" aria-label={`Value ${index + 1}`} bind:value={row.value} />
         {:else}
           <input type="text" aria-label={`Value ${index + 1}`} bind:value={row.value} />
         {/if}
