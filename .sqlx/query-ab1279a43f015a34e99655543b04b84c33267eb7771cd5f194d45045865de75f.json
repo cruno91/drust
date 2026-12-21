@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE jobs SET attempts = 0, run_at = now(), locked_until = NULL\n        WHERE id = $1 AND attempts >= max_attempts",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ab1279a43f015a34e99655543b04b84c33267eb7771cd5f194d45045865de75f"
+}

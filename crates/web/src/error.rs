@@ -18,6 +18,8 @@ pub enum Error {
     #[error(transparent)]
     Media(rustpal_media::Error),
     #[error(transparent)]
+    System(#[from] rustpal_system::Error),
+    #[error(transparent)]
     Core(#[from] rustpal_core::Error),
     #[error("database query failed")]
     Database(#[from] sqlx::Error),

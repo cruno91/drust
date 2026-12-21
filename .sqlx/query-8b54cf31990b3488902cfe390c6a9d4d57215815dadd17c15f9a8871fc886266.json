@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO jobs (kind, payload, attempts, max_attempts) VALUES ('x', '{}', 5, 5)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "8b54cf31990b3488902cfe390c6a9d4d57215815dadd17c15f9a8871fc886266"
+}

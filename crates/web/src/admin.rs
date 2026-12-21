@@ -74,6 +74,11 @@ pub(crate) async fn content(
     ))
 }
 
+/// Who is doing something, for audit events.
+pub(crate) fn actor(visitor: &Visitor) -> Option<&str> {
+    visitor.user.as_ref().map(|user| user.name.as_str())
+}
+
 async fn type_props(app: &App) -> Result<Value> {
     let field_types: Vec<_> = app
         .content
@@ -238,6 +243,14 @@ pub(crate) async fn set_permission(
         }
     })
     .await?;
+    tracing::info!(
+        target: "audit",
+        user = visitor.user.as_ref().map(|user| user.name.as_str()),
+        role = %role.as_str(),
+        permission = %permission,
+        granted = change.granted,
+        "permission changed"
+    );
     Ok(Redirect::to("/admin/permissions"))
 }
 
@@ -256,10 +269,16 @@ pub(crate) async fn create_role(
     let label = form.label.trim().to_owned();
     let result = match RoleId::new(form.id) {
         Ok(_) if label.is_empty() => Err(("label", "Enter a name.".to_owned())),
-        Ok(id) => match Roles::update(&app.db, |roles| roles.add(Role::new(id, label))).await {
-            Err(error @ AuthError::DuplicateRole(_)) => Err(("id", error.to_string())),
-            result => Ok(result?),
-        },
+        Ok(id) => {
+            let role = id.as_str().to_owned();
+            match Roles::update(&app.db, |roles| roles.add(Role::new(id, label))).await {
+                Err(error @ AuthError::DuplicateRole(_)) => Err(("id", error.to_string())),
+                result => {
+                    tracing::info!(target: "audit", user = actor(&visitor), role, "role created");
+                    Ok(result?)
+                }
+            }
+        }
         Err(error) => Err(("id", error.to_string())),
     };
     Ok(match result {
@@ -284,6 +303,7 @@ pub(crate) async fn delete_role(
         return Err(Error::Denied);
     }
     Roles::update(&app.db, |roles| roles.remove(&id)).await?;
+    tracing::info!(target: "audit", user = actor(&visitor), role = id.as_str(), "role deleted");
     Ok(Redirect::to("/admin/permissions"))
 }
 
@@ -329,7 +349,10 @@ pub(crate) async fn create_user(
 ) -> Result<Response> {
     visitor.require(&ADMINISTER_USERS)?;
     let (field, error) = match User::create(&app.db, &form.name, &form.password, &[]).await {
-        Ok(_) => return Ok(Redirect::to("/admin/people").into_response()),
+        Ok(_) => {
+            tracing::info!(target: "audit", user = actor(&visitor), created = %form.name, "user created");
+            return Ok(Redirect::to("/admin/people").into_response());
+        }
         Err(error @ (AuthError::NameTaken(_) | AuthError::EmptyName)) => ("name", error),
         Err(error @ AuthError::ShortPassword(_)) => ("password", error),
         Err(error) => return Err(error.into()),
@@ -364,9 +387,16 @@ pub(crate) async fn update_user(
             .map(RoleId::new)
             .collect::<Result<Vec<_>, _>>()?;
         User::set_roles(&app.db, id, &roles).await?;
+        tracing::info!(target: "audit", user = actor(&visitor), affected = id.0, "user roles changed");
     }
     if let Some(active) = change.active {
         User::set_active(&app.db, id, active).await?;
+        let what = if active {
+            "user unblocked"
+        } else {
+            "user blocked"
+        };
+        tracing::info!(target: "audit", user = actor(&visitor), affected = id.0, "{what}");
     }
     Ok(Redirect::to("/admin/people"))
 }

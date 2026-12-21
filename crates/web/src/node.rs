@@ -621,6 +621,7 @@ pub(crate) async fn delete(
 ) -> Result<Redirect> {
     let node = load_for(&app, &visitor, id, Operation::Delete).await?;
     app.content.delete(&node).await?;
+    tracing::info!(target: "audit", user = crate::admin::actor(&visitor), node = id, "content deleted");
     Ok(Redirect::to("/"))
 }
 

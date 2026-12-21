@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT\n            count(*) FILTER (WHERE attempts < max_attempts) AS \"waiting!\",\n            count(*) FILTER (WHERE attempts >= max_attempts) AS \"failed!\"\n        FROM jobs",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "waiting!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "failed!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "8d417791379bdc0398a64c143fb238da353d10d0ec3989005ba16211fb26ddfd"
+}

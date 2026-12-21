@@ -75,10 +75,17 @@ pub(crate) async fn log_in(
     let address = client_address(&app, &headers, peer);
     let error = match User::log_in(&app.db, &form.name, &form.password, address).await {
         Ok(Some(token)) => {
+            tracing::info!(target: "audit", user = %form.name, "logged in");
             return Ok((set_cookie(&app, &token, TWO_WEEKS), Redirect::to("/")).into_response());
         }
-        Ok(None) => "The name or password is incorrect.".to_owned(),
-        Err(error @ AuthError::TooManyAttempts) => error.to_string(),
+        Ok(None) => {
+            tracing::info!(target: "audit", user = %form.name, "login failed: wrong name or password");
+            "The name or password is incorrect.".to_owned()
+        }
+        Err(error @ AuthError::TooManyAttempts) => {
+            tracing::info!(target: "audit", user = %form.name, "login refused: too many attempts");
+            error.to_string()
+        }
         Err(error) => return Err(error.into()),
     };
     Ok(visitor.invalid(

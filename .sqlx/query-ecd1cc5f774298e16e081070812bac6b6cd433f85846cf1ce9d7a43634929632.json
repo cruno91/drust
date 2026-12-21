@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO login_attempts (name, network, attempted_at) VALUES\n        ('a', 'n', now() - interval '2 hours'), ('b', 'n', now())",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "ecd1cc5f774298e16e081070812bac6b6cd433f85846cf1ce9d7a43634929632"
+}
