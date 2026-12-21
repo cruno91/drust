@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use rustpal_auth::{Grants, PermissionId, Roles};
 use rustpal_entity::{ContentType, LANGCODE};
+use rustpal_layout::Site;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 
@@ -43,6 +44,11 @@ pub(crate) fn fill_defaults(name: &str, item: &mut Value) {
         && let Ok(content_type) = serde_json::from_value::<ContentType>(item.clone())
     {
         *item = json!(content_type);
+    }
+    if name == "site"
+        && let Ok(site) = serde_json::from_value::<Site>(item.clone())
+    {
+        *item = json!(site);
     }
 }
 

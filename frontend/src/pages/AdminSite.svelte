@@ -5,11 +5,14 @@
   import type { LinkOptions, LinkTarget } from '../lib/menus';
   import TargetInput from '../lib/TargetInput.svelte';
   import Title from '../lib/Title.svelte';
+  import { themes } from '../themes';
   import type { Errors } from '../lib/types';
 
   interface Settings {
     name: string;
     front_page: LinkTarget | null;
+    theme: string;
+    admin_theme: string;
   }
   let { settings, options, errors }: { settings: Settings; options: LinkOptions; errors: Errors } =
     $props();
@@ -42,6 +45,16 @@
   {#if errors.form}<p class="error" role="alert">{errors.form}</p>{/if}
   <Field label="Site name" error={errors.name}>
     <input type="text" bind:value={form.name} />
+  </Field>
+  <Field label="Theme for the site" error={errors.theme}>
+    <select bind:value={form.theme}>
+      {#each themes as { id, label }}<option value={id}>{label}</option>{/each}
+    </select>
+  </Field>
+  <Field label="Theme for administration pages" error={errors.admin_theme}>
+    <select bind:value={form.admin_theme}>
+      {#each themes as { id, label }}<option value={id}>{label}</option>{/each}
+    </select>
   </Field>
   <label class="check">
     <input

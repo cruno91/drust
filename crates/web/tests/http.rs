@@ -3244,3 +3244,107 @@ async fn restoring_explains_when_the_workflow_has_no_way_back(db: PgPool) {
     );
     assert!(reply.body.contains("cannot be restored"), "{}", reply.body);
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn the_chosen_themes_reach_the_page_data_and_the_html(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    assert_eq!(visitor.get("/").await.props()["theme"], "default");
+    assert!(
+        html(&visitor, "/")
+            .await
+            .body
+            .contains(r#"<html lang="en" data-theme="default">"#)
+    );
+
+    let original = admin.get("/admin/site").await.props()["settings"].take();
+    let mut changed = original.clone();
+    changed["theme"] = json!("fjord");
+    changed["admin_theme"] = json!("fjord-admin");
+    let change = json!({ "original": original, "changed": changed });
+    assert_eq!(
+        admin.post("/admin/site", change).await.status,
+        StatusCode::SEE_OTHER
+    );
+
+    // Public pages and administration pages have their own.
+    assert_eq!(visitor.get("/").await.props()["theme"], "fjord");
+    assert_eq!(
+        admin.get("/admin/site").await.props()["theme"],
+        "fjord-admin"
+    );
+    assert!(
+        html(&visitor, "/")
+            .await
+            .body
+            .contains(r#"<html lang="en" data-theme="fjord">"#)
+    );
+    assert!(
+        html(&admin, "/admin/site")
+            .await
+            .body
+            .contains(r#"data-theme="fjord-admin""#)
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn theme_ids_that_could_not_be_folder_names_are_refused(db: PgPool) {
+    let admin = Client::site(&db).await.log_in("admin").await;
+    let original = admin.get("/admin/site").await.props()["settings"].take();
+    for theme in ["", "Fjord", r#"x" onload="y"#, "a b"] {
+        let mut changed = original.clone();
+        changed["theme"] = json!(theme);
+        let change = json!({ "original": original, "changed": changed });
+        let reply = admin.post("/admin/site", change).await;
+        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY, "{theme}");
+        assert_eq!(reply.props()["errors"]["theme"], "Choose a theme.");
+    }
+}
+
+/// Themes only set CSS variables that `app.css` and the default theme use, so
+/// that no page can look broken in one of them.
+#[test]
+fn every_theme_only_sets_known_variables() {
+    let themes = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../frontend/src/themes");
+    let index = std::fs::read_to_string(themes.join("index.ts")).unwrap();
+    let known: Vec<String> =
+        variables(&std::fs::read_to_string(themes.join("default/theme.css")).unwrap());
+    assert!(known.len() >= 8, "{known:?}");
+    let mut count = 0;
+    for folder in std::fs::read_dir(&themes).unwrap() {
+        let folder = folder.unwrap();
+        if !folder.file_type().unwrap().is_dir() {
+            continue;
+        }
+        let id = folder.file_name().into_string().unwrap();
+        count += 1;
+        assert!(index.contains(&format!("id: '{id}'")), "{id} is not listed");
+        let css = std::fs::read_to_string(folder.path().join("theme.css")).unwrap();
+        if id != "default" {
+            assert!(
+                css.contains(&format!(r#":root[data-theme='{id}']"#)),
+                "{id}"
+            );
+        }
+        for name in variables(&css) {
+            assert!(
+                known.contains(&name),
+                "{id} sets {name}, which pages do not use"
+            );
+        }
+    }
+    assert!(count >= 2);
+}
+
+/// Names of the custom properties that the CSS sets.
+fn variables(css: &str) -> Vec<String> {
+    let comments = css
+        .split("*/")
+        .map(|part| part.split("/*").next().unwrap_or(""));
+    let css: String = comments.collect();
+    css.lines()
+        .filter_map(|line| line.trim().strip_prefix("--"))
+        .filter_map(|line| line.split(':').next())
+        .map(|name| format!("--{name}"))
+        .collect()
+}

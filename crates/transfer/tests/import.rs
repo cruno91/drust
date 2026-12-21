@@ -607,3 +607,19 @@ async fn importing_cannot_change_what_a_state_with_content_means(db: PgPool) {
     assert!(live.is_published());
     assert!(!live.draft.unwrap().published);
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn themes_are_moved_and_old_files_without_them_are_not_a_change(db: PgPool) {
+    let site = Site::new(db).await;
+    let mut items = site.items().await;
+    assert_eq!(items["site"]["theme"], "default");
+    let settings = items.get_mut("site").unwrap().as_object_mut().unwrap();
+    settings.remove("theme");
+    settings.remove("admin_theme");
+    assert!(!site.check(&items).await.has_changes());
+
+    items.get_mut("site").unwrap()["theme"] = json!("fjord");
+    site.import(&items).await;
+    assert_eq!(site.items().await["site"]["theme"], "fjord");
+    assert_eq!(site.items().await["site"]["admin_theme"], "default");
+}

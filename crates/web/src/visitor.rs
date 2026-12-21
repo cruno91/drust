@@ -84,6 +84,12 @@ impl Visitor {
     ) -> Response {
         props["errors"] = json!(errors);
         props["site"] = json!({ "name": self.site.name });
+        // Pages with blocks are the public ones.
+        props["theme"] = json!(if self.blocks.is_some() {
+            &self.site.theme
+        } else {
+            &self.site.admin_theme
+        });
         props["blocks"] = json!(self.blocks.as_ref().map(|blocks| {
             let is_shown = |block: &&BuiltBlock| {
                 let types = &block.content_types;
@@ -151,7 +157,7 @@ pub(crate) fn document(page: &Value, assets: &Assets, rendered: Option<&Rendered
         .collect();
     format!(
         r#"<!doctype html>
-<html lang="en">
+<html lang="en" data-theme="{theme}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -164,5 +170,14 @@ pub(crate) fn document(page: &Value, assets: &Assets, rendered: Option<&Rendered
 </body>
 </html>"#,
         script = assets.script,
+        theme = escape(page["props"]["theme"].as_str().unwrap_or("default")),
     )
+}
+
+/// For text in an attribute.
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
