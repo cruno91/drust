@@ -6,11 +6,17 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# A DATABASE_URL that is already set wins over .env, so that checks can run
+# against another database than the site's own.
+preset="${DATABASE_URL:-}"
 if [ -f .env ]; then
   set -a
   # shellcheck disable=SC1091
   . ./.env
   set +a
+fi
+if [ -n "$preset" ]; then
+  export DATABASE_URL="$preset"
 fi
 : "${DATABASE_URL:?Set DATABASE_URL, in the environment or in .env}"
 
