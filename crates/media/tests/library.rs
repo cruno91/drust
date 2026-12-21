@@ -386,6 +386,15 @@ async fn many_requests_for_a_new_file_make_it_once(db: PgPool) {
         .unwrap()
         .style_url(&thumbnail())
         .unwrap();
+    // The store numbers its writes, so the styled file must be the next one
+    // after a marker, and a second marker the one after that.
+    let number = |tag: Option<String>| -> u32 { tag.unwrap().trim_matches('"').parse().unwrap() };
+    let marker = async |name: &str| {
+        let path = object_store::path::Path::from(name);
+        files.put(&path, "x".into()).await.unwrap();
+        number(files.head(&path).await.unwrap().e_tag)
+    };
+    let before = marker("before").await;
     let requests: Vec<_> = (0..40)
         .map(|_| {
             let (library, url) = (library.clone(), url.clone());
@@ -399,15 +408,11 @@ async fn many_requests_for_a_new_file_make_it_once(db: PgPool) {
     assert!(made.windows(2).all(|pair| pair[0] == pair[1]));
     let found = styled_files(&files).await;
     assert_eq!(found.len(), 1);
-    // The store numbers its writes, so a write after the styled file gets the
-    // next number if nothing else was written in between.
-    let number = |tag: Option<String>| -> u32 { tag.unwrap().trim_matches('"').parse().unwrap() };
-    let path = object_store::path::Path::from(found[0].as_str());
-    let styled = files.head(&path).await.unwrap();
-    let next = object_store::path::Path::from("later");
-    files.put(&next, "x".into()).await.unwrap();
-    let later = files.head(&next).await.unwrap();
-    assert_eq!(number(later.e_tag), number(styled.e_tag) + 1);
+    let styled = object_store::path::Path::from(found[0].as_str());
+    let styled = number(files.head(&styled).await.unwrap().e_tag);
+    assert_eq!(styled, before + 1);
+    // Nothing was written again afterwards either.
+    assert_eq!(marker("after").await, before + 2);
 }
 
 #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]

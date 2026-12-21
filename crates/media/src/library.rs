@@ -70,7 +70,7 @@ pub struct MediaLibrary {
     files: Arc<dyn ObjectStore>,
     resizing: Arc<Semaphore>,
     /// Styled files that are being made, so that each is made only once.
-    making: Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
+    making: Making,
 }
 
 impl MediaLibrary {
@@ -374,6 +374,13 @@ impl MediaLibrary {
     /// of the same transaction as the delete.
     pub async fn delete_style(&self, style: &ImageStyle) -> Result<()> {
         let mut tx = self.db.begin().await?;
+        // Waits for content types that are being saved with this style.
+        sqlx::query!(
+            "SELECT name FROM config WHERE name = $1 FOR UPDATE",
+            format!("{IMAGE_STYLE_PREFIX}{}", style.id)
+        )
+        .fetch_optional(&mut *tx)
+        .await?;
         let users = sqlx::query_scalar!(
             r#"SELECT data ->> 'label' AS "label!" FROM config
             WHERE starts_with(name, 'content_type.') AND EXISTS (
@@ -429,9 +436,19 @@ impl MediaLibrary {
         let path = Path::from(format!("{STYLES}/{}/{key}/{version}.{extension}", style.id));
         let contents = match self.files.get(&path).await {
             Err(object_store::Error::NotFound { .. }) => {
-                self.make_styled(&media, style, &path, extension == "png")
-                    .await?;
-                self.files.get(&path).await?
+                match self
+                    .make_styled(&media, style, &path, extension == "png")
+                    .await?
+                {
+                    // Served as made: the file may be deleted at any moment.
+                    Some(made) => from_bytes(made).await?,
+                    None => match self.files.get(&path).await {
+                        Err(object_store::Error::NotFound { .. }) => {
+                            return Err(EntityError::NotFound.into());
+                        }
+                        result => result?,
+                    },
+                }
             }
             result => result?,
         };
@@ -442,53 +459,37 @@ impl MediaLibrary {
         })
     }
 
-    /// Makes a styled file, unless another request has just done so. Requests
-    /// for the same file wait for the first, and the original is only read
-    /// when there is room to resize it.
+    /// Makes a styled file and stores it, unless another request has just
+    /// done so, which gives `None`. Requests for the same file wait for the
+    /// first, and the original is only read when there is room to resize it.
     async fn make_styled(
         &self,
         media: &Media,
         style: ImageStyle,
         path: &Path,
         png: bool,
-    ) -> Result<()> {
-        let lock = {
-            let mut making = self.making.lock().unwrap_or_else(|e| e.into_inner());
-            making.entry(path.to_string()).or_default().clone()
-        };
-        let result = async {
-            let _turn = lock.lock().await;
-            if self.files.head(path).await.is_ok() {
-                return Ok(());
+    ) -> Result<Option<Vec<u8>>> {
+        let guard = MakingGuard::new(&self.making, path);
+        let _turn = guard.lock.clone().lock_owned().await;
+        if self.files.head(path).await.is_ok() {
+            return Ok(None);
+        }
+        let _permit = self.resizing.acquire().await;
+        let original = match self.files.get(&original_path(&media.key)).await {
+            Err(object_store::Error::NotFound { .. }) => {
+                tracing::warn!(key = media.key, "the original of an image is missing");
+                return Err(EntityError::NotFound.into());
             }
-            let _permit = self.resizing.acquire().await;
-            let original = match self.files.get(&original_path(&media.key)).await {
-                Err(object_store::Error::NotFound { .. }) => {
-                    tracing::warn!(key = media.key, "the original of an image is missing");
-                    return Err(EntityError::NotFound.into());
-                }
-                result => result?.bytes().await?,
-            };
-            let focal = media.focal_point;
-            let made = spawn_blocking(move || make_styled(&original, &style, focal, png)).await?;
-            let made = made.map_err(|error| {
-                tracing::warn!(%error, "could not make a styled image");
-                EntityError::NotFound
-            })?;
-            self.files.put(path, made.into()).await?;
-            Ok(())
-        }
-        .await;
-        // Forget the lock once nobody else is waiting for it.
-        let mut making = self.making.lock().unwrap_or_else(|e| e.into_inner());
-        drop(lock);
-        if making
-            .get(&path.to_string())
-            .is_some_and(|lock| Arc::strong_count(lock) == 1)
-        {
-            making.remove(&path.to_string());
-        }
-        result
+            result => result?.bytes().await?,
+        };
+        let focal = media.focal_point;
+        let made = spawn_blocking(move || make_styled(&original, &style, focal, png)).await?;
+        let made = made.map_err(|error| {
+            tracing::warn!(%error, "could not make a styled image");
+            EntityError::NotFound
+        })?;
+        self.files.put(path, made.clone().into()).await?;
+        Ok(Some(made))
     }
 
     /// Content that uses the media now, or will once a waiting draft is
@@ -569,4 +570,51 @@ fn public(name: &str) -> Path {
 
 fn original_path(key: &str) -> Path {
     Path::from(format!("originals/{key}"))
+}
+
+/// The locks of the styled files that are being made, by path.
+type Making = Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>;
+
+/// Stands for a file that is being made. Forgets it when dropped, also when
+/// the request is cancelled, unless another request is waiting for it.
+struct MakingGuard {
+    making: Making,
+    path: String,
+    lock: Arc<tokio::sync::Mutex<()>>,
+}
+
+impl MakingGuard {
+    fn new(making: &Making, path: &Path) -> Self {
+        let path = path.to_string();
+        let lock = {
+            let mut map = making.lock().unwrap_or_else(|e| e.into_inner());
+            map.entry(path.clone()).or_default().clone()
+        };
+        Self {
+            making: making.clone(),
+            path,
+            lock,
+        }
+    }
+}
+
+impl Drop for MakingGuard {
+    fn drop(&mut self) {
+        let mut map = self.making.lock().unwrap_or_else(|e| e.into_inner());
+        // The map holds one reference and this guard another.
+        if map
+            .get(&self.path)
+            .is_some_and(|lock| Arc::strong_count(lock) == 2)
+        {
+            map.remove(&self.path);
+        }
+    }
+}
+
+/// Wraps bytes the way the store returns a file.
+async fn from_bytes(bytes: Vec<u8>) -> Result<object_store::GetResult> {
+    let store = object_store::memory::InMemory::new();
+    let path = Path::from("file");
+    store.put(&path, bytes.into()).await?;
+    Ok(store.get(&path).await?)
 }
