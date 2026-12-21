@@ -131,6 +131,8 @@ mod tests {
         ] {
             assert!(!is_date(date), "{date}");
         }
+        assert!(!is_date("-0001-01-01"));
+        assert!(!is_date_time("-0001-01-01T00:00:00Z"));
         assert!(is_date_time("2026-12-04T10:30:00Z"));
         for time in [
             "",
