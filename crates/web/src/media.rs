@@ -388,22 +388,17 @@ pub(crate) async fn delete_style(
 ) -> Result<Response> {
     visitor.require(&ADMINISTER_IMAGE_STYLES)?;
     let style = app.media.style(&id).await?.ok_or(Error::NotFound)?;
-    let users: Vec<_> = app
-        .content
-        .types()
-        .await?
-        .into_iter()
-        .filter(|content_type| uses_style(content_type, &id))
-        .map(|content_type| content_type.label)
-        .collect();
-    if !users.is_empty() {
-        let message = format!(
-            "This style is used by {}. Choose another style there first.",
-            users.join(", ")
-        );
-        let errors = BTreeMap::from([(format!("{id}.form"), message)]);
-        return refuse_style(&app, &visitor, &errors).await;
+    // The library refuses if a media field uses the style.
+    match app.media.delete_style(&style).await {
+        Ok(()) => {}
+        Err(MediaError::Entity(EntityError::Invalid(errors))) => {
+            let errors = errors
+                .into_iter()
+                .map(|(field, message)| (format!("{id}.{field}"), message))
+                .collect();
+            return refuse_style(&app, &visitor, &errors).await;
+        }
+        Err(error) => return Err(error.into()),
     }
-    app.media.delete_style(&style).await?;
     Ok(Redirect::to("/admin/media/styles").into_response())
 }

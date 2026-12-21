@@ -113,8 +113,8 @@ impl Media {
     /// is made from.
     pub(crate) fn style_version(&self, style: &ImageStyle) -> String {
         let mut hash = Sha256::new();
-        // Floats are hashed by their bits, so that the text never differs.
-        hash.update(serde_json::to_string(style).unwrap_or_default());
+        // The name does not matter to the image, so renaming keeps the links.
+        hash.update(format!("{}x{:?}:{}", style.width, style.height, style.crop));
         hash.update(self.focal_point.0.to_bits().to_be_bytes());
         hash.update(self.focal_point.1.to_bits().to_be_bytes());
         hash.finalize()

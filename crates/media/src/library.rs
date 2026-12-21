@@ -1,4 +1,8 @@
-use std::{path::Path as FilePath, sync::Arc};
+use std::{
+    collections::HashMap,
+    path::Path as FilePath,
+    sync::{Arc, Mutex},
+};
 
 use object_store::{ObjectStore, ObjectStoreExt, path::Path};
 use rustpal_auth::UserId;
@@ -65,6 +69,8 @@ pub struct MediaLibrary {
     db: PgPool,
     files: Arc<dyn ObjectStore>,
     resizing: Arc<Semaphore>,
+    /// Styled files that are being made, so that each is made only once.
+    making: Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
 }
 
 impl MediaLibrary {
@@ -73,6 +79,7 @@ impl MediaLibrary {
             db,
             files,
             resizing: Arc::new(Semaphore::new(RESIZING_AT_ONCE)),
+            making: Arc::default(),
         }
     }
 
@@ -252,11 +259,10 @@ impl MediaLibrary {
         if matches!(media.file, MediaFile::Image { .. }) {
             paths.push(original_path(&media.key));
         }
-        if matches!(media.file, MediaFile::Image { .. }) {
-            match self.styled_files(&media.key).await {
-                Ok(styled) => paths.extend(styled),
-                Err(error) => tracing::warn!(%error, "could not list styled files"),
-            }
+        if matches!(media.file, MediaFile::Image { .. })
+            && let Err(error) = self.delete_styled_files(&media.key).await
+        {
+            tracing::warn!(%error, "could not delete styled files");
         }
         for path in paths {
             if let Err(error) = self.files.delete(&path).await {
@@ -266,23 +272,29 @@ impl MediaLibrary {
         Ok(())
     }
 
-    /// Every styled file made from an image.
-    async fn styled_files(&self, key: &str) -> Result<Vec<Path>, object_store::Error> {
-        let prefix = format!("{key}-");
-        let mut found = Vec::new();
+    /// Deletes every file below the folder.
+    async fn delete_folder(&self, folder: &Path) -> Result<(), object_store::Error> {
+        let mut folders = vec![folder.clone()];
+        while let Some(folder) = folders.pop() {
+            let listing = self.files.list_with_delimiter(Some(&folder)).await?;
+            folders.extend(listing.common_prefixes);
+            for file in listing.objects {
+                self.files.delete(&file.location).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Deletes the styled files of an image, in every style.
+    async fn delete_styled_files(&self, key: &str) -> Result<(), object_store::Error> {
         let styles = self
             .files
             .list_with_delimiter(Some(&Path::from(STYLES)))
             .await?;
         for style in styles.common_prefixes {
-            let files = self.files.list_with_delimiter(Some(&style)).await?;
-            let named = files.objects.into_iter().map(|file| file.location);
-            found.extend(named.filter(|path| {
-                path.filename()
-                    .is_some_and(|name| name.starts_with(&prefix))
-            }));
+            self.delete_folder(&style.clone().join(key)).await?;
         }
-        Ok(found)
+        Ok(())
     }
 
     /// Moves the focal point of an image. Both are fractions from 0 to 1 of
@@ -303,6 +315,10 @@ impl MediaLibrary {
         .await?;
         invalidate(&mut tx, &[media.cache_tag()]).await?;
         tx.commit().await?;
+        // The old links no longer work, so their files are not needed.
+        if let Err(error) = self.delete_styled_files(&media.key).await {
+            tracing::warn!(%error, "could not delete styled files");
+        }
         Ok(())
     }
 
@@ -340,15 +356,45 @@ impl MediaLibrary {
         .await?;
         invalidate(&mut tx, &[changed.cache_tag()]).await?;
         tx.commit().await?;
+        let shape = |style: &ImageStyle| (style.width, style.height, style.crop);
+        if shape(original) != shape(changed) {
+            self.delete_style_files(&changed.id).await;
+        }
         Ok(())
     }
 
-    /// Deletes a style. Callers make sure that nothing uses it.
+    async fn delete_style_files(&self, id: &str) {
+        let folder = Path::from(format!("{STYLES}/{id}"));
+        if let Err(error) = self.delete_folder(&folder).await {
+            tracing::warn!(%error, %folder, "could not delete styled files");
+        }
+    }
+
+    /// Deletes a style, unless a media field still uses it. The check is part
+    /// of the same transaction as the delete.
     pub async fn delete_style(&self, style: &ImageStyle) -> Result<()> {
         let mut tx = self.db.begin().await?;
+        let users = sqlx::query_scalar!(
+            r#"SELECT data ->> 'label' AS "label!" FROM config
+            WHERE starts_with(name, 'content_type.') AND EXISTS (
+                SELECT 1 FROM jsonb_array_elements(data -> 'fields') AS field
+                WHERE field ->> 'image_style' = $1)
+            ORDER BY name"#,
+            style.id
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        if !users.is_empty() {
+            let message = format!(
+                "This style is used by {}. Choose another style there first.",
+                users.join(", ")
+            );
+            return Err(EntityError::invalid("form", message).into());
+        }
         config::delete(&mut tx, &format!("{IMAGE_STYLE_PREFIX}{}", style.id)).await?;
         invalidate(&mut tx, &[style.cache_tag()]).await?;
         tx.commit().await?;
+        self.delete_style_files(&style.id).await;
         Ok(())
     }
 
@@ -380,22 +426,11 @@ impl MediaLibrary {
             return Err(not_found());
         }
 
-        let path = Path::from(format!("{STYLES}/{}/{name}", style.id));
+        let path = Path::from(format!("{STYLES}/{}/{key}/{version}.{extension}", style.id));
         let contents = match self.files.get(&path).await {
             Err(object_store::Error::NotFound { .. }) => {
-                let original = self.files.get(&original_path(&media.key)).await?;
-                let original = original.bytes().await?;
-                let focal = media.focal_point;
-                let png = extension == "png";
-                let made = {
-                    let _permit = self.resizing.acquire().await;
-                    spawn_blocking(move || make_styled(&original, &style, focal, png)).await?
-                };
-                let made = made.map_err(|error| {
-                    tracing::warn!(%error, "could not make a styled image");
-                    EntityError::NotFound
-                })?;
-                self.files.put(&path, made.into()).await?;
+                self.make_styled(&media, style, &path, extension == "png")
+                    .await?;
                 self.files.get(&path).await?
             }
             result => result?,
@@ -405,6 +440,55 @@ impl MediaLibrary {
             content_type,
             inline: true,
         })
+    }
+
+    /// Makes a styled file, unless another request has just done so. Requests
+    /// for the same file wait for the first, and the original is only read
+    /// when there is room to resize it.
+    async fn make_styled(
+        &self,
+        media: &Media,
+        style: ImageStyle,
+        path: &Path,
+        png: bool,
+    ) -> Result<()> {
+        let lock = {
+            let mut making = self.making.lock().unwrap_or_else(|e| e.into_inner());
+            making.entry(path.to_string()).or_default().clone()
+        };
+        let result = async {
+            let _turn = lock.lock().await;
+            if self.files.head(path).await.is_ok() {
+                return Ok(());
+            }
+            let _permit = self.resizing.acquire().await;
+            let original = match self.files.get(&original_path(&media.key)).await {
+                Err(object_store::Error::NotFound { .. }) => {
+                    tracing::warn!(key = media.key, "the original of an image is missing");
+                    return Err(EntityError::NotFound.into());
+                }
+                result => result?.bytes().await?,
+            };
+            let focal = media.focal_point;
+            let made = spawn_blocking(move || make_styled(&original, &style, focal, png)).await?;
+            let made = made.map_err(|error| {
+                tracing::warn!(%error, "could not make a styled image");
+                EntityError::NotFound
+            })?;
+            self.files.put(path, made.into()).await?;
+            Ok(())
+        }
+        .await;
+        // Forget the lock once nobody else is waiting for it.
+        let mut making = self.making.lock().unwrap_or_else(|e| e.into_inner());
+        drop(lock);
+        if making
+            .get(&path.to_string())
+            .is_some_and(|lock| Arc::strong_count(lock) == 1)
+        {
+            making.remove(&path.to_string());
+        }
+        result
     }
 
     /// Content that uses the media now, or will once a waiting draft is

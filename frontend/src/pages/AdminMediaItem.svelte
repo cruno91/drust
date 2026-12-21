@@ -34,6 +34,8 @@
   }
 
   function point(event: MouseEvent) {
+    // A click from the keyboard has no position. The percentages are for that.
+    if (event.detail === 0) return;
     const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
     if (!box.width || !box.height) return;
     const percent = (value: number) => Math.min(100, Math.max(0, Math.round(value)));

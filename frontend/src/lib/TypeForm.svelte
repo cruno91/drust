@@ -69,7 +69,13 @@
         <input type="text" disabled={field.saved} bind:value={field.name} />
       </Field>
       <Field label="Type" error={errors[`fields.${index}.field_type`]}>
-        <select disabled={field.saved} bind:value={field.field_type}>
+        <select
+          disabled={field.saved}
+          bind:value={field.field_type}
+          onchange={() => {
+            if (field.field_type !== 'media') field.image_style = null;
+          }}
+        >
           {#each fieldTypes as option (option.id)}
             <option value={option.id}>{option.label}</option>
           {/each}

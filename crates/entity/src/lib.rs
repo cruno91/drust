@@ -15,6 +15,7 @@ mod taxonomy;
 pub use access::{
     ACCESS_CONTENT, ADMINISTER_CONTENT_TYPES, Operation, can_write_content, permissions,
 };
+pub use config::IMAGE_STYLE_PREFIX;
 pub use content::{Content, LANGCODE, NodePresave, Revision};
 pub use content_type::{ContentType, FieldDefinition, id_error, path_error};
 pub use error::{Error, Result};

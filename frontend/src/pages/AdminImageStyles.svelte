@@ -1,7 +1,6 @@
 <script lang="ts">
   import Title from '../lib/Title.svelte';
   import { Link, router, useForm } from '@inertiajs/svelte';
-  import { untrack } from 'svelte';
   import Field from '../lib/Field.svelte';
   import type { Errors, ImageStyle } from '../lib/types';
 
@@ -22,13 +21,15 @@
   }
 
   /** What each style was when the page opened, for finding other people's changes. */
-  const edits = $state(
-    untrack(() =>
-      Object.fromEntries(
-        styles.map(({ style }) => [style.id, { ...style, height: style.height ?? ('' as number | '') }]),
-      ),
-    ),
-  );
+  type Edit = Omit<ImageStyle, 'height'> & { height: number | '' };
+  const edits: Record<string, Edit> = $state({});
+
+  // Styles that were added after the page opened get their form before it is drawn.
+  $effect.pre(() => {
+    for (const { style } of styles) {
+      edits[style.id] ??= { ...style, height: style.height ?? '' };
+    }
+  });
 
   function save(entry: Entry, event: SubmitEvent) {
     event.preventDefault();
@@ -56,6 +57,7 @@
 {#each styles as entry (entry.style.id)}
   {@const id = entry.style.id}
   {@const edit = edits[id]}
+  {#if edit}
   <form class="card" onsubmit={(event) => save(entry, event)}>
     <h2>{entry.style.label}</h2>
     {#if errors[`${id}.form`]}<p class="error" role="alert">{errors[`${id}.form`]}</p>{/if}
@@ -81,6 +83,7 @@
       <button type="button" class="danger" onclick={() => remove(entry)}>Delete</button>
     </div>
   </form>
+  {/if}
 {/each}
 
 <h2>Add a style</h2>

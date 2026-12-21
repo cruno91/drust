@@ -163,15 +163,13 @@ async fn open_styled(library: &MediaLibrary, url: &str) -> Option<Vec<u8>> {
 
 async fn styled_files(files: &Arc<dyn ObjectStore>) -> Vec<String> {
     use object_store::path::Path;
-    let styles = files
-        .list_with_delimiter(Some(&Path::from("styles")))
-        .await
-        .unwrap();
+    let mut folders = vec![Path::from("styles")];
     let mut found = Vec::new();
-    for style in styles.common_prefixes {
-        let inside = files.list_with_delimiter(Some(&style)).await.unwrap();
+    while let Some(folder) = folders.pop() {
+        let listing = files.list_with_delimiter(Some(&folder)).await.unwrap();
+        folders.extend(listing.common_prefixes);
         found.extend(
-            inside
+            listing
                 .objects
                 .into_iter()
                 .map(|meta| meta.location.to_string()),
@@ -375,4 +373,138 @@ async fn deleting_an_image_deletes_its_styled_files(db: PgPool) {
     let key = media[1].style_url(&thumbnail()).unwrap();
     let key = key.rsplit('/').next().unwrap().split('-').next().unwrap();
     assert!(left.iter().all(|path| path.contains(key)));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn many_requests_for_a_new_file_make_it_once(db: PgPool) {
+    let files: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
+    let library = MediaLibrary::new(db, files.clone());
+    let id = library.upload(sized(1500, 1000), None).await.unwrap();
+    let url = library
+        .get(id)
+        .await
+        .unwrap()
+        .style_url(&thumbnail())
+        .unwrap();
+    let requests: Vec<_> = (0..40)
+        .map(|_| {
+            let (library, url) = (library.clone(), url.clone());
+            tokio::spawn(async move { open_styled(&library, &url).await })
+        })
+        .collect();
+    let mut made = Vec::new();
+    for request in requests {
+        made.push(request.await.unwrap().unwrap());
+    }
+    assert!(made.windows(2).all(|pair| pair[0] == pair[1]));
+    let found = styled_files(&files).await;
+    assert_eq!(found.len(), 1);
+    // The store numbers its writes, so a write after the styled file gets the
+    // next number if nothing else was written in between.
+    let number = |tag: Option<String>| -> u32 { tag.unwrap().trim_matches('"').parse().unwrap() };
+    let path = object_store::path::Path::from(found[0].as_str());
+    let styled = files.head(&path).await.unwrap();
+    let next = object_store::path::Path::from("later");
+    files.put(&next, "x".into()).await.unwrap();
+    let later = files.head(&next).await.unwrap();
+    assert_eq!(number(later.e_tag), number(styled.e_tag) + 1);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_missing_original_is_not_found(db: PgPool) {
+    let files: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
+    let library = MediaLibrary::new(db, files.clone());
+    let id = library.upload(photo(), None).await.unwrap();
+    let url = library
+        .get(id)
+        .await
+        .unwrap()
+        .style_url(&thumbnail())
+        .unwrap();
+    let key = url.rsplit('/').next().unwrap().split('-').next().unwrap();
+    files
+        .delete(&object_store::path::Path::from(format!("originals/{key}")))
+        .await
+        .unwrap();
+    let name = url.rsplit('/').next().unwrap();
+    let result = library.open_styled("thumbnail", name).await;
+    assert!(matches!(result, Err(Error::Entity(EntityError::NotFound))));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn renaming_a_style_keeps_its_links_and_files(db: PgPool) {
+    let files: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
+    let library = MediaLibrary::new(db, files.clone());
+    let id = library.upload(photo(), None).await.unwrap();
+    let media = library.get(id).await.unwrap();
+    let url = media.style_url(&thumbnail()).unwrap();
+    open_styled(&library, &url).await.unwrap();
+    let renamed = ImageStyle {
+        label: "Small picture".into(),
+        ..thumbnail()
+    };
+    library.update_style(&thumbnail(), &renamed).await.unwrap();
+    assert_eq!(media.style_url(&renamed).unwrap(), url);
+    assert_eq!(styled_files(&files).await.len(), 1);
+    assert!(open_styled(&library, &url).await.is_some());
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn old_styled_files_are_removed_when_they_stop_working(db: PgPool) {
+    let files: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
+    let library = MediaLibrary::new(db, files.clone());
+    let id = library.upload(photo(), None).await.unwrap();
+    let media = library.get(id).await.unwrap();
+    open_styled(&library, &media.style_url(&thumbnail()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(styled_files(&files).await.len(), 1);
+    library.set_focal_point(&media, 0.1, 0.1).await.unwrap();
+    assert!(styled_files(&files).await.is_empty());
+
+    let media = library.get(id).await.unwrap();
+    open_styled(&library, &media.style_url(&thumbnail()).unwrap())
+        .await
+        .unwrap();
+    let wider = ImageStyle {
+        width: 100,
+        ..thumbnail()
+    };
+    library.update_style(&thumbnail(), &wider).await.unwrap();
+    assert!(styled_files(&files).await.is_empty());
+
+    open_styled(&library, &media.style_url(&wider).unwrap())
+        .await
+        .unwrap();
+    library.delete_style(&wider).await.unwrap();
+    assert!(styled_files(&files).await.is_empty());
+    assert!(library.style("thumbnail").await.unwrap().is_none());
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_style_in_use_is_not_deleted(db: PgPool) {
+    let library = MediaLibrary::new(db.clone(), Arc::new(InMemory::new()));
+    sqlx::query("INSERT INTO config (name, data) VALUES ('content_type.news', $1)")
+        .bind(serde_json::json!({
+            "id": "news", "label": "News",
+            "fields": [{ "name": "photo", "label": "Photo", "field_type": "media",
+                "image_style": "medium" }],
+        }))
+        .execute(&db)
+        .await
+        .unwrap();
+    let medium = library.style("medium").await.unwrap().unwrap();
+    let Err(Error::Entity(EntityError::Invalid(errors))) = library.delete_style(&medium).await
+    else {
+        panic!()
+    };
+    assert!(errors["form"].contains("News"), "{errors:?}");
+    assert!(library.style("medium").await.unwrap().is_some());
+
+    sqlx::query("DELETE FROM config WHERE name = 'content_type.news'")
+        .execute(&db)
+        .await
+        .unwrap();
+    library.delete_style(&medium).await.unwrap();
+    assert!(library.style("medium").await.unwrap().is_none());
 }

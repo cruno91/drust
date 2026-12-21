@@ -7,9 +7,6 @@ use serde::{Deserialize, Serialize};
 const MIN_SIDE: u32 = 16;
 const MAX_SIDE: u32 = 4000;
 
-/// Configuration is stored under this prefix, followed by the style's ID.
-pub const PREFIX: &str = "image_style.";
-
 /// A size, and maybe a crop, that images can be shown in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImageStyle {

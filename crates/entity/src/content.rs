@@ -87,11 +87,7 @@ impl Content {
     }
 
     async fn validate_type(&self, content_type: &ContentType) -> Result<()> {
-        let styles = sqlx::query_scalar!(
-            r#"SELECT substr(name, 13) AS "id!" FROM config WHERE starts_with(name, 'image_style.')"#
-        )
-        .fetch_all(&self.db)
-        .await?;
+        let styles = config::names(&self.db, config::IMAGE_STYLE_PREFIX).await?;
         content_type.check(&self.field_types, &self.vocabularies().await?, &styles)
     }
 
