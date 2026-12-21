@@ -4,7 +4,7 @@ use rustpal_auth::{PermissionId, PermissionRegistry, Role, RoleId, Roles};
 use rustpal_core::EntityId;
 use rustpal_entity::{
     Content, ContentType, Error as EntityError, LANGCODE, NODE_LIST_TAG, TypeContext, Vocabulary,
-    config, index_references, insert_term,
+    WORKFLOW_PREFIX, Workflow, config, index_references, insert_term, set_published,
 };
 use rustpal_layout::{Block, Known as KnownLayout, Layout, Menu, Site};
 use rustpal_media::{IMAGE_STYLE_PREFIX, ImageStyle};
@@ -22,15 +22,18 @@ use crate::{
 /// Every site has these, so files without them are not a whole site.
 const REQUIRED: [&str; 4] = ["blocks", "role.anonymous", "role.authenticated", "site"];
 
-/// Every permission on a site with these content types and vocabularies.
+/// Every permission on a site with these content types, vocabularies and
+/// workflows.
 pub fn defined_permissions(
     types: &[ContentType],
     vocabularies: &[Vocabulary],
+    workflows: &[Workflow],
 ) -> rustpal_auth::Result<PermissionRegistry> {
     let mut defined = PermissionRegistry::default();
     for permission in rustpal_auth::permissions()
         .into_iter()
         .chain(rustpal_entity::permissions(types, vocabularies))
+        .chain(rustpal_entity::workflow_permissions(workflows))
         .chain(rustpal_views::permissions())
         .chain(rustpal_media::permissions())
         .chain(rustpal_layout::permissions())
@@ -62,13 +65,21 @@ pub async fn import(
     for (name, item) in &mut items {
         fill_defaults(name, item);
     }
-    let items = &items;
     let mut tx = db.begin().await?;
     // Nobody else changes the setup in the meantime.
     sqlx::query!("LOCK TABLE config, roles IN SHARE ROW EXCLUSIVE MODE")
         .execute(&mut *tx)
         .await?;
     let current = Snapshot::take(&mut tx).await?.items;
+    // Files from before there were workflows have none. They leave the site's
+    // own as they are.
+    if !items.keys().any(|name| name.starts_with(WORKFLOW_PREFIX)) {
+        let own = current
+            .iter()
+            .filter(|(name, _)| name.starts_with(WORKFLOW_PREFIX));
+        items.extend(own.map(|(name, item)| (name.clone(), item.clone())));
+    }
+    let items = &items;
     let mut report = compare(&mut tx, &current, items).await?;
     if report.problems.is_empty() && report.has_changes() {
         apply(&mut tx, content, layout, &current, items, &mut report).await?;
@@ -262,12 +273,13 @@ async fn apply(
         problems: &mut report.problems,
     };
     let types: Vec<ContentType> = parser.all("content_type.");
+    let workflows: Vec<Workflow> = parser.all(WORKFLOW_PREFIX);
     let styles: Vec<ImageStyle> = parser.all(IMAGE_STYLE_PREFIX);
     let views: Vec<View> = parser.all("view.");
     let menus: Vec<Menu> = parser.all("menu.");
     let blocks: Option<Vec<Block>> = parser.one("blocks");
     let site: Option<Site> = parser.one("site");
-    let permissions = defined_permissions(&types, &vocabularies)?;
+    let permissions = defined_permissions(&types, &vocabularies, &workflows)?;
 
     let problems = &mut report.problems;
     let mut add_errors = |name: String, errors: BTreeMap<String, String>| {
@@ -279,6 +291,15 @@ async fn apply(
             add_errors(format!("image_style.{}", style.id), errors);
         }
     }
+    for workflow in &workflows {
+        if let Err(EntityError::Invalid(errors)) = workflow.check() {
+            add_errors(format!("workflow.{}", workflow.id), errors);
+        }
+    }
+    let workflow_ids: Vec<String> = workflows
+        .iter()
+        .map(|workflow| workflow.id.clone())
+        .collect();
     let before = content.types().await?;
     for content_type in &types {
         let old = before.iter().find(|old| old.id == content_type.id);
@@ -288,6 +309,7 @@ async fn apply(
                 vocabularies: &vocabularies,
                 types: &types,
                 image_styles: &style_ids,
+                workflows: &workflow_ids,
             })
             .and_then(|()| old.map_or(Ok(()), |old| old.check_change(content_type)));
         match result {
@@ -296,6 +318,12 @@ async fn apply(
                 add_errors(format!("content_type.{}", content_type.id), errors);
             }
             Err(error) => return Err(error.into()),
+        }
+    }
+    for content_type in &types {
+        let name = format!("content_type.{}", content_type.id);
+        if let Some(error) = states_in_use(db, content_type, &workflows).await? {
+            add_errors(name, BTreeMap::from([("workflow".to_owned(), error)]));
         }
     }
     let known_content = KnownContent {
@@ -342,6 +370,19 @@ async fn apply(
         if written.contains(&format!("content_type.{}", content_type.id)) {
             index_references(db, content_type, None).await?;
         }
+        // The workflow decides which versions are published.
+        let published = match &content_type.workflow {
+            Some(id) => workflows
+                .iter()
+                .find(|workflow| workflow.id == *id)
+                .map(|workflow| {
+                    let published = workflow.states.iter().filter(|state| state.published);
+                    published.map(|state| state.id.clone()).collect()
+                })
+                .unwrap_or_default(),
+            None => vec!["published".to_owned()],
+        };
+        set_published(db, std::slice::from_ref(&content_type.id), &published).await?;
     }
     store_paths(db, &views, &mut report.problems).await?;
     if had_administrator && !has_administrator(db).await? {
@@ -355,6 +396,43 @@ async fn apply(
     tags.push(NODE_LIST_TAG.to_owned());
     rustpal_cache::invalidate(db, &tags).await?;
     Ok(())
+}
+
+/// Whether versions of the content type's content are in states that its
+/// workflow, or having none, does not have.
+async fn states_in_use(
+    db: &mut PgConnection,
+    content_type: &ContentType,
+    workflows: &[Workflow],
+) -> Result<Option<String>> {
+    let known: Vec<String> = match &content_type.workflow {
+        Some(id) => match workflows.iter().find(|workflow| workflow.id == *id) {
+            Some(workflow) => workflow
+                .states
+                .iter()
+                .map(|state| state.id.clone())
+                .collect(),
+            // Reported as an unknown workflow.
+            None => return Ok(None),
+        },
+        None => vec!["draft".to_owned(), "published".to_owned()],
+    };
+    let used = sqlx::query_scalar!(
+        r#"SELECT DISTINCT state FROM revision_translation
+        JOIN revision ON revision.id = revision_id
+        JOIN entity ON entity.id = entity_id
+        WHERE entity_type = 'node' AND bundle = $1 AND NOT state = ANY($2) ORDER BY state"#,
+        content_type.id,
+        &known
+    )
+    .fetch_all(db)
+    .await?;
+    Ok((!used.is_empty()).then(|| {
+        format!(
+            "Versions of this content are in states that its workflow does not have: {}.",
+            used.join(", ")
+        )
+    }))
 }
 
 /// Replaces references with the IDs on this site, and creates missing terms.

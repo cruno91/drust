@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT entity.id, bundle, owner_id, current_revision, live.title,\n                live.state AS \"state: State\", live.fields AS \"fields: Json<Fields>\",\n                path_alias.alias AS \"alias?\",\n                extract(epoch FROM created_at)::bigint AS \"created!\",\n                latest_revision, latest.state AS \"latest_state?: State\"\n            FROM entity\n            JOIN revision_translation AS live\n                ON live.revision_id = current_revision AND live.langcode = $1\n            LEFT JOIN revision_translation AS latest\n                ON latest.revision_id = latest_revision AND latest.langcode = $1\n                AND latest_revision <> current_revision\n            LEFT JOIN path_alias ON entity_id = entity.id\n            WHERE entity.id = ANY($2) AND entity_type = 'node'\n            ORDER BY array_position($2, entity.id)",
+  "query": "SELECT entity.id, bundle, owner_id, current_revision, live.title,\n                live.state AS \"state: State\", live.published, live.fields AS \"fields: Json<Fields>\",\n                path_alias.alias AS \"alias?\",\n                extract(epoch FROM created_at)::bigint AS \"created!\",\n                latest_revision, latest.state AS \"latest_state?: State\",\n                latest.published AS \"latest_published?\"\n            FROM entity\n            JOIN revision_translation AS live\n                ON live.revision_id = current_revision AND live.langcode = $1\n            LEFT JOIN revision_translation AS latest\n                ON latest.revision_id = latest_revision AND latest.langcode = $1\n                AND latest_revision <> current_revision\n            LEFT JOIN path_alias ON entity_id = entity.id\n            WHERE entity.id = ANY($2) AND entity_type = 'node'\n            ORDER BY array_position($2, entity.id)",
   "describe": {
     "columns": [
       {
@@ -71,6 +71,17 @@
       },
       {
         "ordinal": 6,
+        "name": "published",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "revision_translation",
+            "name": "published"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
         "name": "fields: Json<Fields>",
         "type_info": "Jsonb",
         "origin": {
@@ -81,7 +92,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "alias?",
         "type_info": "Text",
         "origin": {
@@ -92,13 +103,13 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "created!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "latest_revision",
         "type_info": "Int8",
         "origin": {
@@ -109,13 +120,24 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "latest_state?: State",
         "type_info": "Text",
         "origin": {
           "Table": {
             "table": "revision_translation",
             "name": "state"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "latest_published?",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "revision_translation",
+            "name": "published"
           }
         }
       }
@@ -135,10 +157,12 @@
       false,
       false,
       false,
+      false,
       null,
       true,
+      false,
       false
     ]
   },
-  "hash": "b50cf36bf806b472b1891e4a3df57cc4e7bdb4a4f9cddffc50aed9b287fad7a8"
+  "hash": "0428d670d0475af15e1fa02c3420aa89642be3cb29c0ac4e5b8e264dc6882103"
 }

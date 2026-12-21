@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE revision_translation SET published = (state = ANY($2))\n        FROM revision, entity\n        WHERE revision.id = revision_id AND entity.id = entity_id\n            AND entity_type = 'node' AND bundle = ANY($1)\n            AND published <> (state = ANY($2))\n        RETURNING entity.id AS \"id!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "entity",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "34c710979dea24d431a104e4fd348ab4749e458e9d1042372148833b4cfdf905"
+}

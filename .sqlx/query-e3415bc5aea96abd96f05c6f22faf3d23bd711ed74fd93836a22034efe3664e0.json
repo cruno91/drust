@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT substr(name, length('content_type.') + 1) AS \"id!\" FROM config\n            WHERE starts_with(name, 'content_type.') AND data ->> 'workflow' = $1\n            ORDER BY name FOR SHARE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "e3415bc5aea96abd96f05c6f22faf3d23bd711ed74fd93836a22034efe3664e0"
+}

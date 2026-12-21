@@ -10,7 +10,8 @@ export type FieldValue =
   | { type: 'int' | 'float' | 'ref'; value: number | null }
   | { type: 'bool'; value: boolean };
 
-export type State = 'draft' | 'review' | 'published' | 'archived';
+/** The ID of a state of a workflow. Content types without one use `draft` and `published`. */
+export type State = string;
 
 export interface ShownField {
   label: string;
@@ -41,6 +42,8 @@ export interface RevisionSummary {
   id: number;
   title: string;
   state: State;
+  /** What the state is called in the workflow. */
+  stateLabel: string;
   author: string | null;
   created: number;
   note: string;
@@ -53,6 +56,7 @@ export interface NodeSummary {
   url: string;
   type: string;
   state: State;
+  published: boolean;
   created: number;
 }
 
@@ -111,7 +115,8 @@ export interface Vocabulary {
 export interface ContentType {
   id: string;
   label: string;
-  moderated: boolean;
+  /** The ID of the workflow, if changes to content are moderated. */
+  workflow?: string | null;
   fields: FieldDefinition[];
 }
 
@@ -130,6 +135,7 @@ export interface CurrentUser {
   canManageViews: boolean;
   canBrowseMedia: boolean;
   canManageImageStyles: boolean;
+  canManageWorkflows: boolean;
   canManageMenus: boolean;
   canManageBlocks: boolean;
   canManageSite: boolean;
@@ -140,3 +146,35 @@ export interface CurrentUser {
 
 /** Messages by form field. */
 export type Errors = Record<string, string>;
+
+export interface WorkflowState {
+  id: string;
+  label: string;
+  /** Visitors can see a version in this state. */
+  published: boolean;
+  /** Saving a version in this state makes it the live version. */
+  live: boolean;
+}
+
+export interface Transition {
+  id: string;
+  label: string;
+  from: string[];
+  to: string;
+}
+
+export interface Workflow {
+  id: string;
+  label: string;
+  states: WorkflowState[];
+  transitions: Transition[];
+  initial: string;
+}
+
+/** A button that gives a version another state. */
+export interface StateChange {
+  state: State;
+  label: string;
+  /** Whether visitors can see a version in this state. */
+  published: boolean;
+}

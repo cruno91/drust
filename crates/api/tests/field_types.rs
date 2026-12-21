@@ -35,7 +35,7 @@ fn event() -> ContentType {
     ContentType {
         id: "event".into(),
         label: "Event".into(),
-        moderated: false,
+        workflow: None,
         fields: vec![
             field("day", "date", false),
             field("start", "date_time", false),
@@ -53,7 +53,7 @@ async fn every_new_field_type_survives_a_round_trip(db: PgPool) {
     let site = Site::new(db).await;
     site.content.create_type(&event()).await.unwrap();
     let token = site.token("editor", &EDITOR, false).await;
-    site.add("Other", rustpal_entity::State::Published, &[])
+    site.add("Other", rustpal_entity::State::published(), &[])
         .await;
     let other = site.get("/content/article").await.1["data"][0]["id"].take();
 

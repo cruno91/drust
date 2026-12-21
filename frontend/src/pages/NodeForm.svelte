@@ -12,6 +12,7 @@
     LinkedContent,
     MediaItem,
     State,
+    StateChange,
   } from '../lib/types';
 
   interface Props {
@@ -26,7 +27,7 @@
       revision: number | null;
     };
     /** Ways to save moderated content, or null if it is not moderated. */
-    states: State[] | null;
+    states: StateChange[] | null;
     /** Files that the content already uses. */
     media: MediaItem[];
     /** Titles of the content that fields already refer to. */
@@ -54,17 +55,10 @@
   );
   let saving = $state(false);
 
-  const actions: Record<State, string> = {
-    draft: 'Save as draft',
-    review: 'Send for review',
-    published: 'Publish',
-    archived: 'Archive',
-  };
-
   function save(event: SubmitEvent) {
     event.preventDefault();
     const button = event.submitter as HTMLButtonElement | null;
-    if (states) form.state = (button?.value as State) || states[0];
+    if (states) form.state = (button?.value as State) || states[0]?.state;
     const fields = Object.fromEntries(
       Object.entries(form.fields).map(([name, values]) => [
         name,
@@ -107,9 +101,9 @@
   {#if errors.state}<p class="error" role="alert">{errors.state}</p>{/if}
   {#if states}
     <div class="row">
-      {#each states as state (state)}
-        <button value={state} class={state === 'published' ? '' : 'secondary'} disabled={saving}>
-          {actions[state]}
+      {#each states as change (change.state)}
+        <button value={change.state} class={change.published ? '' : 'secondary'} disabled={saving}>
+          {change.label}
         </button>
       {/each}
     </div>

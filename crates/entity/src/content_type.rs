@@ -10,13 +10,41 @@ use crate::{
 
 /// A kind of node, and the fields it has.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "StoredContentType")]
 pub struct ContentType {
     pub id: String,
     pub label: String,
-    /// Whether changes to published content wait until someone publishes them.
-    #[serde(default)]
-    pub moderated: bool,
+    /// The ID of the workflow that content of this type goes through. Without
+    /// one, content is either a draft or published.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workflow: Option<String>,
     pub fields: Vec<FieldDefinition>,
+}
+
+/// What is read from storage and files: content types from before there were
+/// workflows have `moderated` instead.
+#[derive(Deserialize)]
+struct StoredContentType {
+    id: String,
+    label: String,
+    #[serde(default)]
+    moderated: bool,
+    #[serde(default)]
+    workflow: Option<String>,
+    fields: Vec<FieldDefinition>,
+}
+
+impl From<StoredContentType> for ContentType {
+    fn from(stored: StoredContentType) -> Self {
+        Self {
+            id: stored.id,
+            label: stored.label,
+            workflow: stored
+                .workflow
+                .or_else(|| stored.moderated.then(|| "editorial".to_owned())),
+            fields: stored.fields,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,6 +109,8 @@ pub struct TypeContext<'a> {
     pub types: &'a [ContentType],
     /// The IDs of the image styles.
     pub image_styles: &'a [String],
+    /// The IDs of the workflows.
+    pub workflows: &'a [String],
 }
 
 impl ContentType {
@@ -120,6 +150,7 @@ impl ContentType {
             vocabularies,
             types,
             image_styles,
+            workflows,
         } = *site;
         let mut errors = BTreeMap::new();
         if let Some(error) = id_error(&self.id) {
@@ -127,6 +158,11 @@ impl ContentType {
         }
         if self.label.trim().is_empty() {
             errors.insert("label".into(), "Enter a name.".into());
+        }
+        if let Some(workflow) = &self.workflow
+            && !workflows.contains(workflow)
+        {
+            errors.insert("workflow".into(), "Choose a workflow.".into());
         }
         let mut names = BTreeSet::new();
         for (index, field) in self.fields.iter().enumerate() {

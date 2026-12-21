@@ -1,22 +1,14 @@
 <script lang="ts">
   import { Link, router } from '@inertiajs/svelte';
   import Field from './Field.svelte';
-  import { stateNames, type Moderation } from './states';
+  import { stateName, type Moderation } from './states';
   import type { State } from './types';
 
   let { id, moderation }: { id: number; moderation: Moderation } = $props();
 
   let note = $state('');
 
-  const label = (state: State) => {
-    if (state === 'published') return 'Publish';
-    if (state === 'archived') return 'Archive';
-    if (state === 'review') return 'Send for review';
-    return moderation.state === 'review' ? 'Send back' : 'Bring back as a draft';
-  };
-
   function change(state: State) {
-    if (state === 'archived' && !confirm('Take this page offline?')) return;
     router.post(`/node/${id}/state`, { state, revision: moderation.revision, note });
   }
 </script>
@@ -29,7 +21,7 @@
       </p>
     {:else if moderation.draft}
       <p>
-        A newer version is waiting ({stateNames[moderation.draft].toLowerCase()}).
+        A newer version is waiting ({(moderation.draftLabel ?? stateName(moderation.draft)).toLowerCase()}).
         <Link href={`/node/${id}/draft`}>View it</Link>
       </p>
     {/if}
@@ -38,9 +30,9 @@
       <Field label="Note for the team (optional)"><input type="text" bind:value={note} /></Field>
     {/if}
     <div class="row">
-      {#each moderation.changes as state (state)}
-        <button class={state === 'published' ? '' : 'secondary'} onclick={() => change(state)}>
-          {label(state)}
+      {#each moderation.changes as change_ (change_.state)}
+        <button class={change_.published ? '' : 'secondary'} onclick={() => change(change_.state)}>
+          {change_.label}
         </button>
       {/each}
     </div>

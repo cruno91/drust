@@ -2,16 +2,17 @@
   import Title from '../lib/Title.svelte';
   import { Link, router } from '@inertiajs/svelte';
   import TypeForm from '../lib/TypeForm.svelte';
-  import type { ContentType, Errors, ImageStyle, Vocabulary } from '../lib/types';
+  import type { ContentType, Errors, ImageStyle, Vocabulary, Workflow } from '../lib/types';
 
   interface Props {
     types: ContentType[];
     fieldTypes: { id: string; label: string }[];
     vocabularies: Vocabulary[];
     imageStyles: ImageStyle[];
+    workflows: Workflow[];
     errors: Errors;
   }
-  let { types, fieldTypes, vocabularies, imageStyles, errors }: Props = $props();
+  let { types, fieldTypes, vocabularies, imageStyles, workflows, errors }: Props = $props();
 </script>
 
 <Title text="Content types" />
@@ -33,6 +34,7 @@
     {vocabularies}
     contentTypes={types}
     {imageStyles}
+    {workflows}
     {errors}
     onsave={(type) => router.post('/admin/types', type as any)}
   />

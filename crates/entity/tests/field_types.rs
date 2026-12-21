@@ -38,7 +38,7 @@ fn event() -> ContentType {
     ContentType {
         id: "event".into(),
         label: "Event".into(),
-        moderated: false,
+        workflow: None,
         fields: vec![
             field("day", "date"),
             field("start", "date_time"),
@@ -56,7 +56,7 @@ fn page() -> ContentType {
     ContentType {
         id: "page".into(),
         label: "Page".into(),
-        moderated: false,
+        workflow: None,
         fields: vec![],
     }
 }
@@ -267,6 +267,7 @@ async fn list_options_and_content_types_are_checked(db: PgPool) {
         vocabularies: &[],
         types: &types,
         image_styles: &[],
+        workflows: &[],
     };
     for (field, kind) in broken {
         let Err(Error::Invalid(errors)) = kind.check(&site) else {
@@ -360,13 +361,13 @@ fn account(user: UserId, granted: &[&'static str]) -> (Account, AccountPermissio
 async fn people_cannot_add_references_to_content_they_cannot_view(db: PgPool) {
     let content = content(&db).await;
     let mut hidden = titled("page", "Hidden");
-    hidden.state = State::Draft;
+    hidden.state = State::draft();
     let hidden = content.save(hidden, None).await.unwrap();
     let mut shown = titled("page", "Shown");
-    shown.state = State::Published;
+    shown.state = State::published();
     let shown = content.save(shown, None).await.unwrap();
     let mut other_hidden = titled("page", "Other hidden");
-    other_hidden.state = State::Draft;
+    other_hidden.state = State::draft();
     let other_hidden = content.save(other_hidden, None).await.unwrap();
     let user = rustpal_auth::User::create(&db, "ada", "correct horse", &[])
         .await

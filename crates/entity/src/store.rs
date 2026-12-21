@@ -29,8 +29,8 @@ pub async fn create_entity(
     .fetch_one(&mut *db)
     .await?;
     sqlx::query!(
-        "INSERT INTO revision_translation (revision_id, langcode, title, state, fields)
-        VALUES ($1, $2, $3, 'published', $4)",
+        "INSERT INTO revision_translation (revision_id, langcode, title, state, published, fields)
+        VALUES ($1, $2, $3, 'published', true, $4)",
         revision,
         LANGCODE,
         title,

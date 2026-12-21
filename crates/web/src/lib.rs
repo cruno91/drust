@@ -15,6 +15,7 @@ mod setup;
 mod taxonomy;
 mod views;
 mod visitor;
+mod workflow;
 
 use std::{path::Path, sync::Arc};
 
@@ -180,6 +181,15 @@ impl App {
                 "/admin/types/{id}",
                 get(admin::edit_type).post(admin::update_type),
             )
+            .route(
+                "/admin/workflows",
+                get(workflow::list).post(workflow::create),
+            )
+            .route(
+                "/admin/workflows/{id}",
+                get(workflow::edit).post(workflow::update),
+            )
+            .route("/admin/workflows/{id}/delete", post(workflow::delete))
             .route("/admin/roles", post(admin::create_role))
             .route("/admin/roles/{id}/delete", post(admin::delete_role))
             .route("/admin/people", get(admin::people).post(admin::create_user))

@@ -1,5 +1,5 @@
 use axum::{Json, extract::State};
-use rustpal_entity::{ACCESS_CONTENT, ContentType, FieldDefinition, Vocabulary};
+use rustpal_entity::{ACCESS_CONTENT, ContentType, FieldDefinition, Vocabulary, Workflow};
 use serde_json::{Map, Value, json};
 
 use crate::{Api, BASE_PATH, caller::Caller, content::MAX_LIMIT, problem::Result};
@@ -9,7 +9,8 @@ pub(crate) async fn document(State(api): State<Api>, caller: Caller) -> Result<J
     caller.require(&ACCESS_CONTENT)?;
     let types = api.content.types().await?;
     let vocabularies = api.content.vocabularies().await?;
-    Ok(Json(build(&types, &vocabularies)))
+    let workflows = api.content.workflows().await?;
+    Ok(Json(build(&types, &vocabularies, &workflows)))
 }
 
 fn reference(name: &str) -> Value {
@@ -132,7 +133,7 @@ fn input_schema(content_type: &ContentType, is_new: bool) -> Value {
         "required": required,
         "properties": {
             "title": { "type": "string" },
-            "state": reference("State"),
+            "state": reference(&format!("state.{}", content_type.id)),
             "path": nullable("string"),
             "fields": { "type": "object", "properties": fields },
         },
@@ -203,7 +204,7 @@ fn content_schema(content_type: &ContentType) -> Value {
             "id": { "type": "string", "format": "uuid" },
             "type": { "const": content_type.id },
             "title": { "type": "string" },
-            "state": reference("State"),
+            "state": reference(&format!("state.{}", content_type.id)),
             "path": {
                 "type": ["string", "null"],
                 "description": "The path that was chosen for it, if any.",
@@ -216,7 +217,7 @@ fn content_schema(content_type: &ContentType) -> Value {
     })
 }
 
-fn build(types: &[ContentType], vocabularies: &[Vocabulary]) -> Value {
+fn build(types: &[ContentType], vocabularies: &[Vocabulary], workflows: &[Workflow]) -> Value {
     let mut paths = Map::new();
     let mut schemas = Map::new();
     for content_type in types {
@@ -252,6 +253,23 @@ fn build(types: &[ContentType], vocabularies: &[Vocabulary]) -> Value {
         paths.insert(format!("/content/{id}"), list);
         paths.insert(format!("/content/{id}/{{id}}"), item);
         schemas.insert(name, content_schema(content_type));
+        // The states are those of the workflow of the type.
+        let states: Vec<&str> = match content_type
+            .workflow
+            .as_ref()
+            .and_then(|id| workflows.iter().find(|workflow| workflow.id == *id))
+        {
+            Some(workflow) => workflow
+                .states
+                .iter()
+                .map(|state| state.id.as_str())
+                .collect(),
+            None => vec!["draft", "published"],
+        };
+        schemas.insert(
+            format!("state.{id}"),
+            json!({ "type": "string", "enum": states }),
+        );
     }
     for Vocabulary { id, label } in vocabularies {
         let summary = format!("List terms: {label}");
@@ -272,7 +290,10 @@ fn build(types: &[ContentType], vocabularies: &[Vocabulary]) -> Value {
 
     schemas.insert(
         "State".into(),
-        json!({ "type": "string", "enum": ["draft", "review", "published", "archived"] }),
+        json!({
+            "type": "string",
+            "description": "The ID of one of the states of the workflow of the content type.",
+        }),
     );
     schemas.insert(
         "Term".into(),

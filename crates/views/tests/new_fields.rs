@@ -24,7 +24,7 @@ fn gig() -> ContentType {
         })
         .to_vec();
     ContentType {
-        moderated: false,
+        workflow: None,
         id: "gig".into(),
         label: "Gig".into(),
         fields: vec![
@@ -54,7 +54,7 @@ async fn site(db: &PgPool) -> Site {
     for (title, day, doors, price, kind) in gigs {
         let mut node = Node::new("gig", None);
         node.title = title.into();
-        node.state = State::Published;
+        node.state = State::published();
         for (name, value) in [
             ("day", FieldValue::Date(day.into())),
             ("doors", FieldValue::DateTime(doors.into())),

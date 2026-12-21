@@ -26,8 +26,8 @@ async fn responses_keep_to_the_contract(db: PgPool) {
         ("tags", FieldValue::Ref(rust)),
         ("photo", FieldValue::Ref(EntityId(photo))),
     ];
-    site.add("Full", State::Published, &fields).await;
-    site.add("Empty", State::Published, &[]).await;
+    site.add("Full", State::published(), &fields).await;
+    site.add("Empty", State::published(), &[]).await;
 
     let (_, list) = site.get("/content/article").await;
     site.check("/content/article", &list).await;
@@ -74,11 +74,11 @@ async fn responses_keep_to_the_contract(db: PgPool) {
 async fn lists_are_read_in_parts(db: PgPool) {
     let site = Site::new(db).await;
     for title in ["a", "b", "c"] {
-        site.add(title, State::Published, &[]).await;
+        site.add(title, State::published(), &[]).await;
     }
     let (_, first) = site.get("/content/article?limit=2").await;
     // Content that is added in the meantime does not move the rest.
-    site.add("d", State::Published, &[]).await;
+    site.add("d", State::published(), &[]).await;
     let cursor = first["next_cursor"].as_str().unwrap();
     let (_, rest) = site
         .get(&format!("/content/article?limit=2&cursor={cursor}"))
@@ -96,7 +96,7 @@ async fn lists_are_read_in_parts(db: PgPool) {
 #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
 async fn only_what_is_public_can_be_read_without_a_token(db: PgPool) {
     let site = Site::new(db).await;
-    site.add("Draft", State::Draft, &[]).await;
+    site.add("Draft", State::draft(), &[]).await;
     let (_, drafts) = site.get("/content/article?state=draft").await;
     assert_eq!(drafts["data"], json!([]));
     let uuid: String =

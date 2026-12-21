@@ -33,7 +33,7 @@ impl Site {
         let page = ContentType {
             id: "page".into(),
             label: "Page".into(),
-            moderated: false,
+            workflow: None,
             fields: vec![],
         };
         content.create_type(&page).await.unwrap();
@@ -128,7 +128,7 @@ async fn links_lead_to_the_same_content_or_are_left_out(db: PgPool) {
     let site = Site::new(db).await;
     let mut node = Node::new("page", None);
     node.title = "About".into();
-    node.state = State::Published;
+    node.state = State::published();
     let id = site.content.save(node, None).await.unwrap();
     let main = site.layout.menu("main").await.unwrap();
     let mut changed = main.clone();
@@ -241,7 +241,8 @@ async fn settings_from_before_an_update_are_not_a_change(db: PgPool) {
         .unwrap()
         .as_object_mut()
         .unwrap();
-    page.remove("moderated").unwrap();
+    // Exports from before workflows have `moderated` instead of a workflow.
+    page.insert("moderated".into(), json!(false));
     assert!(!site.check(&items).await.has_changes());
     sqlx::query("UPDATE config SET data = data - 'moderated' WHERE name = 'content_type.page'")
         .execute(&site.db)
@@ -381,4 +382,115 @@ async fn wrong_image_styles_are_not_imported(db: PgPool) {
         assert!(!report.problems.is_empty());
         assert!(site.items().await != items);
     }
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn exports_from_before_workflows_still_import(db: PgPool) {
+    let site = Site::new(db).await;
+    let mut items = site.items().await;
+    // An old export has no workflows, and `moderated` instead of a workflow.
+    items.retain(|name, _| !name.starts_with("workflow."));
+    items.insert(
+        "content_type.page".into(),
+        json!({ "id": "page", "label": "Page", "moderated": true, "fields": [] }),
+    );
+    let report = site.import(&items).await;
+    assert!(report.deleted.is_empty(), "{report}");
+    let page = site.content.content_type("page").await.unwrap();
+    assert_eq!(page.workflow.as_deref(), Some("editorial"));
+    // Importing it again is not a change.
+    assert!(!site.check(&items).await.has_changes());
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn workflows_are_exported_and_checked_on_import(db: PgPool) {
+    let site = Site::new(db).await;
+    let items = site.items().await;
+    assert!(items.contains_key("workflow.editorial"));
+
+    let legal = json!({
+        "id": "legal", "label": "Legal", "initial": "draft",
+        "states": [
+            { "id": "draft", "label": "Draft", "published": false, "live": false },
+            { "id": "published", "label": "Published", "published": true, "live": true },
+        ],
+        "transitions": [
+            { "id": "publish", "label": "Publish", "from": ["draft"], "to": "published" },
+            { "id": "create_draft", "label": "Save as draft", "from": ["draft", "published"],
+              "to": "draft" },
+        ],
+    });
+    let mut changed = items.clone();
+    changed.insert("workflow.legal".into(), legal.clone());
+    changed.insert(
+        "content_type.page".into(),
+        json!({ "id": "page", "label": "Page", "workflow": "legal", "fields": [] }),
+    );
+    // Roles may use the transitions of workflows that arrive with them.
+    let mut role = changed["role.authenticated"].clone();
+    role["permissions"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("use legal transition publish"));
+    changed.insert("role.authenticated".into(), role);
+    site.import(&changed).await;
+    let page = site.content.content_type("page").await.unwrap();
+    assert_eq!(page.workflow.as_deref(), Some("legal"));
+
+    // A workflow that makes no sense, a type that names one that does not
+    // exist, and a state that content is in, are all refused.
+    let mut broken = changed.clone();
+    broken.insert(
+        "workflow.legal".into(),
+        json!({ "id": "legal", "label": "", "initial": "x",
+        "states": [], "transitions": [] }),
+    );
+    let report = site.check(&broken).await;
+    assert!(
+        report
+            .problems
+            .iter()
+            .any(|problem| problem.starts_with("workflow.legal")),
+        "{report}"
+    );
+
+    let mut missing = changed.clone();
+    missing.insert(
+        "content_type.page".into(),
+        json!({ "id": "page", "label": "Page", "workflow": "nothing", "fields": [] }),
+    );
+    let report = site.check(&missing).await;
+    assert!(
+        report
+            .problems
+            .iter()
+            .any(|problem| problem.starts_with("content_type.page")),
+        "{report}"
+    );
+
+    let mut node = Node::new("page", None);
+    node.title = "Terms".into();
+    node.state = State::published();
+    let id = site.content.save(node, None).await.unwrap();
+    let mut node = site.content.load(id).await.unwrap().unwrap();
+    node.state = State::draft();
+    site.content.save(node, None).await.unwrap();
+    let mut without = changed.clone();
+    let mut small = legal;
+    small["states"] = json!([
+        { "id": "published", "label": "Published", "published": true, "live": true },
+    ]);
+    small["initial"] = json!("published");
+    small["transitions"] = json!([
+        { "id": "create_draft", "label": "Save", "from": ["published"], "to": "published" },
+    ]);
+    without.insert("workflow.legal".into(), small);
+    let report = site.check(&without).await;
+    assert!(
+        report
+            .problems
+            .iter()
+            .any(|problem| problem.contains("states that its workflow does not have")),
+        "{report}"
+    );
 }

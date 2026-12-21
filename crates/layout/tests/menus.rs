@@ -22,7 +22,7 @@ impl Site {
     async fn new(db: &PgPool) -> Self {
         let content = Arc::new(Content::new(db.clone()).unwrap());
         let page = ContentType {
-            moderated: false,
+            workflow: None,
             id: "page".into(),
             label: "Page".into(),
             fields: vec![],
@@ -49,9 +49,9 @@ impl Site {
         let mut node = Node::new("page", None);
         node.title = title.into();
         node.state = if published {
-            State::Published
+            State::published()
         } else {
-            State::Draft
+            State::draft()
         };
         self.content.save(node, None).await.unwrap()
     }

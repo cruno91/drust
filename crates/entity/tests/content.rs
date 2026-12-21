@@ -28,7 +28,7 @@ fn article() -> ContentType {
         image_style: None,
     };
     ContentType {
-        moderated: false,
+        workflow: None,
         id: "article".into(),
         label: "Article".into(),
         fields: vec![
@@ -205,7 +205,8 @@ fn access_follows_ownership_and_publication() {
     assert!(check(&theirs, View, &any) && check(&theirs, Update, &any));
     assert!(check(&theirs, Delete, &["bypass node access"]));
 
-    mine.state = State::Published;
+    mine.state = State::published();
+    mine.published = true;
     assert!(check(&mine, View, &["access content"]));
     assert!(!check(&mine, View, &[]));
     assert!(!check(&mine, Update, &["edit any article content"]));
@@ -309,7 +310,8 @@ fn history_has_its_own_permissions() {
     use Operation::{Restore, Update, ViewHistory};
     let me = Account::user(UserId(1), []);
     let mut node = Node::new("article", None);
-    node.state = State::Published;
+    node.state = State::published();
+    node.published = true;
     let check = |operation, granted: &[&'static str]| {
         node.access(operation, &me, &allowed(granted)).is_allowed()
     };
@@ -344,6 +346,7 @@ async fn media_fields_choose_among_the_image_styles(db: PgPool) {
         vocabularies: &[],
         types: &[],
         image_styles,
+        workflows: &[],
     };
     assert!(with_style.check(&site(&styles)).is_ok());
     let mut missing = with_style.clone();

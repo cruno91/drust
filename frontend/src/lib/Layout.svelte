@@ -20,6 +20,7 @@
       {#if user.canBrowseMedia}<Link href="/admin/media">Media</Link>{/if}
       {#if user.canManageImageStyles}<Link href="/admin/media/styles">Image styles</Link>{/if}
       {#if user.canManageTypes}<Link href="/admin/types">Content types</Link>{/if}
+      {#if user.canManageWorkflows}<Link href="/admin/workflows">Workflows</Link>{/if}
       {#if user.canManageTerms}<Link href="/admin/taxonomy">Taxonomy</Link>{/if}
       {#if user.canManageViews}<Link href="/admin/views">Views</Link>{/if}
       {#if user.canManageMenus}<Link href="/admin/menus">Menus</Link>{/if}

@@ -13,6 +13,7 @@ use rustpal_auth::{ApiToken, PermissionId, PermissionRegistry, Role, RoleId, Rol
 use rustpal_core::FieldValue;
 use rustpal_entity::{
     ACCESS_CONTENT, Content, ContentType, FieldDefinition, Node, State, Vocabulary, permissions,
+    workflow_permissions,
 };
 use rustpal_media::{MediaLibrary, Upload};
 use serde_json::Value;
@@ -48,7 +49,7 @@ impl Site {
         let article = ContentType {
             id: "article".into(),
             label: "Article".into(),
-            moderated: false,
+            workflow: None,
             fields: vec![
                 field("body", "rich_text", false),
                 field("seats", "integer", false),
@@ -146,7 +147,11 @@ impl Site {
     pub async fn token(&self, name: &str, granted: &[&'static str], read_only: bool) -> String {
         let types = self.content.types().await.unwrap();
         let mut defined = PermissionRegistry::default();
-        for permission in permissions(&types, &[]) {
+        let workflows = self.content.workflows().await.unwrap();
+        for permission in permissions(&types, &[])
+            .into_iter()
+            .chain(workflow_permissions(&workflows))
+        {
             defined.register(permission).unwrap();
         }
         let role = RoleId::new(name).unwrap();

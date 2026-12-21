@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT revision.id, title, state AS \"state: State\", alias, note,\n                fields AS \"fields: Json<Fields>\",\n                users.name AS \"author?\",\n                extract(epoch FROM revision.created_at)::bigint AS \"created!\"\n            FROM revision\n            JOIN revision_translation ON revision_id = revision.id AND langcode = $1\n            LEFT JOIN users ON users.id = author_id\n            WHERE entity_id = $2 AND ($3::bigint IS NULL OR revision.id = $3)\n            ORDER BY revision.id DESC LIMIT 100",
+  "query": "SELECT revision.id, title, state AS \"state: State\", published, alias, note,\n                fields AS \"fields: Json<Fields>\",\n                users.name AS \"author?\",\n                extract(epoch FROM revision.created_at)::bigint AS \"created!\"\n            FROM revision\n            JOIN revision_translation ON revision_id = revision.id AND langcode = $1\n            LEFT JOIN users ON users.id = author_id\n            WHERE entity_id = $2 AND ($3::bigint IS NULL OR revision.id = $3)\n            ORDER BY revision.id DESC LIMIT 100",
   "describe": {
     "columns": [
       {
@@ -38,6 +38,17 @@
       },
       {
         "ordinal": 3,
+        "name": "published",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "revision_translation",
+            "name": "published"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
         "name": "alias",
         "type_info": "Text",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "note",
         "type_info": "Text",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "fields: Json<Fields>",
         "type_info": "Jsonb",
         "origin": {
@@ -70,7 +81,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "author?",
         "type_info": "Text",
         "origin": {
@@ -81,7 +92,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "created!",
         "type_info": "Int8",
         "origin": "Expression"
@@ -98,6 +109,7 @@
       false,
       false,
       false,
+      false,
       true,
       false,
       false,
@@ -105,5 +117,5 @@
       null
     ]
   },
-  "hash": "130ca0320cdae1c9f56d4d1386101497c62d76da1e939466736804d1042a959c"
+  "hash": "5ee0a455b932be517e0411449bf5b801da2f10115ef9678cdc5e11847a3647a5"
 }
