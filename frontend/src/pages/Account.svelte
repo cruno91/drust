@@ -1,9 +1,12 @@
 <script lang="ts">
-  import { router } from '@inertiajs/svelte';
+  import { router, useForm } from '@inertiajs/svelte';
+  import { untrack } from 'svelte';
   import { formatDate } from '../lib/date';
   import Field from '../lib/Field.svelte';
+  import FieldInput from '../lib/FieldInput.svelte';
+  import { emptyValue } from '../lib/fields';
   import Title from '../lib/Title.svelte';
-  import type { Errors } from '../lib/types';
+  import type { Errors, FieldValue, FormField } from '../lib/types';
 
   interface Token {
     id: number;
@@ -12,7 +15,44 @@
     expires: number;
     lastUsed: number | null;
   }
-  let { tokens, days }: { tokens: Token[]; days: number[] } = $props();
+  interface Props {
+    tokens: Token[];
+    days: number[];
+    email: string | null;
+    profile: { fields: FormField[]; values: Record<string, FieldValue[]> };
+    errors: Errors;
+  }
+  let { tokens, days, email, profile, errors: saved }: Props = $props();
+
+  const password = useForm({ current: '', new: '' });
+
+  function changePassword(event: SubmitEvent) {
+    event.preventDefault();
+    password.post('/user/account/password', { onSuccess: () => password.reset() });
+  }
+
+  // The form keeps what the person typed, so it only reads the props once.
+  let details = $state(
+    untrack(() => ({
+      email: email ?? '',
+      fields: Object.fromEntries(
+        profile.fields.map((field) => {
+          const values = profile.values[field.name];
+          return [field.name, values?.length ? values : field.multiple ? [] : [emptyValue(field)]];
+        }),
+      ),
+    })),
+  );
+  let savingDetails = $state(false);
+
+  function saveDetails(event: SubmitEvent) {
+    event.preventDefault();
+    // A copy, because the request cannot contain Svelte's reactive objects.
+    router.post('/user/account/profile', $state.snapshot(details), {
+      onStart: () => (savingDetails = true),
+      onFinish: () => (savingDetails = false),
+    });
+  }
 
   let form = $state({ name: '', read_only: true, days: 90 });
   let errors = $state<Errors>({});
@@ -48,6 +88,39 @@
 <Title text="Your account" />
 
 <h1>Your account</h1>
+<h2>Your details</h2>
+<form onsubmit={saveDetails}>
+  <Field label="Email address" error={saved.email}>
+    <input type="email" autocomplete="email" bind:value={details.email} />
+  </Field>
+  {#each profile.fields as field (field.name)}
+    <FieldInput
+      {field}
+      media={[]}
+      bind:values={details.fields[field.name]}
+      error={saved[`fields.${field.name}`]}
+    />
+  {/each}
+  <button disabled={savingDetails}>Save details</button>
+</form>
+
+<h2>Change your password</h2>
+<form onsubmit={changePassword}>
+  <Field label="Current password" error={password.errors.current}>
+    <input
+      type="password"
+      autocomplete="current-password"
+      required
+      bind:value={password.current}
+    />
+  </Field>
+  <Field label="New password" error={password.errors.new}>
+    <input type="password" autocomplete="new-password" required bind:value={password.new} />
+  </Field>
+  <p class="muted">Changing your password logs you out everywhere else.</p>
+  <button disabled={password.processing}>Change password</button>
+</form>
+
 <h2>Access tokens</h2>
 <p class="muted">
   Programs can use a token to do what you can do, through the site's

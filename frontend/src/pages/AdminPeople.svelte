@@ -1,13 +1,15 @@
 <script lang="ts">
   import Title from '../lib/Title.svelte';
-  import { router, useForm } from '@inertiajs/svelte';
+  import { Link, router, useForm } from '@inertiajs/svelte';
   import Field from '../lib/Field.svelte';
   import type { Role } from '../lib/types';
 
   interface Person {
     id: number;
     name: string;
+    email: string | null;
     active: boolean;
+    awaitingApproval: boolean;
     roles: string[];
     isSelf: boolean;
   }
@@ -17,8 +19,9 @@
     canAssignRoles: boolean;
   }
   let { users, roles, canAssignRoles }: Props = $props();
+  const waiting = $derived(users.filter((user) => user.awaitingApproval));
   const assignable = $derived(roles.filter((role) => !role.isBuiltIn));
-  const form = useForm({ name: '', password: '' });
+  const form = useForm({ name: '', email: '', password: '' });
 
   function update(user: Person, change: { active?: boolean; roles?: string[] }) {
     router.post(`/admin/people/${user.id}`, change, { preserveScroll: true });
@@ -38,13 +41,26 @@
 <Title text="People" />
 
 <h1>People</h1>
+<p><Link href="/admin/people/settings">Account settings</Link></p>
+{#if waiting.length}
+  <h2>Waiting for approval</h2>
+  <ul class="plain">
+    {#each waiting as user (user.id)}
+      <li class="row">
+        <span>{user.name} ({user.email})</span>
+        <button onclick={() => update(user, { active: true })}>Approve</button>
+      </li>
+    {/each}
+  </ul>
+{/if}
 <div class="scroll">
   <table>
-    <thead><tr><th>Name</th><th>Roles</th><th>Can log in</th></tr></thead>
+    <thead><tr><th>Name</th><th>Email address</th><th>Roles</th><th>Can log in</th></tr></thead>
     <tbody>
       {#each users as user (user.id)}
         <tr>
           <th scope="row">{user.name}{user.isSelf ? ' (you)' : ''}</th>
+          <td>{user.email ?? ''}</td>
           <td>
             {#each assignable as role (role.id)}
               <label class="check">
@@ -77,6 +93,9 @@
 <form onsubmit={create}>
   <Field label="Name" error={form.errors.name}>
     <input type="text" autocomplete="off" bind:value={form.name} />
+  </Field>
+  <Field label="Email address (optional)" error={form.errors.email}>
+    <input type="email" autocomplete="off" bind:value={form.email} />
   </Field>
   <Field label="Password" error={form.errors.password}>
     <input type="password" autocomplete="new-password" bind:value={form.password} />

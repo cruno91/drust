@@ -19,6 +19,20 @@ set `SSR_URL` in `.env`. Restart `ssr` after rebuilding the frontend.
 
 Uploads are kept in the `media` folder. Back it up together with the database.
 
+## Email and accounts
+
+The site sends email to confirm addresses, reset passwords and tell people their password changed.
+Set these in `.env`:
+
+| Variable | Meaning |
+|---|---|
+| `SITE_URL` | The address of the site, such as `https://example.com`. Links in email start with it. Set it in production: without it, links only work on the computer that runs the site. |
+| `SMTP_URL` | The mail server, such as `smtp://user:password@mail.example.com:587`. Without it, email is written to the log instead of being sent. |
+| `MAIL_FROM` | The address that email comes from. |
+
+Under People, then Account settings, choose whether visitors can register (and whether an
+administrator approves them first) and which profile fields people can fill in.
+
 ## Use the API
 
 `/api/v1/openapi.json` describes the API for your content types. Published content can be read
@@ -33,7 +47,7 @@ curl http://127.0.0.1:3000/api/v1/content/article \
 
 ## Move a site's setup
 
-Content types, taxonomy vocabularies, views, menus, blocks, settings and roles can be moved to
+Content types, taxonomy vocabularies, views, menus, blocks, settings, account settings and roles can be moved to
 another site as files. Content, users and uploads stay where they are.
 
 ```sh
@@ -70,7 +84,8 @@ cargo sqlx prepare --workspace -- --all-targets
 | `db` | Connection and migrations |
 | `api` | REST API |
 | `cache` | In-memory cache, invalidated by tag |
-| `auth` | Users, sessions, roles, permissions |
+| `auth` | Users, sessions, roles, permissions, links sent by email |
+| `mail` | Sending email |
 | `entity` | Content types, nodes and taxonomy |
 | `media` | Uploaded images and documents |
 | `transfer` | Export and import of a site's setup |
