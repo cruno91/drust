@@ -24,7 +24,7 @@ pub use content_type::{
     ContentType, FieldDefinition, ListOption, TypeContext, id_error, path_error,
 };
 pub use error::{Error, Result};
-pub use field_types::is_email;
+pub use field_types::{built_in as built_in_field_types, is_email};
 pub use node::{Fields, NODE_LIST_TAG, Node, WaitingDraft};
 pub use references::{References, index_references, referenced_ids};
 pub use state::State;

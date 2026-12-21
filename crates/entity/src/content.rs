@@ -42,12 +42,22 @@ pub struct Content {
 }
 
 impl Content {
+    /// With the field types that come with the site. Modules add more with
+    /// `with_field_types`; this is for tools and tests that do not use them.
     pub fn new(db: PgPool) -> Result<Self> {
-        Ok(Self {
+        let mut field_types = PluginRegistry::default();
+        for field_type in field_types::built_in() {
+            field_types.register(field_type)?;
+        }
+        Ok(Self::with_field_types(db, field_types))
+    }
+
+    pub fn with_field_types(db: PgPool, field_types: PluginRegistry<dyn FieldType>) -> Self {
+        Self {
             db,
-            field_types: field_types::built_in()?,
+            field_types,
             presave: Dispatcher::default(),
-        })
+        }
     }
 
     pub async fn types(&self) -> Result<Vec<ContentType>> {

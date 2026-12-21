@@ -5,15 +5,10 @@ use axum::{
     http::{HeaderName, StatusCode, header},
     response::{Html, IntoResponse, Response},
 };
-use rustpal_auth::{
-    ADMINISTER_PERMISSIONS, ADMINISTER_USERS, Account, AccountPermissions, PermissionId, User,
-};
+use rustpal_auth::{Account, AccountPermissions, PermissionId, User};
 use rustpal_core::{CacheMetadata, Renderable};
-use rustpal_entity::{ADMINISTER_CONTENT_TYPES, ADMINISTER_WORKFLOWS, can_manage_terms};
-use rustpal_layout::{ADMINISTER_BLOCKS, ADMINISTER_MENUS, ADMINISTER_SITE, BuiltBlock, Site};
-use rustpal_media::{ADMINISTER_IMAGE_STYLES, can_browse};
-use rustpal_system::VIEW_SITE_REPORTS;
-use rustpal_views::ADMINISTER_VIEWS;
+use rustpal_extend::Modules;
+use rustpal_layout::{BuiltBlock, Site};
 use serde_json::{Value, json};
 
 use crate::{Assets, Error, Result, renderer::Rendered};
@@ -31,6 +26,8 @@ pub(crate) struct Visitor {
     pub account: Account,
     pub permissions: AccountPermissions,
     pub assets: Arc<Assets>,
+    /// Where the links in the administration bar come from.
+    pub modules: Arc<Modules>,
     pub url: String,
     pub site: Site,
     /// What surrounds the content. Administration pages have nothing.
@@ -103,18 +100,7 @@ impl Visitor {
         }));
         props["user"] = json!(self.user.as_ref().map(|user| json!({
             "name": user.name,
-            "canManageTypes": self.permissions.has(&ADMINISTER_CONTENT_TYPES),
-            "canManageTerms": can_manage_terms(&self.permissions),
-            "canManageViews": self.permissions.has(&ADMINISTER_VIEWS),
-            "canBrowseMedia": can_browse(&self.permissions),
-            "canManageImageStyles": self.permissions.has(&ADMINISTER_IMAGE_STYLES),
-            "canManageWorkflows": self.permissions.has(&ADMINISTER_WORKFLOWS),
-            "canManageMenus": self.permissions.has(&ADMINISTER_MENUS),
-            "canManageBlocks": self.permissions.has(&ADMINISTER_BLOCKS),
-            "canManageSite": self.permissions.has(&ADMINISTER_SITE),
-            "canManagePermissions": self.permissions.has(&ADMINISTER_PERMISSIONS),
-            "canManagePeople": self.permissions.has(&ADMINISTER_USERS),
-            "canViewReports": self.permissions.has(&VIEW_SITE_REPORTS),
+            "adminLinks": self.modules.admin_links(&self.permissions),
         })));
         let page = json!({
             "component": component,

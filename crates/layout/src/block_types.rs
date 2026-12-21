@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use rustpal_core::{CacheMetadata, Html, Plugin, PluginRegistry};
+use rustpal_core::{CacheMetadata, Html, Plugin};
 use rustpal_entity::{Error, NODE_LIST_TAG, Result};
 use rustpal_media::Media;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -9,12 +9,13 @@ use serde_json::{Value, json};
 
 use crate::{BlockContent, BlockType, Known, Layout, Viewer};
 
-pub(crate) fn built_in() -> Result<PluginRegistry<dyn BlockType>> {
-    let mut registry = PluginRegistry::<dyn BlockType>::default();
-    registry.register(Arc::new(MenuBlock))?;
-    registry.register(Arc::new(ViewBlock))?;
-    registry.register(Arc::new(TextBlock))?;
-    Ok(registry)
+/// The block types that come with the site.
+pub fn built_in() -> Vec<Arc<dyn BlockType>> {
+    vec![
+        Arc::new(MenuBlock),
+        Arc::new(ViewBlock),
+        Arc::new(TextBlock),
+    ]
 }
 
 fn parse<T: DeserializeOwned>(settings: Value) -> Result<T> {

@@ -7,6 +7,7 @@ use rustpal_entity::{
     TypeContext, Vocabulary, WORKFLOW_PREFIX, Workflow, check_used_states, config,
     index_references, insert_term, set_published,
 };
+use rustpal_extend::{Modules, SiteDefinition};
 use rustpal_layout::{Block, Known as KnownLayout, Layout, Menu, Site};
 use rustpal_media::{IMAGE_STYLE_PREFIX, ImageStyle};
 use rustpal_views::{Known as KnownContent, View};
@@ -23,28 +24,6 @@ use crate::{
 /// Every site has these, so files without them are not a whole site.
 const REQUIRED: [&str; 4] = ["blocks", "role.anonymous", "role.authenticated", "site"];
 
-/// Every permission on a site with these content types, vocabularies and
-/// workflows.
-pub fn defined_permissions(
-    types: &[ContentType],
-    vocabularies: &[Vocabulary],
-    workflows: &[Workflow],
-) -> rustpal_auth::Result<PermissionRegistry> {
-    let mut defined = PermissionRegistry::default();
-    for permission in rustpal_auth::permissions()
-        .into_iter()
-        .chain(rustpal_entity::permissions(types, vocabularies))
-        .chain(rustpal_entity::workflow_permissions(workflows))
-        .chain(rustpal_views::permissions())
-        .chain(rustpal_media::permissions())
-        .chain(rustpal_layout::permissions())
-        .chain(rustpal_system::permissions())
-    {
-        defined.register(permission)?;
-    }
-    Ok(defined)
-}
-
 #[derive(Deserialize)]
 struct RoleItem {
     label: String,
@@ -59,6 +38,7 @@ pub async fn import(
     db: &PgPool,
     content: &Content,
     layout: &Layout,
+    modules: &Modules,
     items: &Items,
     confirmed: Option<&Report>,
 ) -> Result<(Report, bool)> {
@@ -88,7 +68,16 @@ pub async fn import(
     let items = &items;
     let mut report = compare(&mut tx, &current, items).await?;
     if report.problems.is_empty() && report.has_changes() {
-        apply(&mut tx, content, layout, &current, items, &mut report).await?;
+        apply(
+            &mut tx,
+            content,
+            layout,
+            modules,
+            &current,
+            items,
+            &mut report,
+        )
+        .await?;
     }
     if report.problems.is_empty() && confirmed == Some(&report) {
         tx.commit().await?;
@@ -242,6 +231,7 @@ async fn apply(
     db: &mut PgConnection,
     content: &Content,
     layout: &Layout,
+    modules: &Modules,
     current: &Items,
     items: &Items,
     report: &mut Report,
@@ -286,7 +276,12 @@ async fn apply(
     let blocks: Option<Vec<Block>> = parser.one("blocks");
     let site: Option<Site> = parser.one("site");
     let accounts: Option<AccountSettings> = parser.one("accounts");
-    let permissions = defined_permissions(&types, &vocabularies, &workflows)?;
+    let site_definition = SiteDefinition {
+        types: types.clone(),
+        vocabularies: vocabularies.clone(),
+        workflows: workflows.clone(),
+    };
+    let permissions = modules.permissions(&site_definition)?;
 
     let problems = &mut report.problems;
     let mut add_errors = |name: String, errors: BTreeMap<String, String>| {

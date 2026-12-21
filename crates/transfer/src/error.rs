@@ -12,6 +12,8 @@ pub enum Error {
     Entity(#[from] rustpal_entity::Error),
     #[error(transparent)]
     Auth(#[from] rustpal_auth::Error),
+    #[error(transparent)]
+    Module(#[from] rustpal_extend::Error),
     #[error("database query failed")]
     Database(#[from] sqlx::Error),
 }

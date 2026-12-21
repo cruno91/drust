@@ -48,19 +48,40 @@ pub struct Layout {
 }
 
 impl Layout {
+    /// With the block types that come with the site. Modules add more with
+    /// `with_block_types`; this is for tools and tests that do not use them.
     pub fn new(
         db: PgPool,
         content: Arc<Content>,
         views: Views,
         media: MediaLibrary,
     ) -> Result<Self> {
-        let block_types = Arc::new(block_types::built_in()?);
-        Ok(Self {
+        let mut block_types = PluginRegistry::default();
+        for block_type in block_types::built_in() {
+            block_types.register(block_type)?;
+        }
+        Ok(Self::with_block_types(
             db,
             content,
             views,
             media,
             block_types,
-        })
+        ))
+    }
+
+    pub fn with_block_types(
+        db: PgPool,
+        content: Arc<Content>,
+        views: Views,
+        media: MediaLibrary,
+        block_types: PluginRegistry<dyn BlockType>,
+    ) -> Self {
+        Self {
+            db,
+            content,
+            views,
+            media,
+            block_types: Arc::new(block_types),
+        }
     }
 }

@@ -98,7 +98,11 @@ async fn built_in_tasks_delete_only_what_is_old(db: PgPool) {
     .await
     .unwrap();
 
-    System::new(db.clone()).tick().await.unwrap();
+    let mut system = System::new(db.clone());
+    for task in rustpal_system::built_in_tasks(&db) {
+        system.add_task(task);
+    }
+    system.tick().await.unwrap();
 
     let log = sqlx::query_scalar!("SELECT message FROM log_entries")
         .fetch_all(&db)

@@ -1,0 +1,28 @@
+[package]
+name = "rustpal-extend"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rustpal-auth.workspace = true
+rustpal-core.workspace = true
+rustpal-entity.workspace = true
+rustpal-layout.workspace = true
+rustpal-media.workspace = true
+rustpal-system.workspace = true
+rustpal-views.workspace = true
+serde.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+async-trait.workspace = true
+object_store.workspace = true
+rustpal-db.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

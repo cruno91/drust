@@ -1,0 +1,250 @@
+//! The modules for the crates below this one. Each is the list of what its
+//! crate offers, with the links that lead to its pages.
+
+use std::sync::Arc;
+
+use rustpal_auth::{ADMINISTER_PERMISSIONS, ADMINISTER_USERS, Permission};
+use rustpal_core::FieldType;
+use rustpal_entity::{
+    ADMINISTER_CONTENT_TYPES, ADMINISTER_WORKFLOWS, can_manage_terms, workflow_permissions,
+};
+use rustpal_layout::{ADMINISTER_BLOCKS, ADMINISTER_MENUS, ADMINISTER_SITE, BlockType};
+use rustpal_media::{ADMINISTER_IMAGE_STYLES, can_browse};
+use rustpal_system::{ScheduledTask, StatusCheck, VIEW_SITE_REPORTS};
+use rustpal_views::ADMINISTER_VIEWS;
+use sqlx::PgPool;
+
+use crate::{AdminLink, Module, Requires, SiteDefinition};
+
+/// Every module of the crates below this one.
+pub fn all(db: &PgPool) -> Vec<Arc<dyn Module>> {
+    vec![auth(), entity(), views(), media(), layout(), system(db)]
+}
+
+/// Accounts, roles and permissions.
+pub fn auth() -> Arc<dyn Module> {
+    Arc::new(Auth)
+}
+
+/// Content, content types, taxonomy and workflows.
+pub fn entity() -> Arc<dyn Module> {
+    Arc::new(Entity)
+}
+
+pub fn views() -> Arc<dyn Module> {
+    Arc::new(Views)
+}
+
+/// The media library and image styles.
+pub fn media() -> Arc<dyn Module> {
+    Arc::new(Media)
+}
+
+/// Menus, blocks and the settings of the site.
+pub fn layout() -> Arc<dyn Module> {
+    Arc::new(Layout)
+}
+
+/// Background work, the log and the status report.
+pub fn system(db: &PgPool) -> Arc<dyn Module> {
+    Arc::new(System(db.clone()))
+}
+
+// The weights keep the administration bar in the order it has always had.
+fn link(label: &str, url: &str, weight: i32, requires: Requires) -> AdminLink {
+    AdminLink::with(label, url, requires).weight(weight)
+}
+
+struct Auth;
+
+impl Module for Auth {
+    fn id(&self) -> &str {
+        "auth"
+    }
+    fn label(&self) -> &str {
+        "People and permissions"
+    }
+    fn permissions(&self, _: &SiteDefinition) -> Vec<Permission> {
+        rustpal_auth::permissions()
+    }
+    fn admin_links(&self) -> Vec<AdminLink> {
+        vec![
+            link(
+                "People",
+                "/admin/people",
+                110,
+                Requires::Permission(ADMINISTER_USERS),
+            ),
+            link(
+                "Permissions",
+                "/admin/permissions",
+                120,
+                Requires::Permission(ADMINISTER_PERMISSIONS),
+            ),
+        ]
+    }
+}
+
+struct Entity;
+
+impl Module for Entity {
+    fn id(&self) -> &str {
+        "entity"
+    }
+    fn label(&self) -> &str {
+        "Content"
+    }
+    fn permissions(&self, site: &SiteDefinition) -> Vec<Permission> {
+        let mut permissions = rustpal_entity::permissions(&site.types, &site.vocabularies);
+        permissions.extend(workflow_permissions(&site.workflows));
+        permissions
+    }
+    fn field_types(&self) -> Vec<Arc<dyn FieldType>> {
+        rustpal_entity::built_in_field_types()
+    }
+    fn admin_links(&self) -> Vec<AdminLink> {
+        vec![
+            link("Content", "/admin/content", 10, Requires::Always),
+            link(
+                "Content types",
+                "/admin/types",
+                40,
+                Requires::Permission(ADMINISTER_CONTENT_TYPES),
+            ),
+            link(
+                "Workflows",
+                "/admin/workflows",
+                50,
+                Requires::Permission(ADMINISTER_WORKFLOWS),
+            ),
+            link(
+                "Taxonomy",
+                "/admin/taxonomy",
+                60,
+                Requires::Check(can_manage_terms),
+            ),
+        ]
+    }
+}
+
+struct Views;
+
+impl Module for Views {
+    fn id(&self) -> &str {
+        "views"
+    }
+    fn label(&self) -> &str {
+        "Views"
+    }
+    fn permissions(&self, _: &SiteDefinition) -> Vec<Permission> {
+        rustpal_views::permissions()
+    }
+    fn admin_links(&self) -> Vec<AdminLink> {
+        vec![link(
+            "Views",
+            "/admin/views",
+            70,
+            Requires::Permission(ADMINISTER_VIEWS),
+        )]
+    }
+}
+
+struct Media;
+
+impl Module for Media {
+    fn id(&self) -> &str {
+        "media"
+    }
+    fn label(&self) -> &str {
+        "Media"
+    }
+    fn permissions(&self, _: &SiteDefinition) -> Vec<Permission> {
+        rustpal_media::permissions()
+    }
+    fn admin_links(&self) -> Vec<AdminLink> {
+        vec![
+            link("Media", "/admin/media", 20, Requires::Check(can_browse)),
+            link(
+                "Image styles",
+                "/admin/media/styles",
+                30,
+                Requires::Permission(ADMINISTER_IMAGE_STYLES),
+            ),
+        ]
+    }
+}
+
+struct Layout;
+
+impl Module for Layout {
+    fn id(&self) -> &str {
+        "layout"
+    }
+    fn label(&self) -> &str {
+        "Menus, blocks and settings"
+    }
+    fn permissions(&self, _: &SiteDefinition) -> Vec<Permission> {
+        rustpal_layout::permissions()
+    }
+    fn block_types(&self) -> Vec<Arc<dyn BlockType>> {
+        rustpal_layout::built_in_block_types()
+    }
+    fn admin_links(&self) -> Vec<AdminLink> {
+        vec![
+            link(
+                "Menus",
+                "/admin/menus",
+                80,
+                Requires::Permission(ADMINISTER_MENUS),
+            ),
+            link(
+                "Blocks",
+                "/admin/blocks",
+                90,
+                Requires::Permission(ADMINISTER_BLOCKS),
+            ),
+            link(
+                "Settings",
+                "/admin/site",
+                100,
+                Requires::Permission(ADMINISTER_SITE),
+            ),
+        ]
+    }
+}
+
+struct System(PgPool);
+
+impl Module for System {
+    fn id(&self) -> &str {
+        "system"
+    }
+    fn label(&self) -> &str {
+        "Reports and background work"
+    }
+    fn permissions(&self, _: &SiteDefinition) -> Vec<Permission> {
+        rustpal_system::permissions()
+    }
+    fn admin_links(&self) -> Vec<AdminLink> {
+        vec![
+            link(
+                "Status",
+                "/admin/reports/status",
+                130,
+                Requires::Permission(VIEW_SITE_REPORTS),
+            ),
+            link(
+                "Log",
+                "/admin/reports/logs",
+                140,
+                Requires::Permission(VIEW_SITE_REPORTS),
+            ),
+        ]
+    }
+    fn status_checks(&self) -> Vec<Arc<dyn StatusCheck>> {
+        rustpal_system::built_in_checks(&self.0)
+    }
+    fn scheduled_tasks(&self) -> Vec<Arc<dyn ScheduledTask>> {
+        rustpal_system::built_in_tasks(&self.0)
+    }
+}

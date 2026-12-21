@@ -99,7 +99,7 @@ impl ScheduledTask for Cleanup {
 }
 
 /// The tasks every site has: they keep tables from growing forever.
-pub fn built_in(db: &PgPool) -> Vec<Arc<dyn ScheduledTask>> {
+pub fn built_in_tasks(db: &PgPool) -> Vec<Arc<dyn ScheduledTask>> {
     let hour = Duration::from_secs(60 * 60);
     let cleanup = |name, every, sql| -> Arc<dyn ScheduledTask> {
         Arc::new(Cleanup {

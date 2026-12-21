@@ -128,20 +128,15 @@ export interface Role {
   permissions: string[];
 }
 
+/** A link in the administration bar. The server only sends those that the visitor may use. */
+export interface AdminLink {
+  label: string;
+  url: string;
+}
+
 export interface CurrentUser {
   name: string;
-  canManageTypes: boolean;
-  canManageTerms: boolean;
-  canManageViews: boolean;
-  canBrowseMedia: boolean;
-  canManageImageStyles: boolean;
-  canManageWorkflows: boolean;
-  canManageMenus: boolean;
-  canManageBlocks: boolean;
-  canManageSite: boolean;
-  canManagePermissions: boolean;
-  canManagePeople: boolean;
-  canViewReports: boolean;
+  adminLinks: AdminLink[];
 }
 
 /** Messages by form field. */

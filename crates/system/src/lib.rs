@@ -18,5 +18,5 @@ pub use log::{
 };
 pub use permission::{VIEW_SITE_REPORTS, permissions};
 pub use runner::System;
-pub use status::{CheckResult, Severity, StatusCheck, StatusChecks};
-pub use tasks::{ScheduledTask, TaskStatus};
+pub use status::{CheckResult, Severity, StatusCheck, StatusChecks, built_in_checks};
+pub use tasks::{ScheduledTask, TaskStatus, built_in_tasks};

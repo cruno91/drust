@@ -78,6 +78,12 @@ async fn export(db: &sqlx::PgPool, folder: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The modules this site adds to the ones that come with Rustpal. Add yours
+/// here; see "Adding a module" in the README.
+fn added_modules() -> Vec<Arc<dyn rustpal_extend::Module>> {
+    vec![]
+}
+
 #[derive(PartialEq, Eq)]
 enum Mode {
     DryRun,
@@ -88,13 +94,25 @@ enum Mode {
 
 async fn import(db: &sqlx::PgPool, folder: &Path, mode: Mode) -> anyhow::Result<()> {
     let items = read_folder(folder)?;
-    let content = Arc::new(Content::new(db.clone())?);
-    let views = Views::new(db.clone(), content.clone());
     // Importing does not touch uploads.
-    let media = MediaLibrary::new(db.clone(), Arc::new(InMemory::new()));
-    let layout = Layout::new(db.clone(), content.clone(), views, media)?;
+    let files = Arc::new(InMemory::new());
+    let modules = rustpal_web::modules_with(db, files.clone(), added_modules())?;
+    let content = Arc::new(Content::with_field_types(
+        db.clone(),
+        modules.field_types()?,
+    ));
+    let views = Views::new(db.clone(), content.clone());
+    let media = MediaLibrary::new(db.clone(), files);
+    let layout = Layout::with_block_types(
+        db.clone(),
+        content.clone(),
+        views,
+        media,
+        modules.block_types()?,
+    );
 
-    let (report, _) = rustpal_transfer::import(db, &content, &layout, &items, None).await?;
+    let (report, _) =
+        rustpal_transfer::import(db, &content, &layout, &modules, &items, None).await?;
     print!("{report}");
     if !report.problems.is_empty() {
         bail!("nothing was imported");
@@ -115,7 +133,8 @@ async fn import(db: &sqlx::PgPool, folder: &Path, mode: Mode) -> anyhow::Result<
         }
     }
     let confirmed = Some(&report);
-    let (_, saved) = rustpal_transfer::import(db, &content, &layout, &items, confirmed).await?;
+    let (_, saved) =
+        rustpal_transfer::import(db, &content, &layout, &modules, &items, confirmed).await?;
     if !saved {
         bail!("the site changed in the meantime, so nothing was imported; try again");
     }
@@ -132,7 +151,8 @@ async fn serve(db: sqlx::PgPool) -> anyhow::Result<()> {
     let media = PathBuf::from(env::var("MEDIA_DIR").unwrap_or("media".into()));
     std::fs::create_dir_all(&media).context("could not create the media folder")?;
     let files = Arc::new(LocalFileSystem::new_with_prefix(&media)?.with_automatic_cleanup(true));
-    let mut app = App::new(db.clone(), files, assets, secure_cookies)?;
+    let modules = rustpal_web::modules_with(&db, files.clone(), added_modules())?;
+    let mut app = App::with_modules(db.clone(), files, assets, secure_cookies, modules)?;
     if let Ok(url) = env::var("SSR_URL") {
         app = app.with_renderer(Renderer::new(&url)?);
     }
@@ -147,6 +167,7 @@ async fn serve(db: sqlx::PgPool) -> anyhow::Result<()> {
     if env::var("BEHIND_PROXY").is_ok() {
         app = app.behind_proxy();
     }
+    let modules = app.modules().clone();
     let router = app
         .router(&dist)
         .into_make_service_with_connect_info::<SocketAddr>();
@@ -158,7 +179,7 @@ async fn serve(db: sqlx::PgPool) -> anyhow::Result<()> {
 
     let (stop_work, work_stopped) = tokio::sync::watch::channel(false);
     let mut system = rustpal_system::System::new(db.clone());
-    for task in rustpal_web::account_tasks(&db) {
+    for task in modules.scheduled_tasks() {
         system.add_task(task);
     }
     let work = tokio::spawn(system.run(work_stopped));

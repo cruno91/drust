@@ -8,6 +8,7 @@ mod menu;
 mod site;
 
 pub use block::{Block, BlockContent, BlockType, BuiltBlock, Region, Visibility};
+pub use block_types::built_in as built_in_block_types;
 pub use layout::{
     ADMINISTER_BLOCKS, ADMINISTER_MENUS, ADMINISTER_SITE, Layout, Viewer, permissions,
 };

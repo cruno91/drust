@@ -13,6 +13,7 @@ use rustpal_entity::{
     ADMINISTER_CONTENT_TYPES, AccountSettings, ContentType, Error as EntityError, Node, Operation,
     State as ContentState,
 };
+use rustpal_extend::SiteDefinition;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -186,14 +187,8 @@ pub(crate) async fn update_type(
 }
 
 pub(crate) async fn defined_permissions(app: &App) -> Result<PermissionRegistry> {
-    let types = app.content.types().await?;
-    let vocabularies = app.content.vocabularies().await?;
-    let workflows = app.content.workflows().await?;
-    Ok(rustpal_transfer::defined_permissions(
-        &types,
-        &vocabularies,
-        &workflows,
-    )?)
+    let site = SiteDefinition::load(&app.content).await?;
+    Ok(app.modules.permissions(&site)?)
 }
 
 async fn role_props(app: &App) -> Result<Vec<Value>> {

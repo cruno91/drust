@@ -4,12 +4,9 @@ use axum::{
     response::{IntoResponse, Redirect, Response},
 };
 use object_store::{ObjectStore, ObjectStoreExt, path};
-use rustpal_system::{
-    CheckResult, LogFilter, Severity, StatusCheck, StatusChecks, VIEW_SITE_REPORTS,
-};
+use rustpal_system::{CheckResult, LogFilter, Severity, StatusCheck, VIEW_SITE_REPORTS};
 use serde::Deserialize;
 use serde_json::json;
-use std::sync::Arc;
 
 use crate::{App, Error, Result, visitor::Visitor};
 
@@ -51,7 +48,7 @@ pub(crate) async fn logs(
 }
 
 /// Whether the site can store uploads: writes a small file and deletes it.
-struct Uploads(std::sync::Arc<dyn ObjectStore>);
+pub(crate) struct Uploads(pub std::sync::Arc<dyn ObjectStore>);
 
 #[async_trait::async_trait]
 impl StatusCheck for Uploads {
@@ -74,7 +71,7 @@ impl StatusCheck for Uploads {
     }
 }
 
-struct Rendering(Option<crate::Renderer>);
+pub(crate) struct Rendering(pub Option<crate::Renderer>);
 
 #[async_trait::async_trait]
 impl StatusCheck for Rendering {
@@ -99,9 +96,10 @@ impl StatusCheck for Rendering {
 }
 
 /// Settings that cannot fail but that people often get wrong.
-struct Settings {
-    secure_cookies: bool,
-    behind_proxy: bool,
+#[derive(Clone, Copy)]
+pub(crate) struct Settings {
+    pub secure_cookies: bool,
+    pub behind_proxy: bool,
 }
 
 #[async_trait::async_trait]
@@ -138,15 +136,8 @@ impl StatusCheck for Settings {
 }
 
 async fn status_props(app: &App) -> Result<serde_json::Value> {
-    let checks = StatusChecks::new(&app.db)
-        .with(Arc::new(Uploads(app.files.clone())))
-        .with(Arc::new(Rendering(app.renderer.clone())))
-        .with(Arc::new(Settings {
-            secure_cookies: app.secure_cookies,
-            behind_proxy: app.behind_proxy,
-        }));
     Ok(json!({
-        "checks": checks.run().await,
+        "checks": app.modules.status_checks().run().await,
         "failedJobs": rustpal_system::failed_jobs(&app.db).await?,
     }))
 }

@@ -174,6 +174,7 @@ pub(crate) async fn identify(
         user,
         account,
         assets: app.assets.clone(),
+        modules: app.modules.clone(),
         url: request.uri().to_string(),
         inertia: request.headers().contains_key(INERTIA),
     };

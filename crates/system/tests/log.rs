@@ -108,10 +108,11 @@ async fn pruning_keeps_the_newest_hundred_thousand_rows(db: PgPool) {
     .execute(&db)
     .await
     .unwrap();
-    rustpal_system::System::new(db.clone())
-        .tick()
-        .await
-        .unwrap();
+    let mut system = rustpal_system::System::new(db.clone());
+    for task in rustpal_system::built_in_tasks(&db) {
+        system.add_task(task);
+    }
+    system.tick().await.unwrap();
     let count = sqlx::query_scalar!("SELECT count(*) FROM log_entries")
         .fetch_one(&db)
         .await
