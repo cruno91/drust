@@ -41,6 +41,8 @@ pub async fn setup(db: &PgPool, name: &str, password: &str) -> Result<()> {
                 required: false,
                 multiple: false,
                 vocabulary: None,
+                options: vec![],
+                content_types: vec![],
             };
             let tags = FieldDefinition {
                 name: "tags".into(),
@@ -49,6 +51,8 @@ pub async fn setup(db: &PgPool, name: &str, password: &str) -> Result<()> {
                 required: false,
                 multiple: true,
                 vocabulary: Some(tags.id.clone()),
+                options: vec![],
+                content_types: vec![],
             };
             let fields = if id == "article" {
                 vec![body, tags]

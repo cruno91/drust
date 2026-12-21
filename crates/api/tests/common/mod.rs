@@ -41,6 +41,8 @@ impl Site {
             required: false,
             multiple,
             vocabulary: (field_type == "term").then(|| "tags".into()),
+            options: vec![],
+            content_types: vec![],
         };
         let article = ContentType {
             id: "article".into(),

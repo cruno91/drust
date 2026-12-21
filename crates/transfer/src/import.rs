@@ -274,7 +274,7 @@ async fn apply(
     for content_type in &types {
         let old = before.iter().find(|old| old.id == content_type.id);
         let result = content_type
-            .check(&content.field_types, &vocabularies)
+            .check(&content.field_types, &vocabularies, &types)
             .and_then(|()| old.map_or(Ok(()), |old| old.check_change(content_type)));
         match result {
             Ok(()) => {}

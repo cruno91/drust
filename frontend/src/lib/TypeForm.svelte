@@ -8,10 +8,12 @@
     type?: ContentType;
     fieldTypes: { id: string; label: string }[];
     vocabularies: Vocabulary[];
+    /** The content types that content references may be limited to. */
+    contentTypes: ContentType[];
     errors: Errors;
     onsave: (type: ContentType) => void;
   }
-  let { type, fieldTypes, vocabularies, errors, onsave }: Props = $props();
+  let { type, fieldTypes, vocabularies, contentTypes, errors, onsave }: Props = $props();
 
   // `saved` fields hold content, so their ID and type cannot change.
   let form = $state(
@@ -19,7 +21,12 @@
       id: type?.id ?? '',
       label: type?.label ?? '',
       moderated: type?.moderated ?? false,
-      fields: (type?.fields ?? []).map((field) => ({ ...field, saved: true })),
+      fields: (type?.fields ?? []).map((field) => ({
+        ...field,
+        options: field.options ?? [],
+        content_types: field.content_types ?? [],
+        saved: true,
+      })),
     })),
   );
 
@@ -31,6 +38,8 @@
       required: false,
       multiple: false,
       vocabulary: null,
+      options: [],
+      content_types: [],
       saved: false,
     });
   }
@@ -43,7 +52,17 @@
   function save(event: SubmitEvent) {
     event.preventDefault();
     const { id, label, moderated, fields } = $state.snapshot(form);
-    onsave({ id, label, moderated, fields: fields.map(({ saved, ...field }) => field) });
+    onsave({
+      id,
+      label,
+      moderated,
+      // Settings that a field type does not use are left out.
+      fields: fields.map(({ saved, options, content_types, ...field }) => ({
+        ...field,
+        ...(field.field_type === 'list' ? { options } : {}),
+        ...(field.field_type === 'content' ? { content_types } : {}),
+      })),
+    });
   }
 </script>
 
@@ -81,6 +100,60 @@
             {/each}
           </select>
         </Field>
+      {/if}
+      {#if field.field_type === 'list'}
+        <fieldset class="field">
+          <legend>Options</legend>
+          {#each field.options as option, optionIndex}
+            <div class="row">
+              <input
+                type="text"
+                aria-label={`Option ${optionIndex + 1} label`}
+                placeholder="Label"
+                bind:value={option.label}
+              />
+              <input
+                type="text"
+                aria-label={`Option ${optionIndex + 1} key`}
+                placeholder="key"
+                bind:value={option.key}
+              />
+              <button type="button" class="plain" onclick={() => field.options.splice(optionIndex, 1)}>
+                Remove
+              </button>
+            </div>
+          {/each}
+          <button
+            type="button"
+            class="secondary"
+            onclick={() => field.options.push({ key: '', label: '' })}
+          >
+            Add option
+          </button>
+          <span class="muted">Keys use lowercase letters, digits and underscores.</span>
+          {#if errors[`fields.${index}.options`]}
+            <span class="error" role="alert">{errors[`fields.${index}.options`]}</span>
+          {/if}
+        </fieldset>
+      {/if}
+      {#if field.field_type === 'content'}
+        <fieldset class="field">
+          <legend>Content types to choose from</legend>
+          {#each contentTypes as option (option.id)}
+            <label class="check">
+              <input
+                type="checkbox"
+                value={option.id}
+                bind:group={field.content_types}
+              />
+              {option.label}
+            </label>
+          {/each}
+          <span class="muted">Choose none to allow any content.</span>
+          {#if errors[`fields.${index}.content_types`]}
+            <span class="error" role="alert">{errors[`fields.${index}.content_types`]}</span>
+          {/if}
+        </fieldset>
       {/if}
       <div class="row">
         <label class="check"><input type="checkbox" bind:checked={field.required} /> Required</label>

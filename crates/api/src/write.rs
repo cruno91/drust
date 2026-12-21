@@ -6,7 +6,7 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use rustpal_core::{EntityId, FieldValue};
+use rustpal_core::{EntityId, FieldValue, LinkValue};
 use rustpal_entity::{ContentType, FieldDefinition, Node, Operation, State as ContentState};
 use serde_json::{Map, Value};
 
@@ -217,8 +217,17 @@ async fn apply_fields(
 
 async fn parse(api: &Api, field: &FieldDefinition, value: Value) -> Result<Option<FieldValue>> {
     Ok(match (field.field_type.as_str(), value) {
-        ("term" | "media", Value::String(uuid)) => find(api, &uuid).await?.map(FieldValue::Ref),
-        ("term" | "media", _) => None,
+        ("term" | "media" | "content", Value::String(uuid)) => {
+            find(api, &uuid).await?.map(FieldValue::Ref)
+        }
+        ("term" | "media" | "content", _) => None,
+        ("date", Value::String(date)) => Some(FieldValue::Date(date)),
+        ("date_time", Value::String(time)) => Some(FieldValue::DateTime(time)),
+        ("date" | "date_time", _) => None,
+        ("link", Value::Object(link)) => parse_link(link),
+        ("link", _) => None,
+        ("decimal", Value::Number(number)) => number.as_f64().map(FieldValue::Float),
+        ("decimal", _) => None,
         ("rich_text", Value::String(html)) => {
             Some(FieldValue::Html(find_images(api, &html).await?.into()))
         }
@@ -231,6 +240,18 @@ async fn parse(api: &Api, field: &FieldDefinition, value: Value) -> Result<Optio
         },
         _ => None,
     })
+}
+
+/// A link needs a `url`. Its `title` is optional.
+fn parse_link(link: Map<String, Value>) -> Option<FieldValue> {
+    let text = |name: &str| match link.get(name) {
+        Some(Value::String(text)) => Some(text.clone()),
+        Some(Value::Null) | None => Some(String::new()),
+        _ => None,
+    };
+    let known = link.keys().all(|key| key == "url" || key == "title");
+    let (url, title) = (text("url")?, text("title")?);
+    known.then_some(FieldValue::Link(LinkValue { url, title }))
 }
 
 async fn find(api: &Api, uuid: &str) -> Result<Option<EntityId>> {

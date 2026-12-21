@@ -22,6 +22,8 @@ fn article() -> ContentType {
         required,
         multiple: false,
         vocabulary: None,
+        options: vec![],
+        content_types: vec![],
     };
     ContentType {
         moderated: false,

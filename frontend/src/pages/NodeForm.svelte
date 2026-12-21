@@ -5,7 +5,14 @@
   import Field from '../lib/Field.svelte';
   import FieldInput from '../lib/FieldInput.svelte';
   import { emptyValue } from '../lib/fields';
-  import type { Errors, FieldValue, FormField, MediaItem, State } from '../lib/types';
+  import type {
+    Errors,
+    FieldValue,
+    FormField,
+    LinkedContent,
+    MediaItem,
+    State,
+  } from '../lib/types';
 
   interface Props {
     action: string;
@@ -22,9 +29,11 @@
     states: State[] | null;
     /** Files that the content already uses. */
     media: MediaItem[];
+    /** Titles of the content that fields already refer to. */
+    content: LinkedContent[];
     errors: Errors;
   }
-  let { action, type, node, states, media, errors }: Props = $props();
+  let { action, type, node, states, media, content, errors }: Props = $props();
 
   const empty = (field: FormField) => (field.multiple ? [] : [emptyValue(field)]);
   // The form keeps what the person typed, so it only reads the props once.
@@ -82,6 +91,7 @@
     <FieldInput
       {field}
       {media}
+      {content}
       bind:values={form.fields[field.name]}
       error={errors[`fields.${field.name}`]}
     />

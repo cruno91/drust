@@ -6,7 +6,7 @@ use axum::{
     http::{Method, Uri},
     response::{IntoResponse, Redirect, Response},
 };
-use rustpal_core::{Access, CacheMetadata, EntityId, FieldValue, Renderable};
+use rustpal_core::{Access, CacheMetadata, Entity, EntityId, FieldValue, Renderable};
 use rustpal_entity::{
     ACCESS_CONTENT, ContentType, Error as EntityError, Fields, NODE_LIST_TAG, Node, Operation,
     References, Revision, State as ContentState, Term, referenced_ids,
@@ -82,8 +82,8 @@ pub(crate) async fn home(
 
 struct NodePage {
     node: Node,
-    /// Cache tags of everything shown besides the node.
-    tags: Vec<String>,
+    /// What the page depends on besides the node itself.
+    shown: CacheMetadata,
     fields: Vec<Value>,
     view: Access,
     update: Access,
@@ -107,24 +107,42 @@ impl Renderable for NodePage {
         }))
     }
     fn cache_metadata(&self) -> CacheMetadata {
-        let mut cache = [&self.view, &self.update, &self.delete, &self.history]
+        let cache = [&self.view, &self.update, &self.delete, &self.history]
             .into_iter()
             .fold(CacheMetadata::default(), |cache, access| {
                 cache.merge(access.cache.clone())
             });
-        cache.tags.extend(self.tags.iter().cloned());
-        cache
+        cache.merge(self.shown.clone())
     }
 }
 
-/// The node's values, ready to show, and the cache tags of what they refer to.
+/// The node's values, ready to show, and what they depend on.
 async fn field_props(
     app: &App,
+    visitor: &Visitor,
     content_type: &ContentType,
     node: &mut Node,
-) -> Result<(Vec<Value>, Vec<String>)> {
-    let References { terms, media } = app.content.fit(content_type, &mut node.fields).await?;
+) -> Result<(Vec<Value>, CacheMetadata)> {
+    let References {
+        terms,
+        media,
+        nodes,
+    } = app.content.fit(content_type, &mut node.fields).await?;
     let media = app.media.by_ids(&media).await?;
+    let node_ids: Vec<_> = nodes.iter().map(|(id, _)| id.0).collect();
+    let referenced = app.content.load_many(&node_ids).await?;
+    // Only content that the visitor may view is shown. The answer depends on
+    // the visitor and on the content, so the page does too.
+    let mut shown = CacheMetadata::default();
+    let mut visible = Vec::new();
+    for other in &referenced {
+        let access = other.access(Operation::View, &visitor.account, &visitor.permissions);
+        shown = shown.merge(access.cache.clone());
+        shown.tags.extend(other.cache_tag());
+        if access.is_allowed() {
+            visible.push(other);
+        }
+    }
     let fields = content_type
         .fields
         .iter()
@@ -144,9 +162,21 @@ async fn field_props(
                 .filter_map(|value| media.iter().find(|item| *value == FieldValue::Ref(item.id)))
                 .map(media::props)
                 .collect();
+            let pages: Vec<_> = values
+                .iter()
+                .filter_map(|value| visible.iter().find(|other| Some(value) == other.id.map(FieldValue::Ref).as_ref()))
+                .map(|other| json!({ "title": other.title, "url": other.url() }))
+                .collect();
+            // Pages get what is shown, never the IDs of content that may be hidden.
+            let hide = field.field_type == "content";
             let values: Vec<_> = values
                 .iter()
+                .filter(|_| !hide)
                 .map(|value| match value {
+                    FieldValue::Text(key) if field.field_type == "list" => {
+                        let label = field.options.iter().find(|option| option.key == *key);
+                        json!({ "type": "text", "value": label.map_or(key, |option| &option.label) })
+                    }
                     FieldValue::Html(html) => {
                         let image = |id| media.iter().find(|item| item.id == id)?.html();
                         json!({ "type": "html", "value": html.fill_images(image) })
@@ -160,6 +190,7 @@ async fn field_props(
                 "values": values,
                 "terms": links,
                 "media": files,
+                "nodes": pages,
             }))
         })
         .collect();
@@ -167,7 +198,8 @@ async fn field_props(
         .iter()
         .map(Term::cache_tag)
         .chain(media.iter().map(Media::cache_tag));
-    Ok((fields, tags.collect()))
+    shown.tags.extend(tags);
+    Ok((fields, shown))
 }
 
 /// The states that moderated content can go to from here, without editing it.
@@ -231,11 +263,11 @@ async fn node_page(
     } else {
         Value::Null
     };
-    let (fields, mut tags) = field_props(app, content_type, &mut node).await?;
-    tags.push(content_type.cache_tag());
+    let (fields, shown) = field_props(app, visitor, content_type, &mut node).await?;
+    let shown = shown.with_tag(content_type.cache_tag());
     Ok(NodePage {
         node,
-        tags,
+        shown,
         fields,
         view,
         update,
@@ -434,6 +466,16 @@ async fn form_props(
         .iter()
         .map(media::props)
         .collect();
+    // The titles of the content that fields refer to, if the editor may see it.
+    let wanted: Vec<_> = referenced_ids(&node.fields).iter().map(|id| id.0).collect();
+    let linked: Vec<_> = app
+        .content
+        .load_many(&wanted)
+        .await?
+        .iter()
+        .filter(|other| can_view(visitor, other))
+        .map(|other| json!({ "id": other.id, "title": other.title }))
+        .collect();
     let mut fields = Vec::new();
     for field in &content_type.fields {
         let Some(field_type) = app.content.field_types.get(&field.field_type) else {
@@ -454,6 +496,8 @@ async fn form_props(
             "multiple": field.multiple,
             "widget": field_type.widget(),
             "options": options,
+            "choices": field.options,
+            "contentTypes": field.content_types,
         }));
     }
     Ok(json!({
@@ -461,6 +505,7 @@ async fn form_props(
         "type": { "label": content_type.label, "fields": fields },
         "states": states,
         "media": chosen,
+        "content": linked,
         "node": {
             "id": node.id,
             "title": node.title,
@@ -691,7 +736,7 @@ pub(crate) async fn show_revision(
     let can_restore = node
         .access(Operation::Restore, &visitor.account, &visitor.permissions)
         .is_allowed();
-    let (fields, _) = field_props(&app, &content_type, &mut revision.node).await?;
+    let (fields, _) = field_props(&app, &visitor, &content_type, &mut revision.node).await?;
     let props = json!({
         "node": summary(&node),
         "fields": fields,

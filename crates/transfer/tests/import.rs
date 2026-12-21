@@ -249,3 +249,78 @@ async fn settings_from_before_an_update_are_not_a_change(db: PgPool) {
         .unwrap();
     assert!(!site.check(&items).await.has_changes());
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn lists_and_content_references_are_checked_on_import(db: PgPool) {
+    let site = Site::new(db).await;
+    let field = |name: &str, field_type: &str, settings: Value| {
+        let mut field = json!({ "name": name, "label": name, "field_type": field_type });
+        field
+            .as_object_mut()
+            .unwrap()
+            .extend(settings.as_object().unwrap().clone());
+        field
+    };
+    let kind = |fields: Vec<Value>| json!({ "id": "event", "label": "Event", "moderated": false, "fields": fields });
+    let mut items = site.items().await;
+    items.insert(
+        "content_type.event".into(),
+        kind(vec![
+            field("size", "list", json!({ "options": [] })),
+            field(
+                "again",
+                "list",
+                json!({ "options": [
+                { "key": "a", "label": "A" }, { "key": "a", "label": "B" }
+            ] }),
+            ),
+            field(
+                "related",
+                "content",
+                json!({ "content_types": ["missing"] }),
+            ),
+        ]),
+    );
+    let report = site.check(&items).await;
+    assert_eq!(report.problems.len(), 3, "{:?}", report.problems);
+
+    // A type may refer to itself and to the other types of the site.
+    items.insert(
+        "content_type.event".into(),
+        kind(vec![
+            field(
+                "size",
+                "list",
+                json!({ "options": [{ "key": "a", "label": "A" }] }),
+            ),
+            field(
+                "related",
+                "content",
+                json!({ "content_types": ["event", "page"] }),
+            ),
+        ]),
+    );
+    let report = site.import(&items).await;
+    assert!(report.problems.is_empty(), "{:?}", report.problems);
+    let event = site.content.content_type("event").await.unwrap();
+    assert_eq!(event.fields[0].options.len(), 1);
+    assert_eq!(event.fields[1].content_types, ["event", "page"]);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn limits_cannot_name_a_type_that_the_same_import_deletes(db: PgPool) {
+    let site = Site::new(db).await;
+    let mut items = site.items().await;
+    let kind = json!({ "id": "article", "label": "Article", "moderated": false, "fields": [
+        { "name": "related", "label": "Related", "field_type": "content",
+          "content_types": ["page"] },
+    ] });
+    items.insert("content_type.article".into(), kind);
+    // `page` is in the files, so this is fine.
+    assert!(site.check(&items).await.problems.is_empty());
+    // Without `page` in the files, the import deletes it.
+    items.remove("content_type.page");
+    let report = site.check(&items).await;
+    assert_eq!(report.problems.len(), 1, "{:?}", report.problems);
+    assert!(report.problems[0].contains("Choose content types that exist."));
+}

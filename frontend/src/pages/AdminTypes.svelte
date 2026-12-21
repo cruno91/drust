@@ -30,6 +30,7 @@
   <TypeForm
     {fieldTypes}
     {vocabularies}
+    contentTypes={types}
     {errors}
     onsave={(type) => router.post('/admin/types', type as any)}
   />

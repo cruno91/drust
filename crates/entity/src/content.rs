@@ -1,10 +1,12 @@
 use rustpal_auth::{Account, AccountPermissions, UserId};
 use rustpal_cache::invalidate;
-use rustpal_core::{Dispatcher, Entity, EntityId, FieldType, PluginRegistry};
+use rustpal_core::{Dispatcher, Entity, EntityId, FieldType, FieldValue, PluginRegistry};
 use sqlx::{PgConnection, PgPool, types::Json};
 
 use crate::{
-    ContentType, Error, NODE_LIST_TAG, Node, Result, State, WaitingDraft, config, field_types,
+    ContentType, Error, FieldDefinition, NODE_LIST_TAG, Node, Operation, Result, State,
+    WaitingDraft, config,
+    field_types::{self, CONTENT},
     node::Fields,
     references::{References, index_references},
 };
@@ -87,7 +89,8 @@ impl Content {
     }
 
     async fn validate_type(&self, content_type: &ContentType) -> Result<()> {
-        content_type.check(&self.field_types, &self.vocabularies().await?)
+        let types = self.types().await?;
+        content_type.check(&self.field_types, &self.vocabularies().await?, &types)
     }
 
     /// Drops values that no longer fit the content type, such as those of
@@ -157,16 +160,19 @@ impl Content {
         self.load_many(&ids).await
     }
 
-    /// The newest nodes with the text in their title.
-    pub async fn search(&self, text: &str, limit: i64) -> Result<Vec<Node>> {
+    /// The newest nodes with the text in their title. `types` limits the
+    /// content types; none means any.
+    pub async fn search(&self, text: &str, types: &[String], limit: i64) -> Result<Vec<Node>> {
         let ids = sqlx::query_scalar!(
             "SELECT entity.id FROM entity
             JOIN revision_translation ON revision_id = current_revision AND langcode = $1
             WHERE entity_type = 'node' AND strpos(lower(title), lower($2)) > 0
+                AND (cardinality($4::text[]) = 0 OR bundle = ANY($4))
             ORDER BY entity.id DESC LIMIT $3",
             LANGCODE,
             text.trim(),
-            limit
+            limit,
+            types
         )
         .fetch_all(&self.db)
         .await?;
@@ -291,7 +297,58 @@ impl Content {
         if content_type.moderated && !node.state.access(permissions).is_allowed() {
             return Err(Error::Denied);
         }
+        self.check_new_references(&content_type, &node, account, permissions)
+            .await?;
         self.save_with_note(node, account.id(), note).await
+    }
+
+    /// Refuses references to content that the account cannot view, unless the
+    /// version being edited already had them: someone else may have added those.
+    /// Content that does not exist gets the same answer, so that saving cannot
+    /// be used to find out which content exists.
+    async fn check_new_references(
+        &self,
+        content_type: &ContentType,
+        node: &Node,
+        account: &Account,
+        permissions: &AccountPermissions,
+    ) -> Result<()> {
+        let before = match (node.id, node.revision) {
+            (Some(_), Some(revision)) => self.revision(node, revision).await?,
+            _ => None,
+        };
+        for field in content_type
+            .fields
+            .iter()
+            .filter(|f| f.field_type == CONTENT)
+        {
+            let old: Vec<_> = before
+                .iter()
+                .flat_map(|revision| revision.node.fields.get(&field.name).into_iter().flatten())
+                .collect();
+            let new: Vec<_> = values_of(node, field)
+                .filter_map(|value| match value {
+                    FieldValue::Ref(id) if !old.contains(&value) => Some(id.0),
+                    _ => None,
+                })
+                .collect();
+            let found = self.load_many(&new).await?;
+            let viewable = |id: &i64| {
+                found.iter().any(|other| {
+                    other.id == Some(EntityId(*id))
+                        && other
+                            .access(Operation::View, account, permissions)
+                            .is_allowed()
+                })
+            };
+            if !new.iter().all(viewable) {
+                return Err(Error::invalid(
+                    &format!("fields.{}", field.name),
+                    "Choose content that you can view.",
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// Saves the node as a new revision and returns its ID.
@@ -320,11 +377,19 @@ impl Content {
         for field in &content_type.fields {
             let mut values = node.fields.get(&field.name).into_iter().flatten();
             if !values.all(|value| references.allow(field, value)) {
-                let field = format!("fields.{}", field.name);
-                return Err(Error::invalid(
-                    &field,
-                    "This no longer exists. Choose another.",
-                ));
+                let message = if values_of(&node, field).any(|v| references.is_wrong_type(field, v))
+                {
+                    let types = self.types().await?;
+                    let labels: Vec<_> = types
+                        .iter()
+                        .filter(|kind| field.content_types.contains(&kind.id))
+                        .map(|kind| kind.label.as_str())
+                        .collect();
+                    format!("Choose content of type {}.", labels.join(" or "))
+                } else {
+                    "This no longer exists. Choose another.".to_owned()
+                };
+                return Err(Error::invalid(&format!("fields.{}", field.name), &message));
             }
         }
 
@@ -492,6 +557,10 @@ async fn set_alias(db: &mut PgConnection, alias: Option<&str>, node: i64) -> Res
         }
     }
     Ok(())
+}
+
+fn values_of<'a>(node: &'a Node, field: &FieldDefinition) -> impl Iterator<Item = &'a FieldValue> {
+    node.fields.get(&field.name).into_iter().flatten()
 }
 
 fn changed_tags(node: &Node) -> Vec<String> {

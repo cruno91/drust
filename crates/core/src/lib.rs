@@ -15,7 +15,7 @@ pub use cache::CacheMetadata;
 pub use entity::{Entity, EntityId};
 pub use error::{Error, Result};
 pub use event::{Dispatcher, EventListener};
-pub use field::{FieldType, FieldValue};
+pub use field::{FieldType, FieldValue, LinkValue, is_date, is_date_time, is_safe_url};
 pub use html::Html;
 pub use plugin::{Plugin, PluginRegistry};
 pub use render::Renderable;

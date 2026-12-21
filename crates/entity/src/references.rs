@@ -3,7 +3,7 @@ use sqlx::PgConnection;
 
 use crate::{
     Content, ContentType, FieldDefinition, Fields, LANGCODE, Result, Term,
-    field_types::{MEDIA, RICH_TEXT, TERM},
+    field_types::{CONTENT, LIST, MEDIA, RICH_TEXT, TERM},
 };
 
 /// What fields refer to, as far as it still exists.
@@ -11,6 +11,8 @@ use crate::{
 pub struct References {
     pub terms: Vec<Term>,
     pub media: Vec<EntityId>,
+    /// Content that exists, with its content type.
+    pub nodes: Vec<(EntityId, String)>,
 }
 
 impl References {
@@ -22,8 +24,24 @@ impl References {
                 .iter()
                 .any(|term| term.id == *id && field.vocabulary.as_ref() == Some(&term.vocabulary)),
             (MEDIA, FieldValue::Ref(id)) => self.media.contains(id),
+            (CONTENT, FieldValue::Ref(id)) => self.nodes.iter().any(|(node, content_type)| {
+                node == id
+                    && (field.content_types.is_empty()
+                        || field.content_types.contains(content_type))
+            }),
+            (LIST, _) => field.offers(value),
             _ => true,
         }
+    }
+}
+
+impl References {
+    /// Whether the value refers to content that exists, but of a type that the
+    /// field does not allow.
+    pub(crate) fn is_wrong_type(&self, field: &FieldDefinition, value: &FieldValue) -> bool {
+        field.field_type == CONTENT
+            && matches!(value, FieldValue::Ref(id) if self.nodes.iter().any(|(node, _)| node == id))
+            && !self.allow(field, value)
     }
 }
 
@@ -39,7 +57,17 @@ impl Content {
         )
         .fetch_all(&self.db)
         .await?;
+        let nodes = sqlx::query!(
+            "SELECT id, bundle FROM entity WHERE entity_type = 'node' AND id = ANY($1)",
+            &ids
+        )
+        .fetch_all(&self.db)
+        .await?;
         Ok(References {
+            nodes: nodes
+                .into_iter()
+                .map(|row| (EntityId(row.id), row.bundle))
+                .collect(),
             terms: self.terms_by_id(&ids).await?,
             media: media.into_iter().map(EntityId).collect(),
         })
@@ -70,9 +98,15 @@ pub async fn index_references(
     let mut vocabularies = Vec::new();
     let mut formatted = Vec::new();
     for field in &content_type.fields {
-        if matches!(field.field_type.as_str(), TERM | MEDIA) {
+        if matches!(field.field_type.as_str(), TERM | MEDIA | CONTENT) {
             names.push(field.name.clone());
-            kinds.push(field.field_type.clone());
+            // The kind is the type of entity that is referred to.
+            let kind = if field.field_type == CONTENT {
+                "node"
+            } else {
+                &field.field_type
+            };
+            kinds.push(kind.to_owned());
             vocabularies.push(field.term_vocabulary().map(str::to_owned));
         } else if field.field_type == RICH_TEXT {
             formatted.push(field.name.clone());
@@ -97,6 +131,7 @@ pub async fn index_references(
         JOIN entity AS target ON target.entity_type = field.kind
             AND target.bundle = coalesce(field.vocabulary, target.bundle)
             AND target.id = CASE WHEN item ->> 'type' = 'ref' THEN (item ->> 'value')::bigint END
+            AND target.id <> node.id
         WHERE node.entity_type = 'node' AND node.bundle = $5
             AND ($6::bigint IS NULL OR node.id = $6)",
         LANGCODE,

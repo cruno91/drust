@@ -6,4 +6,4 @@ mod view;
 
 pub use query::Results;
 pub use store::{ADMINISTER_VIEWS, Views, permissions};
-pub use view::{Filter, Known, Sort, SortBy, View};
+pub use view::{Bound, Filter, Known, Sort, SortBy, View};
