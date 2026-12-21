@@ -12,6 +12,9 @@
   {cell.text}
 {:else if cell.kind === 'link'}
   <Link href={cell.url}>{cell.text}</Link>
+{:else if cell.kind === 'url'}
+  <!-- Not a page of this site, so the browser opens it itself. -->
+  <a href={cell.url} rel={cell.url.startsWith('/') ? undefined : 'noopener'}>{cell.text}</a>
 {:else if cell.kind === 'image'}
   <img src={cell.src} alt={cell.alt} width="75" loading="lazy" />
 {:else if cell.kind === 'date'}

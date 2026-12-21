@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use rustpal_auth::{Account, AccountPermissions};
-use rustpal_core::{CacheMetadata, EntityId, FieldValue};
+use rustpal_core::{CacheMetadata, EntityId, FieldValue, is_safe_url};
 use rustpal_entity::{ContentType, FieldDefinition, Node, Operation, Term};
 use rustpal_media::{ImageStyle, Media, MediaFile, MediaLibrary, Result};
 use serde::Serialize;
@@ -29,7 +29,13 @@ pub enum Cell {
     Text {
         text: String,
     },
+    /// A page of this site, which the browser can load without a new visit.
     Link {
+        text: String,
+        url: String,
+    },
+    /// Anything else with an address: a document, or a web address.
+    Url {
         text: String,
         url: String,
     },
@@ -59,7 +65,7 @@ pub struct Row {
     pub cells: Vec<Cell>,
     /// The heading it belongs under. Results with the same one next to each
     /// other are in the same group.
-    pub group: Option<String>,
+    pub group: Option<Cell>,
 }
 
 /// The rows of a page of results, and what they were built from.
@@ -172,9 +178,8 @@ impl Views {
             .await?
             .into_iter()
             .find(|style| style.id == THUMBNAIL);
-        if let Some(style) = &lookup.style {
-            cache.tags.insert(style.cache_tag());
-        }
+        // Also when there is none, because creating it changes the images.
+        cache.tags.insert(format!("image_style:{THUMBNAIL}"));
         cache
             .tags
             .extend(terms.iter().map(|id| format!("term:{id}")));
@@ -211,7 +216,7 @@ impl Views {
                 let group = view
                     .group_by
                     .as_ref()
-                    .map(|column| group_text(&cell(column, node, &lookup)));
+                    .map(|column| group_cell(&cell(column, node, &lookup)));
                 Some(Row {
                     node: id,
                     cells,
@@ -340,10 +345,12 @@ fn field_cells(
                 .get(&id.0)
                 .map_or(Cell::Empty, |file| media_cell(file, lookup.style.as_ref())),
             ("content", FieldValue::Ref(id)) => lookup.nodes.get(&id.0).map_or(Cell::Empty, link),
-            ("list", FieldValue::Text(key)) => {
-                let label = definition.options.iter().find(|option| option.key == *key);
-                text(label.map_or(key.clone(), |option| option.label.clone()))
-            }
+            // An option that was removed is no longer shown.
+            ("list", FieldValue::Text(key)) => definition
+                .options
+                .iter()
+                .find(|option| option.key == *key)
+                .map_or(Cell::Empty, |option| text(option.label.clone())),
             (_, FieldValue::Text(value)) => text(value.clone()),
             (_, FieldValue::Html(html)) => text(plain_text(html.as_str())),
             (_, FieldValue::Int(number)) => text(number.to_string()),
@@ -356,14 +363,22 @@ fn field_cells(
             (_, FieldValue::DateTime(value)) => Cell::DateTime {
                 value: value.clone(),
             },
-            (_, FieldValue::Link(link)) => Cell::Link {
-                text: if link.title.trim().is_empty() {
+            (_, FieldValue::Link(link)) => {
+                let words = if link.title.trim().is_empty() {
                     link.url.clone()
                 } else {
                     link.title.clone()
-                },
-                url: link.url.clone(),
-            },
+                };
+                // Stored values can predate the check, so it is made again.
+                if is_safe_url(&link.url) {
+                    Cell::Url {
+                        text: words,
+                        url: link.url.clone(),
+                    }
+                } else {
+                    text(words)
+                }
+            }
             (_, FieldValue::Ref(_)) => Cell::Empty,
         })
         .filter(|cell| *cell != Cell::Empty)
@@ -384,7 +399,7 @@ fn media_cell(file: &Media, style: Option<&ImageStyle>) -> Cell {
                 None => Cell::Empty,
             }
         }
-        MediaFile::Document => Cell::Link {
+        MediaFile::Document => Cell::Url {
             text: file.name.clone(),
             url: file.url(),
         },
@@ -405,15 +420,30 @@ fn moment(unix: i64) -> Cell {
     value.map_or(Cell::Empty, |value| Cell::DateTime { value })
 }
 
-/// The heading for a value. Moments are grouped by day.
-fn group_text(cell: &Cell) -> String {
+/// The heading for a value, shown like the cells are. Moments are grouped by
+/// their day in UTC.
+fn group_cell(cell: &Cell) -> Cell {
     match cell {
-        Cell::Text { text } | Cell::Link { text, .. } => text.clone(),
-        Cell::Image { alt, .. } => alt.clone(),
-        Cell::Date { value } => value.clone(),
-        Cell::DateTime { value } => value.chars().take(10).collect(),
-        Cell::List { cells } => cells.iter().map(group_text).collect::<Vec<_>>().join(", "),
-        Cell::Empty => String::new(),
+        Cell::Link { text, .. } | Cell::Url { text, .. } => Cell::Text { text: text.clone() },
+        Cell::Image { alt, .. } => Cell::Text { text: alt.clone() },
+        Cell::DateTime { value } => Cell::Date {
+            value: value.chars().take(10).collect(),
+        },
+        Cell::List { cells } => {
+            let parts: Vec<_> = cells.iter().map(group_text).collect();
+            Cell::Text {
+                text: parts.join(", "),
+            }
+        }
+        other => other.clone(),
+    }
+}
+
+fn group_text(cell: &Cell) -> String {
+    match group_cell(cell) {
+        Cell::Text { text } => text,
+        Cell::Date { value } => value,
+        _ => String::new(),
     }
 }
 

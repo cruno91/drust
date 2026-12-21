@@ -9,7 +9,7 @@ use rustpal_auth::{
 };
 use rustpal_core::{EntityId, FieldValue};
 use rustpal_entity::{
-    Content, ContentType, Error, FieldDefinition, Node, State, Vocabulary, permissions,
+    Content, ContentType, Error, FieldDefinition, ListOption, Node, State, Vocabulary, permissions,
 };
 use rustpal_media::{MediaLibrary, Upload};
 use rustpal_views::{Cell, Column, Display, Sort, SortBy, View, Viewer, Views};
@@ -45,6 +45,14 @@ fn event() -> ContentType {
             field("day", "date"),
             venue,
             field("note", "text"),
+            field("website", "link"),
+            FieldDefinition {
+                options: vec![ListOption {
+                    key: "small".into(),
+                    label: "Small one".into(),
+                }],
+                ..field("size", "list")
+            },
         ],
     }
 }
@@ -377,7 +385,7 @@ async fn results_are_grouped_by_the_value_next_to_each_other(db: PgPool) {
     let groups: Vec<_> = table.rows.iter().map(|row| row.group.clone()).collect();
     assert_eq!(
         groups,
-        [Some("one".into()), Some("one".into()), Some("two".into())]
+        [Some(text("one")), Some(text("one")), Some(text("two"))]
     );
 }
 
@@ -425,4 +433,134 @@ async fn columns_that_do_not_exist_are_refused_with_a_message(db: PgPool) {
         ..table(vec![field_column("note")])
     };
     assert!(errors(any).await.contains_key("columns.0"));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn addresses_and_documents_are_not_pages_and_unsafe_values_are_dropped(db: PgPool) {
+    let site = Site::new(&db).await;
+    let notes = Upload {
+        file_name: "notes.txt".into(),
+        bytes: b"hello".to_vec(),
+        alt: String::new(),
+    };
+    let notes = site.media.upload(notes, None).await.unwrap();
+    let link = FieldValue::Link(rustpal_core::LinkValue {
+        url: "https://example.com".into(),
+        title: "Docs".into(),
+    });
+    site.add(
+        "event",
+        "Good",
+        State::Published,
+        &[
+            ("website", link),
+            ("poster", FieldValue::Ref(notes)),
+            ("size", text_value("small")),
+        ],
+    )
+    .await;
+    let bad = site.add("event", "Old", State::Published, &[]).await;
+    // Values that were stored before the checks existed.
+    let stored = json!({
+        "website": [{ "type": "link", "value": { "url": "javascript:alert(1)", "title": "Click" } }],
+        "size": [{ "type": "text", "value": "huge" }],
+    });
+    sqlx::query(
+        "UPDATE revision_translation SET fields = $1
+        WHERE revision_id = (SELECT current_revision FROM entity WHERE id = $2)",
+    )
+    .bind(stored)
+    .bind(bad)
+    .execute(&db)
+    .await
+    .unwrap();
+
+    let columns = vec![
+        field_column("website"),
+        field_column("poster"),
+        field_column("size"),
+    ];
+    let rows = site
+        .rows(&view(Display::Table { columns }), &visitor())
+        .await;
+    let [good, old] = rows.as_slice() else {
+        panic!("{rows:?}");
+    };
+    // The titles sort the rows: Good, then Old.
+    assert_eq!(
+        good[0],
+        Cell::Url {
+            text: "Docs".into(),
+            url: "https://example.com".into()
+        }
+    );
+    assert!(
+        matches!(&good[1], Cell::Url { text, url } if text == "notes" && url.starts_with("/files/"))
+    );
+    assert_eq!(good[2], text("Small one"));
+    assert_eq!(old[0], text("Click"));
+    assert_eq!(old[2], Cell::Empty);
+}
+
+fn text_value(value: &str) -> FieldValue {
+    FieldValue::Text(value.into())
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_thumbnail_style_made_later_changes_the_cached_table(db: PgPool) {
+    let site = Site::new(&db).await;
+    let style = site.media.style("thumbnail").await.unwrap().unwrap();
+    site.media.delete_style(&style).await.unwrap();
+    let poster = site.media.upload(photo(), None).await.unwrap();
+    site.add(
+        "event",
+        "Concert",
+        State::Published,
+        &[("poster", FieldValue::Ref(poster))],
+    )
+    .await;
+    let view = view(Display::Table {
+        columns: vec![field_column("poster")],
+    });
+    let results = site.views.run(&view, 1).await.unwrap();
+    let viewer = Viewer {
+        account: &Account::anonymous(),
+        permissions: &visitor(),
+    };
+    let table = site
+        .views
+        .rows(&view, &results.nodes, &viewer, &site.media)
+        .await
+        .unwrap();
+    assert!(matches!(&table.rows[0].cells[0], Cell::Image { src, .. } if !src.contains("styles")));
+    assert!(table.cache.tags.contains("image_style:thumbnail"));
+}
+
+#[test]
+fn a_referenced_column_is_named_after_the_types_the_reference_allows() {
+    let labelled = |label: &str| ContentType {
+        id: label.to_lowercase(),
+        label: label.into(),
+        moderated: false,
+        fields: vec![FieldDefinition {
+            label: label.into(),
+            ..field("when", "date")
+        }],
+    };
+    let venue = FieldDefinition {
+        content_types: vec!["second".into()],
+        ..field("venue", "content")
+    };
+    let own = ContentType {
+        fields: vec![venue],
+        ..event()
+    };
+    let types = [labelled("First"), labelled("Second"), own];
+    let view = View {
+        display: Display::Table {
+            columns: vec![referenced("venue", "when")],
+        },
+        ..view(Display::Teasers)
+    };
+    assert_eq!(view.headings(&types), ["venue: Second"]);
 }

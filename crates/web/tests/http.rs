@@ -2637,7 +2637,7 @@ async fn views_show_tables_with_content_that_visitors_may_see(db: PgPool) {
     let hall_cell = |page: &Value| page["rows"][0]["cells"][2].clone();
     let page = visitor.get("/meetups").await.props();
     assert_eq!(page["display"]["type"], "table");
-    assert_eq!(page["rows"][0]["group"], "Article");
+    assert_eq!(page["rows"][0]["group"]["text"], "Article");
     assert_eq!(hall_cell(&page)["text"], "Hall");
 
     // Changing the referenced content changes the cached page.

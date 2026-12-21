@@ -196,8 +196,16 @@ impl View {
             Column::Type => "Type".to_owned(),
             Column::Field { name } => label(own_fields, name),
             Column::Referenced { via, field } => {
+                // Only the types that the reference allows, as in `column_error`.
+                let reference = own_fields.iter().find(|candidate| candidate.name == *via);
                 let target = types
                     .iter()
+                    .filter(|kind| {
+                        reference.is_none_or(|reference| {
+                            reference.content_types.is_empty()
+                                || reference.content_types.contains(&kind.id)
+                        })
+                    })
                     .flat_map(|kind| &kind.fields)
                     .find(|candidate| candidate.name == *field);
                 let field = if field == "title" {

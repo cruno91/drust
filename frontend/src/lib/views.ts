@@ -34,7 +34,7 @@ export type Column =
 /** What a column shows for one result. */
 export type Cell =
   | { kind: 'text'; text: string }
-  | { kind: 'link'; text: string; url: string }
+  | { kind: 'link' | 'url'; text: string; url: string }
   | { kind: 'image'; src: string; alt: string }
   | { kind: 'date' | 'date_time'; value: string }
   | { kind: 'list'; cells: Cell[] }
@@ -43,7 +43,7 @@ export type Cell =
 export interface Row {
   node: number;
   cells: Cell[];
-  group: string | null;
+  group: Cell | null;
 }
 
 /** A column as it is being edited: what it shows, and for content that is referenced, which field. */

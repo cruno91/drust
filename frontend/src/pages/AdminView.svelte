@@ -300,7 +300,7 @@
         <option value="">Do not group</option>
         {#each groupable as option (option.key)}<option value={option.key}>{option.label}</option>{/each}
       </select>
-      <span class="muted">Sort by the same thing to get one heading for each value.</span>
+      <span class="muted">Sort by the same thing to get one heading for each value. Dates with a time are grouped by their day in UTC.</span>
     </Field>
   {/if}
   <Field label="Results per page" error={errors.page_size}>
