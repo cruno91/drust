@@ -3,15 +3,16 @@
   import { router } from '@inertiajs/svelte';
   import { untrack } from 'svelte';
   import TypeForm from '../lib/TypeForm.svelte';
-  import type { ContentType, Errors, Vocabulary } from '../lib/types';
+  import type { ContentType, Errors, ImageStyle, Vocabulary } from '../lib/types';
 
   interface Props {
     type: ContentType;
     fieldTypes: { id: string; label: string }[];
     vocabularies: Vocabulary[];
+    imageStyles: ImageStyle[];
     errors: Errors;
   }
-  let { type, fieldTypes, vocabularies, errors }: Props = $props();
+  let { type, fieldTypes, vocabularies, imageStyles, errors }: Props = $props();
 
   // Kept as it was when the form opened, so that the server can tell whether
   // someone else has changed it since.
@@ -25,4 +26,4 @@
 <Title text={`Edit ${type.label}`} />
 
 <h1>Edit {type.label.toLowerCase()}</h1>
-<TypeForm type={original} {fieldTypes} {vocabularies} {errors} onsave={save} />
+<TypeForm type={original} {fieldTypes} {vocabularies} {imageStyles} {errors} onsave={save} />

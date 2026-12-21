@@ -1,17 +1,18 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import Field from './Field.svelte';
-  import type { ContentType, Errors, Vocabulary } from './types';
+  import type { ContentType, Errors, ImageStyle, Vocabulary } from './types';
 
   interface Props {
     /** The content type to edit, or nothing to create one. */
     type?: ContentType;
     fieldTypes: { id: string; label: string }[];
     vocabularies: Vocabulary[];
+    imageStyles?: ImageStyle[];
     errors: Errors;
     onsave: (type: ContentType) => void;
   }
-  let { type, fieldTypes, vocabularies, errors, onsave }: Props = $props();
+  let { type, fieldTypes, vocabularies, imageStyles = [], errors, onsave }: Props = $props();
 
   // `saved` fields hold content, so their ID and type cannot change.
   let form = $state(
@@ -31,6 +32,7 @@
       required: false,
       multiple: false,
       vocabulary: null,
+      image_style: null,
       saved: false,
     });
   }
@@ -77,6 +79,16 @@
         <Field label="Vocabulary" error={errors[`fields.${index}.vocabulary`]}>
           <select disabled={field.saved} bind:value={field.vocabulary}>
             {#each vocabularies as option (option.id)}
+              <option value={option.id}>{option.label}</option>
+            {/each}
+          </select>
+        </Field>
+      {/if}
+      {#if field.field_type === 'media'}
+        <Field label="Image style" error={errors[`fields.${index}.image_style`]}>
+          <select bind:value={field.image_style}>
+            <option value={null}>Several sizes, chosen by the browser</option>
+            {#each imageStyles as option (option.id)}
               <option value={option.id}>{option.label}</option>
             {/each}
           </select>

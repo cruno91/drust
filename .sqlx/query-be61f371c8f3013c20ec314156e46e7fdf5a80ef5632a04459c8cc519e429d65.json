@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT substr(name, 13) AS \"id!\" FROM config WHERE starts_with(name, 'image_style.')",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "be61f371c8f3013c20ec314156e46e7fdf5a80ef5632a04459c8cc519e429d65"
+}

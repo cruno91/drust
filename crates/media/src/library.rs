@@ -4,13 +4,15 @@ use object_store::{ObjectStore, ObjectStoreExt, path::Path};
 use rustpal_auth::UserId;
 use rustpal_cache::invalidate;
 use rustpal_core::{EntityId, FieldValue};
-use rustpal_entity::{Error as EntityError, Fields, LANGCODE, create_entity, update_entity};
+use rustpal_entity::{
+    Error as EntityError, Fields, LANGCODE, config, create_entity, update_entity,
+};
 use sqlx::{PgPool, types::Json};
 use tokio::{sync::Semaphore, task::spawn_blocking};
 
 use crate::{
-    Media, MediaFile,
-    image::{is_supported, make_copies},
+    IMAGE_STYLE_PREFIX, ImageStyle, Media, MediaFile,
+    image::{is_supported, make_copies, make_styled},
 };
 
 /// Number of results on a page of the library.
@@ -19,6 +21,7 @@ pub const PAGE_SIZE: i64 = 24;
 /// Resizing takes a lot of memory, so only this many images wait at a time.
 const RESIZING_AT_ONCE: usize = 2;
 
+const STYLES: &str = "styles";
 const ALT: &str = "alt";
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -160,7 +163,7 @@ impl MediaLibrary {
         let ids: Vec<_> = ids.iter().map(|id| id.0).collect();
         let rows = sqlx::query!(
             r#"SELECT entity.id, owner_id, title, fields AS "fields: Json<Fields>",
-                key, extension, bytes, width, height
+                key, extension, bytes, width, height, focal_x, focal_y
             FROM entity
             JOIN revision_translation ON revision_id = current_revision AND langcode = $1
             JOIN media_file ON entity_id = entity.id
@@ -186,6 +189,7 @@ impl MediaLibrary {
                 _ => MediaFile::Document,
             },
             bytes: row.bytes,
+            focal_point: (row.focal_x, row.focal_y),
             key: row.key,
             extension: row.extension,
         });
@@ -248,12 +252,159 @@ impl MediaLibrary {
         if matches!(media.file, MediaFile::Image { .. }) {
             paths.push(original_path(&media.key));
         }
+        if matches!(media.file, MediaFile::Image { .. }) {
+            match self.styled_files(&media.key).await {
+                Ok(styled) => paths.extend(styled),
+                Err(error) => tracing::warn!(%error, "could not list styled files"),
+            }
+        }
         for path in paths {
             if let Err(error) = self.files.delete(&path).await {
                 tracing::warn!(%error, %path, "could not delete a file");
             }
         }
         Ok(())
+    }
+
+    /// Every styled file made from an image.
+    async fn styled_files(&self, key: &str) -> Result<Vec<Path>, object_store::Error> {
+        let prefix = format!("{key}-");
+        let mut found = Vec::new();
+        let styles = self
+            .files
+            .list_with_delimiter(Some(&Path::from(STYLES)))
+            .await?;
+        for style in styles.common_prefixes {
+            let files = self.files.list_with_delimiter(Some(&style)).await?;
+            let named = files.objects.into_iter().map(|file| file.location);
+            found.extend(named.filter(|path| {
+                path.filename()
+                    .is_some_and(|name| name.starts_with(&prefix))
+            }));
+        }
+        Ok(found)
+    }
+
+    /// Moves the focal point of an image. Both are fractions from 0 to 1 of
+    /// the width and height, from the top left.
+    pub async fn set_focal_point(&self, media: &Media, x: f32, y: f32) -> Result<()> {
+        let valid = |value: f32| (0.0..=1.0).contains(&value);
+        if !matches!(media.file, MediaFile::Image { .. }) || !valid(x) || !valid(y) {
+            return Err(EntityError::invalid("focal_point", "Choose a point on the image.").into());
+        }
+        let mut tx = self.db.begin().await?;
+        sqlx::query!(
+            "UPDATE media_file SET focal_x = $2, focal_y = $3 WHERE entity_id = $1",
+            media.id.0,
+            x,
+            y
+        )
+        .execute(&mut *tx)
+        .await?;
+        invalidate(&mut tx, &[media.cache_tag()]).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// All image styles, by ID.
+    pub async fn styles(&self) -> Result<Vec<ImageStyle>> {
+        Ok(config::list(&self.db, IMAGE_STYLE_PREFIX).await?)
+    }
+
+    pub async fn style(&self, id: &str) -> Result<Option<ImageStyle>> {
+        Ok(config::get(&self.db, &format!("{IMAGE_STYLE_PREFIX}{id}")).await?)
+    }
+
+    pub async fn create_style(&self, style: &ImageStyle) -> Result<()> {
+        style.check()?;
+        let mut tx = self.db.begin().await?;
+        config::create(&mut tx, &format!("{IMAGE_STYLE_PREFIX}{}", style.id), style).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Changes a style. `original` is the version that was edited. Images in
+    /// the style get new links, so pages that show them are rebuilt.
+    pub async fn update_style(&self, original: &ImageStyle, changed: &ImageStyle) -> Result<()> {
+        changed.check()?;
+        if changed.id != original.id {
+            return Err(EntityError::invalid("id", "The ID cannot be changed.").into());
+        }
+        let mut tx = self.db.begin().await?;
+        config::update(
+            &mut tx,
+            &format!("{IMAGE_STYLE_PREFIX}{}", original.id),
+            original,
+            changed,
+        )
+        .await?;
+        invalidate(&mut tx, &[changed.cache_tag()]).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Deletes a style. Callers make sure that nothing uses it.
+    pub async fn delete_style(&self, style: &ImageStyle) -> Result<()> {
+        let mut tx = self.db.begin().await?;
+        config::delete(&mut tx, &format!("{IMAGE_STYLE_PREFIX}{}", style.id)).await?;
+        invalidate(&mut tx, &[style.cache_tag()]).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Opens an image in a style by the name in its link. Only the current
+    /// version of an existing image in an existing style can be opened, so
+    /// nobody can make the site generate files that nothing links to. The file
+    /// is made the first time it is asked for.
+    pub async fn open_styled(&self, style: &str, name: &str) -> Result<OpenFile> {
+        let not_found = || Error::from(EntityError::NotFound);
+        let is_safe = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '.');
+        let (stem, extension) = name.rsplit_once('.').ok_or_else(not_found)?;
+        let (key, version) = stem.rsplit_once('-').ok_or_else(not_found)?;
+        let content_type = match extension {
+            "jpg" => "image/jpeg",
+            "png" => "image/png",
+            _ => return Err(not_found()),
+        };
+        if !name.chars().all(is_safe) {
+            return Err(not_found());
+        }
+        let id = sqlx::query_scalar!("SELECT entity_id FROM media_file WHERE key = $1", key)
+            .fetch_optional(&self.db)
+            .await?
+            .ok_or_else(not_found)?;
+        let media = self.get(EntityId(id)).await?;
+        let style = self.style(style).await?.ok_or_else(not_found)?;
+        let current = media.style_name(&style) == name && media.style_version(&style) == version;
+        if !current || media.extension != extension {
+            return Err(not_found());
+        }
+
+        let path = Path::from(format!("{STYLES}/{}/{name}", style.id));
+        let contents = match self.files.get(&path).await {
+            Err(object_store::Error::NotFound { .. }) => {
+                let original = self.files.get(&original_path(&media.key)).await?;
+                let original = original.bytes().await?;
+                let focal = media.focal_point;
+                let png = extension == "png";
+                let made = {
+                    let _permit = self.resizing.acquire().await;
+                    spawn_blocking(move || make_styled(&original, &style, focal, png)).await?
+                };
+                let made = made.map_err(|error| {
+                    tracing::warn!(%error, "could not make a styled image");
+                    EntityError::NotFound
+                })?;
+                self.files.put(&path, made.into()).await?;
+                self.files.get(&path).await?
+            }
+            result => result?,
+        };
+        Ok(OpenFile {
+            contents,
+            content_type,
+            inline: true,
+        })
     }
 
     /// Content that uses the media now, or will once a waiting draft is

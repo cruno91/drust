@@ -9,7 +9,7 @@
     <img
       class="preview"
       src={item.url}
-      srcset={item.srcset}
+      srcset={item.srcset || undefined}
       sizes="(max-width: 42rem) 100vw, 42rem"
       alt={item.alt}
       width={item.width}

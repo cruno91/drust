@@ -18,6 +18,7 @@
       {#if !blocks}<Link href="/" class="brand">View site</Link>{/if}
       <Link href="/admin/content">Content</Link>
       {#if user.canBrowseMedia}<Link href="/admin/media">Media</Link>{/if}
+      {#if user.canManageImageStyles}<Link href="/admin/media/styles">Image styles</Link>{/if}
       {#if user.canManageTypes}<Link href="/admin/types">Content types</Link>{/if}
       {#if user.canManageTerms}<Link href="/admin/taxonomy">Taxonomy</Link>{/if}
       {#if user.canManageViews}<Link href="/admin/views">Views</Link>{/if}

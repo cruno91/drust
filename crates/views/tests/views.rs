@@ -16,6 +16,7 @@ fn event() -> ContentType {
         required: false,
         multiple: true,
         vocabulary: vocabulary.map(Into::into),
+        image_style: None,
     };
     ContentType {
         moderated: false,

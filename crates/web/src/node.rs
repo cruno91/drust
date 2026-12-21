@@ -12,7 +12,7 @@ use rustpal_entity::{
     References, Revision, State as ContentState, Term, referenced_ids,
 };
 use rustpal_layout::LinkTarget;
-use rustpal_media::Media;
+use rustpal_media::{ImageStyle, Media};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -125,6 +125,11 @@ async fn field_props(
 ) -> Result<(Vec<Value>, Vec<String>)> {
     let References { terms, media } = app.content.fit(content_type, &mut node.fields).await?;
     let media = app.media.by_ids(&media).await?;
+    let styles = app.media.styles().await?;
+    let style_of = |field: &rustpal_entity::FieldDefinition| {
+        let id = field.image_style.as_deref()?;
+        styles.iter().find(|style| style.id == id)
+    };
     let fields = content_type
         .fields
         .iter()
@@ -142,7 +147,7 @@ async fn field_props(
             let files: Vec<_> = values
                 .iter()
                 .filter_map(|value| media.iter().find(|item| *value == FieldValue::Ref(item.id)))
-                .map(media::props)
+                .map(|item| media::props_in(item, style_of(field)))
                 .collect();
             let values: Vec<_> = values
                 .iter()
@@ -163,10 +168,21 @@ async fn field_props(
             }))
         })
         .collect();
+    let used: Vec<_> = content_type
+        .fields
+        .iter()
+        .filter_map(|field| field.image_style.as_deref())
+        .collect();
     let tags = terms
         .iter()
         .map(Term::cache_tag)
-        .chain(media.iter().map(Media::cache_tag));
+        .chain(media.iter().map(Media::cache_tag))
+        .chain(
+            styles
+                .iter()
+                .filter(|style| used.contains(&style.id.as_str()))
+                .map(ImageStyle::cache_tag),
+        );
     Ok((fields, tags.collect()))
 }
 

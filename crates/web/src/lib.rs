@@ -146,6 +146,16 @@ impl App {
                     .post(media::upload)
                     .layer(DefaultBodyLimit::max(media::MAX_UPLOAD)),
             )
+            .route(
+                "/admin/media/styles",
+                get(media::styles).post(media::create_style),
+            )
+            .route("/admin/media/styles/{id}", post(media::update_style))
+            .route("/admin/media/styles/{id}/delete", post(media::delete_style))
+            .route(
+                "/admin/media/{id}/focal-point",
+                post(media::set_focal_point),
+            )
             .route("/admin/media/{id}", get(media::show).post(media::update))
             .route("/admin/media/{id}/delete", post(media::delete))
             .route("/admin/content-search", get(layout::search_content))
@@ -177,6 +187,7 @@ impl App {
             .layer(from_fn_with_state(self.clone(), middleware::guard))
             .nest_service(rustpal_api::BASE_PATH, api)
             .route("/files/{name}", get(media::file))
+            .route("/files/styles/{style}/{name}", get(media::styled_file))
             .nest_service("/assets", ServeDir::new(dist.join("assets")))
             .layer(TraceLayer::new_for_http())
             .with_state(self)

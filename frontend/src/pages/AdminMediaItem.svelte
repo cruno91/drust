@@ -13,14 +13,39 @@
     inBlocks: boolean;
     canEdit: boolean;
     canDelete: boolean;
+    /** The image in the thumbnail style, if that style exists. */
+    preview: string | null;
   }
-  let { item, usedBy, uses, inBlocks, canEdit, canDelete }: Props = $props();
+  let { item, usedBy, uses, inBlocks, canEdit, canDelete, preview }: Props = $props();
   const form = useForm(untrack(() => ({ name: item.name, alt: item.alt ?? '' })));
+  // Percentages, for people who cannot point at the image.
+  const focal = useForm(
+    untrack(() => ({
+      x: Math.round((item.focalPoint?.[0] ?? 0.5) * 100),
+      y: Math.round((item.focalPoint?.[1] ?? 0.5) * 100),
+    })),
+  );
+  const marker = $derived(`left: ${focal.x}%; top: ${focal.y}%`);
   const places = $derived(uses === 1 ? '1 place' : `${uses} places`);
 
   function save(event: SubmitEvent) {
     event.preventDefault();
     form.post(`/admin/media/${item.id}`);
+  }
+
+  function point(event: MouseEvent) {
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    if (!box.width || !box.height) return;
+    const percent = (value: number) => Math.min(100, Math.max(0, Math.round(value)));
+    focal.x = percent(((event.clientX - box.left) / box.width) * 100);
+    focal.y = percent(((event.clientY - box.top) / box.height) * 100);
+  }
+
+  function saveFocalPoint(event: SubmitEvent) {
+    event.preventDefault();
+    focal
+      .transform((data) => ({ x: data.x / 100, y: data.y / 100 }))
+      .post(`/admin/media/${item.id}/focal-point`);
   }
 
   function remove() {
@@ -35,8 +60,31 @@
 
 <p><Link href="/admin/media">Media</Link></p>
 <h1>{item.name}</h1>
-{#if item.thumbnail}
+{#if item.thumbnail && !canEdit}
   <img class="preview" src={item.thumbnail} alt={item.alt} />
+{/if}
+{#if item.focalPoint && canEdit}
+  <h2>Focal point</h2>
+  <p class="muted">Click the most important part of the image. Crops keep it in view.</p>
+  <button type="button" class="focal" onclick={point} aria-label="Choose the focal point">
+    <img src={item.url} alt={item.alt} width={item.width} height={item.height} />
+    <span class="marker" style={marker}></span>
+  </button>
+  <form onsubmit={saveFocalPoint}>
+    <div class="row">
+      <Field label="Left, in percent" error={(focal.errors as Record<string, string>).focal_point}>
+        <input type="number" min="0" max="100" bind:value={focal.x} />
+      </Field>
+      <Field label="Top, in percent">
+        <input type="number" min="0" max="100" bind:value={focal.y} />
+      </Field>
+    </div>
+    <button disabled={focal.processing}>Save focal point</button>
+  </form>
+  {#if preview}
+    <h2>Thumbnail</h2>
+    <img src={preview} alt="" />
+  {/if}
 {/if}
 <p><a href={item.url} target="_blank" rel="noopener">Open the file</a></p>
 {#if canEdit}

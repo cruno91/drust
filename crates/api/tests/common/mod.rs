@@ -41,6 +41,7 @@ impl Site {
             required: false,
             multiple,
             vocabulary: (field_type == "term").then(|| "tags".into()),
+            image_style: None,
         };
         let article = ContentType {
             id: "article".into(),

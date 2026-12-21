@@ -23,6 +23,7 @@ fn article() -> ContentType {
             required: false,
             multiple: true,
             vocabulary: Some("tags".into()),
+            image_style: None,
         }],
     }
 }
