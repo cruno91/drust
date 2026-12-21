@@ -29,6 +29,58 @@ pub struct View {
     pub filters: Vec<Filter>,
     pub sort: Sort,
     pub page_size: u32,
+    /// How the results are shown. Views saved before displays existed show
+    /// teasers.
+    #[serde(default)]
+    pub display: Display,
+    /// Starts a new heading whenever this changes from one result to the
+    /// next. Sort by the same thing to get one heading for each value.
+    #[serde(default)]
+    pub group_by: Option<Column>,
+}
+
+/// How the results are shown.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Display {
+    #[default]
+    Teasers,
+    List {
+        columns: Vec<Column>,
+    },
+    Table {
+        columns: Vec<Column>,
+    },
+}
+
+impl Display {
+    /// What to show for each result. Teasers have none.
+    pub fn columns(&self) -> &[Column] {
+        match self {
+            Self::Teasers => &[],
+            Self::List { columns } | Self::Table { columns } => columns,
+        }
+    }
+}
+
+/// One thing to show about each result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Column {
+    Title,
+    Created,
+    Updated,
+    /// The content type.
+    Type,
+    Field {
+        name: String,
+    },
+    /// A field of the content that a content reference field refers to. The
+    /// field can also be `title`.
+    Referenced {
+        via: String,
+        field: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -104,6 +156,8 @@ impl View {
                 descending: true,
             },
             page_size: 20,
+            display: Display::Teasers,
+            group_by: None,
         }
     }
 
@@ -121,6 +175,48 @@ impl View {
             tags,
             ..CacheMetadata::default()
         })
+    }
+
+    /// The words at the top of each column.
+    pub fn headings(&self, types: &[ContentType]) -> Vec<String> {
+        let own = types
+            .iter()
+            .find(|kind| Some(&kind.id) == self.content_type.as_ref());
+        let label = |fields: &[FieldDefinition], name: &str| {
+            fields
+                .iter()
+                .find(|field| field.name == name)
+                .map_or(name.to_owned(), |field| field.label.clone())
+        };
+        let own_fields = own.map(|kind| kind.fields.as_slice()).unwrap_or_default();
+        let heading = |column: &Column| match column {
+            Column::Title => "Title".to_owned(),
+            Column::Created => "Created".to_owned(),
+            Column::Updated => "Updated".to_owned(),
+            Column::Type => "Type".to_owned(),
+            Column::Field { name } => label(own_fields, name),
+            Column::Referenced { via, field } => {
+                // Only the types that the reference allows, as in `column_error`.
+                let reference = own_fields.iter().find(|candidate| candidate.name == *via);
+                let target = types
+                    .iter()
+                    .filter(|kind| {
+                        reference.is_none_or(|reference| {
+                            reference.content_types.is_empty()
+                                || reference.content_types.contains(&kind.id)
+                        })
+                    })
+                    .flat_map(|kind| &kind.fields)
+                    .find(|candidate| candidate.name == *field);
+                let field = if field == "title" {
+                    "Title".to_owned()
+                } else {
+                    target.map_or(field.clone(), |target| target.label.clone())
+                };
+                format!("{}: {field}", label(own_fields, via))
+            }
+        };
+        self.display.columns().iter().map(heading).collect()
     }
 
     /// The terms it filters by.
@@ -197,6 +293,20 @@ impl View {
         if !(1..=100).contains(&self.page_size) {
             errors.insert("page_size".into(), "Enter a number from 1 to 100.".into());
         }
+        for (index, column) in self.display.columns().iter().enumerate() {
+            if let Some(error) = column_error(column, content_type, known.types) {
+                errors.insert(format!("columns.{index}"), error);
+            }
+        }
+        if let Some(column) = &self.group_by {
+            let error = match self.display {
+                Display::Teasers => Some("Show a list or a table to group the results.".to_owned()),
+                _ => column_error(column, content_type, known.types),
+            };
+            if let Some(error) = error {
+                errors.insert("group_by".into(), error);
+            }
+        }
         errors
     }
 
@@ -260,4 +370,51 @@ fn field_error(
         .iter()
         .any(|field| field.name == name && field_types.contains(&field.field_type.as_str()));
     (!usable).then_some("Choose a field of the content type.")
+}
+
+const CHOOSE_FIELD: &str = "Choose a field of the content type.";
+
+/// What is wrong with a column, if anything.
+fn column_error(
+    column: &Column,
+    content_type: Option<&ContentType>,
+    types: &[ContentType],
+) -> Option<String> {
+    let fields = content_type.map(|kind| kind.fields.as_slice());
+    let find = |fields: &'_ [FieldDefinition], name: &str| {
+        fields.iter().find(|field| field.name == name).cloned()
+    };
+    match column {
+        Column::Title | Column::Created | Column::Updated | Column::Type => None,
+        Column::Field { name } => match fields.and_then(|fields| find(fields, name)) {
+            Some(_) => None,
+            None => Some(CHOOSE_FIELD.to_owned()),
+        },
+        Column::Referenced { via, field } => {
+            let reference = fields
+                .and_then(|fields| find(fields, via))
+                .filter(|reference| reference.field_type == "content");
+            let Some(reference) = reference else {
+                return Some("Choose a content reference field of the content type.".to_owned());
+            };
+            if field == "title" {
+                return None;
+            }
+            let allowed = |kind: &&ContentType| {
+                reference.content_types.is_empty() || reference.content_types.contains(&kind.id)
+            };
+            let target = types
+                .iter()
+                .filter(allowed)
+                .find_map(|kind| find(&kind.fields, field));
+            match target {
+                None => Some("Choose a field of the referenced content.".to_owned()),
+                // Only one step is followed.
+                Some(target) if target.field_type == "content" => {
+                    Some("Choose a field that is not a content reference.".to_owned())
+                }
+                Some(_) => None,
+            }
+        }
+    }
 }

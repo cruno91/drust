@@ -17,6 +17,75 @@ export interface View {
   filters: Filter[];
   sort: { by: 'created' | 'title' | { field: string }; descending: boolean };
   page_size: number;
+  display?: Display;
+  group_by?: Column | null;
+}
+
+export type Display =
+  | { type: 'teasers' }
+  | { type: 'list'; columns: Column[] }
+  | { type: 'table'; columns: Column[] };
+
+export type Column =
+  | { kind: 'title' | 'created' | 'updated' | 'type' }
+  | { kind: 'field'; name: string }
+  | { kind: 'referenced'; via: string; field: string };
+
+/** What a column shows for one result. */
+export type Cell =
+  | { kind: 'text'; text: string }
+  | { kind: 'link' | 'url'; text: string; url: string }
+  | { kind: 'image'; src: string; alt: string }
+  | { kind: 'date' | 'date_time'; value: string }
+  | { kind: 'list'; cells: Cell[] }
+  | { kind: 'empty' };
+
+export interface Row {
+  node: number;
+  cells: Cell[];
+  group: Cell | null;
+}
+
+/** A column as it is being edited: what it shows, and for content that is referenced, which field. */
+export interface ColumnRow {
+  key: string;
+  target: string;
+}
+
+export const toColumnRow = (column: Column): ColumnRow => {
+  switch (column.kind) {
+    case 'field':
+      return { key: `field:${column.name}`, target: '' };
+    case 'referenced':
+      return { key: `via:${column.via}`, target: column.field };
+    default:
+      return { key: column.kind, target: '' };
+  }
+};
+
+export function toColumn({ key, target }: ColumnRow): Column {
+  if (key.startsWith('field:')) return { kind: 'field', name: key.slice('field:'.length) };
+  if (key.startsWith('via:')) {
+    return { kind: 'referenced', via: key.slice('via:'.length), field: target };
+  }
+  return { kind: key as 'title' | 'created' | 'updated' | 'type' };
+}
+
+/** The fields of the content that a reference field may refer to, and its title. */
+export function targetFields(type: ContentType | undefined, via: string, types: ContentType[]) {
+  const reference = type?.fields.find(({ name }) => name === via);
+  const allowed = types.filter(
+    ({ id }) => !reference?.content_types?.length || reference.content_types.includes(id),
+  );
+  const fields = new Map<string, string>();
+  for (const { fields: own } of allowed) {
+    for (const { name, label, field_type } of own) {
+      if (field_type !== 'content' && !fields.has(name)) fields.set(name, label);
+    }
+  }
+  return [{ name: 'title', label: 'Title' }].concat(
+    [...fields].map(([name, label]) => ({ name, label })),
+  );
 }
 
 type Input = string | number | boolean | null;

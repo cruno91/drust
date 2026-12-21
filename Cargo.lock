@@ -2115,14 +2115,18 @@ dependencies = [
 name = "rustpal-views"
 version = "0.1.0"
 dependencies = [
+ "image",
+ "object_store",
  "rustpal-auth",
  "rustpal-cache",
  "rustpal-core",
  "rustpal-db",
  "rustpal-entity",
+ "rustpal-media",
  "serde",
  "serde_json",
  "sqlx",
+ "time",
 ]
 
 [[package]]

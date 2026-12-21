@@ -4,7 +4,19 @@
   import { untrack } from 'svelte';
   import Field from '../lib/Field.svelte';
   import type { ContentType, Errors, NodeSummary } from '../lib/types';
-  import { filterKinds, isComplete, toRow, type FilterRow, type View } from '../lib/views';
+  import Rows from '../lib/Rows.svelte';
+  import {
+    filterKinds,
+    isComplete,
+    targetFields,
+    toColumn,
+    toColumnRow,
+    toRow,
+    type ColumnRow,
+    type FilterRow,
+    type Row,
+    type View,
+  } from '../lib/views';
 
   interface Props {
     view: View | null;
@@ -28,7 +40,11 @@
     page_size: original?.page_size ?? 10,
     descending: original?.sort.descending ?? true,
     sortBy: typeof by === 'string' ? by : `field:${by.field}`,
+    display: original?.display?.type ?? 'teasers',
+    groupBy: original?.group_by ? toColumnRow(original.group_by).key : '',
   });
+  const savedColumns = original?.display && 'columns' in original.display ? original.display.columns : [];
+  let columns = $state<ColumnRow[]>(savedColumns.map(toColumnRow));
   let rows = $state<FilterRow[]>((original?.filters ?? []).map(toRow));
   let checked = $state(false);
 
@@ -39,7 +55,31 @@
       ['text', 'integer', 'boolean', 'date', 'date_time', 'decimal', 'list'].includes(field_type),
     ),
   );
-  const complete = $derived(rows.every(isComplete));
+  const complete = $derived(
+    rows.every(isComplete) &&
+      columns.every(({ key, target }) => !key.startsWith('via:') || target !== ''),
+  );
+  /** What a column can show. */
+  const shown = $derived([
+    { key: 'title', label: 'Title' },
+    { key: 'created', label: 'Date created' },
+    { key: 'updated', label: 'Date updated' },
+    { key: 'type', label: 'Content type' },
+    ...(type?.fields ?? []).map(({ name, label }) => ({ key: `field:${name}`, label })),
+  ]);
+  const references = $derived((type?.fields ?? []).filter(({ field_type }) => field_type === 'content'));
+  const groupable = $derived(shown.filter(({ key }) => key !== 'title'));
+  const display = $derived.by(() => {
+    const list = columns.map(toColumn);
+    if (form.display === 'list') return { type: 'list' as const, columns: list };
+    if (form.display === 'table') return { type: 'table' as const, columns: list };
+    return { type: 'teasers' as const };
+  });
+
+  function moveColumn(index: number, by: number) {
+    const [moved] = columns.splice(index, 1);
+    columns.splice(index + by, 0, moved);
+  }
   const result = $derived<View>({
     id: form.id,
     label: form.label,
@@ -47,6 +87,8 @@
     permission: form.permission,
     content_type: form.content_type,
     page_size: form.page_size,
+    display,
+    group_by: form.display !== 'teasers' && form.groupBy ? toColumn({ key: form.groupBy, target: '' }) : null,
     sort: {
       by: form.sortBy.startsWith('field:')
         ? { field: form.sortBy.slice('field:'.length) }
@@ -63,11 +105,13 @@
   function changeType() {
     rows = rows.filter((row) => kinds.some(({ id }) => id === row.kind));
     if (form.sortBy.startsWith('field:')) form.sortBy = 'created';
+    columns = columns.filter(({ key }) => !key.startsWith('field:') && !key.startsWith('via:'));
+    if (form.groupBy.startsWith('field:')) form.groupBy = '';
   }
 
   const inputOf = (row: FilterRow) => kinds.find(({ id }) => id === row.kind)?.input;
 
-  let preview = $state<{ nodes: NodeSummary[]; total: number }>();
+  let preview = $state<{ nodes: NodeSummary[]; rows: Row[]; headings: string[]; total: number }>();
   $effect(() => {
     const body = JSON.stringify(result);
     if (!complete) {
@@ -201,6 +245,64 @@
   <label class="check">
     <input type="checkbox" bind:checked={form.descending} /> Newest, last or largest first
   </label>
+  <Field label="Show results as" error={errors.display}>
+    <select bind:value={form.display}>
+      <option value="teasers">Titles and dates</option>
+      <option value="list">A list of chosen fields</option>
+      <option value="table">A table</option>
+    </select>
+  </Field>
+  {#if form.display !== 'teasers'}
+    <fieldset class="card">
+      <legend>Columns</legend>
+      {#each columns as column, index (column)}
+        {@const error = errors[`columns.${index}`]}
+        <div class="filter">
+          <select
+            aria-label={`Column ${index + 1}`}
+            bind:value={column.key}
+            onchange={() => (column.target = '')}
+          >
+            {#each shown as option (option.key)}<option value={option.key}>{option.label}</option>{/each}
+            {#each references as reference (reference.name)}
+              <option value={`via:${reference.name}`}>{reference.label}: referenced content</option>
+            {/each}
+          </select>
+          {#if column.key.startsWith('via:')}
+            <select aria-label={`Field of column ${index + 1}`} bind:value={column.target}>
+              <option value="" disabled>Choose a field</option>
+              {#each targetFields(type, column.key.slice('via:'.length), types) as target (target.name)}
+                <option value={target.name}>{target.label}</option>
+              {/each}
+            </select>
+          {/if}
+          <button type="button" class="plain" disabled={index === 0} onclick={() => moveColumn(index, -1)}>
+            Move up
+          </button>
+          <button
+            type="button"
+            class="plain"
+            disabled={index === columns.length - 1}
+            onclick={() => moveColumn(index, 1)}
+          >
+            Move down
+          </button>
+          <button type="button" class="plain" onclick={() => columns.splice(index, 1)}>Remove</button>
+        </div>
+        {#if error}<span class="error" role="alert">{error}</span>{/if}
+      {/each}
+      <button type="button" class="secondary" onclick={() => columns.push({ key: 'title', target: '' })}>
+        Add column
+      </button>
+    </fieldset>
+    <Field label="Group results by" error={errors.group_by}>
+      <select bind:value={form.groupBy}>
+        <option value="">Do not group</option>
+        {#each groupable as option (option.key)}<option value={option.key}>{option.label}</option>{/each}
+      </select>
+      <span class="muted">Sort by the same thing to get one heading for each value. Dates with a time are grouped by their day in UTC.</span>
+    </Field>
+  {/if}
   <Field label="Results per page" error={errors.page_size}>
     <input type="number" min="1" max="100" required bind:value={form.page_size} />
   </Field>
@@ -214,9 +316,18 @@
   <h2>Preview</h2>
   {#if preview}
     <p class="muted">{preview.total === 1 ? '1 result' : `${preview.total} results`}</p>
-    <ul>
-      {#each preview.nodes as node (node.id)}<li>{node.title}</li>{/each}
-    </ul>
+    {#if display.type === 'teasers'}
+      <ul>
+        {#each preview.nodes as node (node.id)}<li>{node.title}</li>{/each}
+      </ul>
+    {:else}
+      <Rows
+        display={display.type}
+        headings={preview.headings}
+        rows={preview.rows}
+        grouped={!!result.group_by}
+      />
+    {/if}
   {:else}
     <p class="muted">Finish the filters to see results.</p>
   {/if}
