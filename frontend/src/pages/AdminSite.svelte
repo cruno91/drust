@@ -24,6 +24,12 @@
   let saved = $state(false);
   let missing = $state(false);
 
+  // A stored theme that is no longer in the frontend still shows as chosen.
+  function themeChoices(current: string) {
+    if (themes.some(({ id }) => id === current)) return themes;
+    return [...themes, { id: current, label: `Unknown theme (${current}), using the default look` }];
+  }
+
   function save(event: SubmitEvent) {
     event.preventDefault();
     saved = false;
@@ -48,12 +54,12 @@
   </Field>
   <Field label="Theme for the site" error={errors.theme}>
     <select bind:value={form.theme}>
-      {#each themes as { id, label }}<option value={id}>{label}</option>{/each}
+      {#each themeChoices(form.theme) as { id, label }}<option value={id}>{label}</option>{/each}
     </select>
   </Field>
   <Field label="Theme for administration pages" error={errors.admin_theme}>
     <select bind:value={form.admin_theme}>
-      {#each themes as { id, label }}<option value={id}>{label}</option>{/each}
+      {#each themeChoices(form.admin_theme) as { id, label }}<option value={id}>{label}</option>{/each}
     </select>
   </Field>
   <label class="check">

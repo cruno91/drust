@@ -3577,3 +3577,62 @@ async fn what_a_module_adds_appears_on_the_site(db: PgPool) {
         ["Content", "Weather"]
     );
 }
+
+fn check_message(status: &Value, title: &str) -> (String, String) {
+    let check = status["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["title"] == title)
+        .unwrap();
+    (
+        check["severity"].as_str().unwrap().to_owned(),
+        check["message"].as_str().unwrap().to_owned(),
+    )
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn the_status_page_shows_the_cookie_setting_in_use(db: PgPool) {
+    setup(&db, "admin", PASSWORD).await.unwrap();
+    for (secure, severity) in [(false, "warning"), (true, "fine")] {
+        let app = App::new(
+            db.clone(),
+            Arc::new(InMemory::new()),
+            Assets::default(),
+            secure,
+        )
+        .unwrap();
+        let visitor = Client {
+            router: router(app),
+            cookie: None,
+        };
+        let login = json!({ "name": "admin", "password": PASSWORD });
+        let cookie = visitor.post("/user/login", login).await.cookie.unwrap();
+        let admin = Client {
+            router: visitor.router.clone(),
+            cookie: cookie.split(';').next().map(str::to_owned),
+        };
+        let status = admin.get("/admin/reports/status").await.props();
+        assert_eq!(check_message(&status, "Secure cookies").0, severity);
+    }
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_module_cannot_reuse_the_id_of_another(db: PgPool) {
+    struct Imposter(&'static str);
+    impl rustpal_extend::Module for Imposter {
+        fn id(&self) -> &str {
+            self.0
+        }
+        fn label(&self) -> &str {
+            "Imposter"
+        }
+    }
+    for id in ["web", "entity"] {
+        let added: Vec<Arc<dyn rustpal_extend::Module>> = vec![Arc::new(Imposter(id))];
+        let error = rustpal_web::modules_with(&db, Arc::new(InMemory::new()), added)
+            .err()
+            .unwrap();
+        assert!(error.to_string().contains(id), "{error}");
+    }
+}

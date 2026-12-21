@@ -95,7 +95,7 @@ impl App {
         ));
         let views = Views::new(db.clone(), content.clone());
         let media = MediaLibrary::new(db.clone(), files.clone());
-        Ok(Self {
+        let mut app = Self {
             layout: Layout::with_block_types(
                 db.clone(),
                 content.clone(),
@@ -116,7 +116,10 @@ impl App {
             behind_proxy: false,
             mailer: Mailer::log("rustpal@localhost"),
             site_url: "http://localhost".to_owned(),
-        })
+        };
+        // The checks must describe the settings that are in use.
+        app.update_web_module();
+        Ok(app)
     }
 
     /// Trusts the proxy in front of the site to say where visitors are. Without

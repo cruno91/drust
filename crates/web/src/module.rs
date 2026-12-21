@@ -25,8 +25,7 @@ pub fn modules_with(
     files: Arc<dyn ObjectStore>,
     added: Vec<Arc<dyn Module>>,
 ) -> Result<Modules> {
-    let modules = Modules::new(built_in_modules(db).into_iter().chain(added))?;
-    Ok(modules.with(Arc::new(WebModule {
+    let web: Arc<dyn Module> = Arc::new(WebModule {
         db: db.clone(),
         files,
         renderer: None,
@@ -34,7 +33,11 @@ pub fn modules_with(
             secure_cookies: true,
             behind_proxy: false,
         },
-    })))
+    });
+    // Through `new`, so that a module of the site cannot take the place of
+    // another by using its ID.
+    let all = built_in_modules(db).into_iter().chain([web]).chain(added);
+    Ok(Modules::new(all)?)
 }
 
 /// The module that checks how the server runs. It depends on settings that are
