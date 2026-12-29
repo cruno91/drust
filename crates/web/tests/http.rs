@@ -4201,3 +4201,103 @@ async fn a_saved_profile_field_cannot_change_its_type_in_the_settings_form(db: P
     assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(reply.props()["errors"]["fields.0.field_type"].is_string());
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn people_waiting_for_approval_are_listed_on_every_page_and_search(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    for number in 0..55 {
+        let name = format!("person{number:02}");
+        person(&db, &name, &format!("{name}@example.com")).await;
+    }
+    sqlx::query("INSERT INTO users (name, password_hash, signup) VALUES ('zoe', 'x', 'pending')")
+        .execute(&db)
+        .await
+        .unwrap();
+    for url in [
+        "/admin/people",
+        "/admin/people?page=1",
+        "/admin/people?q=person07",
+    ] {
+        let props = admin.get(url).await.props();
+        assert_eq!(props["waiting"][0]["name"], "zoe", "{url}");
+        assert_eq!(props["waitingTotal"], 1);
+    }
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_refused_change_keeps_the_search_and_page_of_the_list(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    person(&db, "ada", "ada@example.com").await;
+    person(&db, "bob", "bob@example.com").await;
+    let ada = user_id(&admin, "ada").await;
+    let refused = admin
+        .post(
+            &format!("/admin/people/{ada}?q=a%20d&page=1"),
+            json!({ "email": "bob@example.com" }),
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(refused.props()["search"], "a d");
+    let done = admin
+        .post(
+            &format!("/admin/people/{ada}?q=a%20d&page=1"),
+            json!({ "active": true }),
+        )
+        .await;
+    assert_eq!(
+        done.location.as_deref(),
+        Some("/admin/people?q=a%20d&page=1")
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn removing_an_answered_profile_field_is_confirmed_and_deletes_the_answers(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    person(&db, "ada", "ada@example.com").await;
+    let with = |fields: Value| json!({ "registration": "admins_only", "fields": fields });
+    let bio = json!([{ "name": "bio", "label": "About you", "field_type": "text" }]);
+    let page = admin.get("/admin/people/settings").await.props();
+    admin
+        .post(
+            "/admin/people/settings",
+            json!({ "original": page["settings"], "changed": with(bio) }),
+        )
+        .await;
+    let ada = visitor.log_in("ada").await;
+    let answer = json!({ "bio": [{ "type": "text", "value": "Hello" }] });
+    ada.post("/user/account/profile", json!({ "fields": answer }))
+        .await;
+
+    let page = admin.get("/admin/people/settings").await.props();
+    assert_eq!(page["answers"]["bio"], 1);
+    let unconfirmed = admin
+        .post(
+            "/admin/people/settings",
+            json!({ "original": page["settings"], "changed": with(json!([])) }),
+        )
+        .await;
+    assert_eq!(unconfirmed.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(unconfirmed.props()["errors"]["form"].is_string());
+
+    let confirmed = admin
+        .post(
+            "/admin/people/settings",
+            json!({ "original": page["settings"], "changed": with(json!([])), "remove": ["bio"] }),
+        )
+        .await;
+    assert_eq!(confirmed.status, StatusCode::SEE_OTHER);
+    // The field comes back with another type, and nothing of the old one is left.
+    let page = admin.get("/admin/people/settings").await.props();
+    let number = json!([{ "name": "bio", "label": "About you", "field_type": "integer" }]);
+    admin
+        .post(
+            "/admin/people/settings",
+            json!({ "original": page["settings"], "changed": with(number) }),
+        )
+        .await;
+    let account = ada.get("/user/account").await.props();
+    assert_eq!(account["profile"]["values"], json!({}));
+}

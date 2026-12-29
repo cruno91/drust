@@ -223,19 +223,13 @@ impl User {
         let users = rows
             .into_iter()
             .map(|row| {
-                Ok(UserSummary {
-                    id: UserId(row.id),
-                    name: row.name,
-                    email: row.email,
-                    active: row.active,
-                    awaiting_approval: row.awaiting_approval,
-                    unverified: row.unverified,
-                    roles: row
-                        .roles
-                        .into_iter()
-                        .map(RoleId::new)
-                        .collect::<Result<_>>()?,
-                })
+                summary_of(
+                    row.id,
+                    row.name,
+                    row.email,
+                    (row.active, row.awaiting_approval, row.unverified),
+                    row.roles,
+                )
             })
             .collect::<Result<_>>()?;
         Ok((users, total))
@@ -253,21 +247,47 @@ impl User {
         .fetch_optional(db)
         .await?;
         row.map(|row| {
-            Ok(UserSummary {
-                id,
-                name: row.name,
-                email: row.email,
-                active: row.active,
-                awaiting_approval: row.awaiting_approval,
-                unverified: row.unverified,
-                roles: row
-                    .roles
-                    .into_iter()
-                    .map(RoleId::new)
-                    .collect::<Result<_>>()?,
-            })
+            summary_of(
+                id.0,
+                row.name,
+                row.email,
+                (row.active, row.awaiting_approval, row.unverified),
+                row.roles,
+            )
         })
         .transpose()
+    }
+
+    /// The people waiting for an administrator to approve them, the longest
+    /// waiting first, and how many there are in all.
+    pub async fn waiting(db: &PgPool, limit: i64) -> Result<(Vec<UserSummary>, i64)> {
+        let total = sqlx::query_scalar!(
+            r#"SELECT count(*) AS "count!" FROM users WHERE signup = 'pending'"#
+        )
+        .fetch_one(db)
+        .await?;
+        let rows = sqlx::query!(
+            r#"SELECT id, name, email, active, true AS "awaiting_approval!",
+                false AS "unverified!",
+                ARRAY(SELECT role_id FROM user_roles WHERE user_id = users.id) AS "roles!"
+            FROM users WHERE signup = 'pending' ORDER BY created_at, id LIMIT $1"#,
+            limit
+        )
+        .fetch_all(db)
+        .await?;
+        let users = rows
+            .into_iter()
+            .map(|row| {
+                summary_of(
+                    row.id,
+                    row.name,
+                    row.email,
+                    (row.active, row.awaiting_approval, row.unverified),
+                    row.roles,
+                )
+            })
+            .collect::<Result<_>>()?;
+        Ok((users, total))
     }
 
     /// Lets people close their own account, once they prove with their
@@ -331,14 +351,24 @@ impl User {
             .fetch_optional(&mut *db)
             .await?
             .flatten();
-        if let Some(email) = email {
-            sqlx::query!(
-                "DELETE FROM jobs WHERE kind = 'send_email' AND lower(payload->>'to') = lower($1)",
-                email
-            )
-            .execute(&mut *db)
-            .await?;
-        }
+        // Also what was sent to an address that the person had not confirmed.
+        let mut addresses: Vec<String> = sqlx::query_scalar!(
+            "SELECT data FROM account_links WHERE user_id = $1 AND purpose = 'email'",
+            id.0
+        )
+        .fetch_all(&mut *db)
+        .await?
+        .into_iter()
+        .flatten()
+        .collect();
+        addresses.extend(email);
+        sqlx::query!(
+            "DELETE FROM jobs WHERE kind = 'send_email'
+            AND lower(payload->>'to') = ANY(SELECT lower(address) FROM unnest($1::text[]) AS address)",
+            &addresses
+        )
+        .execute(&mut *db)
+        .await?;
         sqlx::query!("DELETE FROM users WHERE id = $1", id.0)
             .execute(&mut *db)
             .await?;
@@ -856,4 +886,22 @@ async fn verify_password(password: String, hash: String) -> Result<bool> {
         }
     })
     .await?
+}
+
+fn summary_of(
+    id: i64,
+    name: String,
+    email: Option<String>,
+    (active, awaiting_approval, unverified): (bool, bool, bool),
+    roles: Vec<String>,
+) -> Result<UserSummary> {
+    Ok(UserSummary {
+        id: UserId(id),
+        name,
+        email,
+        active,
+        awaiting_approval,
+        unverified,
+        roles: roles.into_iter().map(RoleId::new).collect::<Result<_>>()?,
+    })
 }

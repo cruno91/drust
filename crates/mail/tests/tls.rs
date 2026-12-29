@@ -90,11 +90,10 @@ async fn refused(url: String) {
     empty_inbox().await;
     let mailer = Mailer::smtp(&url, "site@example.com").unwrap();
     let error = mailer.send(message()).await.unwrap_err();
+    // The certificate itself is what fails, not a handshake that went wrong
+    // for another reason, such as the wrong port.
     let text = format!("{error:?}").to_lowercase();
-    assert!(
-        text.contains("certificate") || text.contains("unknownissuer") || text.contains("tls"),
-        "{text}"
-    );
+    assert!(text.contains("unknownissuer"), "{text}");
     assert_eq!(received().await, 0);
 }
 

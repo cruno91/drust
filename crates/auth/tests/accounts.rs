@@ -700,3 +700,46 @@ async fn people_are_found_by_part_of_a_name_or_address_and_paged(db: PgPool) {
     assert_eq!((page.len(), total), (1, 3));
     assert_eq!(page[0].name, "bob");
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn deleting_an_account_also_removes_mail_to_an_address_it_had_not_confirmed(db: PgPool) {
+    let ann = user_with_email(&db, "ann", "ann@example.com").await;
+    AccountLink::create_with(&db, ann, Purpose::Email, Some("New@example.com"))
+        .await
+        .unwrap();
+    for to in ["new@example.com", "other@example.com"] {
+        sqlx::query("INSERT INTO jobs (kind, payload) VALUES ('send_email', $1)")
+            .bind(json!({ "to": to, "subject": "s", "text": "t" }))
+            .execute(&db)
+            .await
+            .unwrap();
+    }
+    let mut tx = db.begin().await.unwrap();
+    User::delete(&mut tx, ann).await.unwrap();
+    tx.commit().await.unwrap();
+    let left: Vec<String> = sqlx::query_scalar("SELECT payload->>'to' FROM jobs")
+        .fetch_all(&db)
+        .await
+        .unwrap();
+    assert_eq!(left, ["other@example.com"]);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn everyone_waiting_for_approval_is_listed_whatever_their_name(db: PgPool) {
+    for number in 0..5 {
+        user_with_email(
+            &db,
+            &format!("a{number}"),
+            &format!("a{number}@example.com"),
+        )
+        .await;
+    }
+    sqlx::query("INSERT INTO users (name, password_hash, active, signup) VALUES ('zoe', 'x', true, 'pending')")
+        .execute(&db)
+        .await
+        .unwrap();
+    let (waiting, total) = User::waiting(&db, 3).await.unwrap();
+    assert_eq!((waiting.len(), total), (1, 1));
+    assert_eq!(waiting[0].name, "zoe");
+    assert!(waiting[0].awaiting_approval);
+}

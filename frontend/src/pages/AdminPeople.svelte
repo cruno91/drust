@@ -17,6 +17,9 @@
   }
   interface Props {
     users: Person[];
+    /** Everybody who waits for approval, whatever the page or the search. */
+    waiting: Person[];
+    waitingTotal: number;
     roles: Role[];
     canAssignRoles: boolean;
     total: number;
@@ -24,7 +27,7 @@
     pages: number;
     search: string;
   }
-  let { users, roles, canAssignRoles, total, page, pages, search }: Props = $props();
+  let { users, waiting, waitingTotal, roles, canAssignRoles, total, page, pages, search }: Props = $props();
   let query = $state(untrack(() => search));
 
   function find(event: SubmitEvent) {
@@ -34,12 +37,20 @@
 
   const pageUrl = (number: number) =>
     `/admin/people?${new URLSearchParams({ ...(search ? { q: search } : {}), page: String(number) })}`;
-  const waiting = $derived(users.filter((user) => user.awaitingApproval));
   const assignable = $derived(roles.filter((role) => !role.isBuiltIn));
   const form = useForm({ name: '', email: '', password: '' });
 
+  // Changes keep the search and the page that the list is on.
+  const here = () => {
+    const query = new URLSearchParams({
+      ...(search ? { q: search } : {}),
+      ...(page > 1 ? { page: String(page) } : {}),
+    }).toString();
+    return query ? `?${query}` : '';
+  };
+
   function update(user: Person, change: { active?: boolean; roles?: string[] }) {
-    router.post(`/admin/people/${user.id}`, change, { preserveScroll: true });
+    router.post(`/admin/people/${user.id}${here()}`, change, { preserveScroll: true });
   }
 
   function setRole(user: Person, role: string, granted: boolean) {
@@ -49,7 +60,7 @@
 
   function create(event: SubmitEvent) {
     event.preventDefault();
-    form.post('/admin/people', { onSuccess: () => form.reset() });
+    form.post(`/admin/people${here()}`, { onSuccess: () => form.reset() });
   }
 </script>
 
@@ -67,6 +78,9 @@
       </li>
     {/each}
   </ul>
+  {#if waitingTotal > waiting.length}
+    <p class="muted">Showing {waiting.length} of {waitingTotal}. The others follow once these are done.</p>
+  {/if}
 {/if}
 <form class="row" role="search" onsubmit={find}>
   <label>

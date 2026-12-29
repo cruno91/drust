@@ -14,9 +14,11 @@
     fieldTypes: { id: string; label: string }[];
     /** The content types that content references may be limited to. */
     contentTypes: { id: string; label: string }[];
+    /** How many people have filled in each saved field. */
+    answers: Record<string, number>;
     errors: Errors;
   }
-  let { settings, fieldTypes, contentTypes, errors }: Props = $props();
+  let { settings, fieldTypes, contentTypes, answers, errors }: Props = $props();
 
   // Kept as it was when the form opened, so that the server can tell whether
   // someone else has changed it since.
@@ -34,6 +36,14 @@
     ['visitors_with_approval', 'Visitors can register, and an administrator approves them'],
   ] as const;
 
+  // Removing a field deletes what people entered in it, which has to be confirmed.
+  const removed = $derived(
+    original.fields.filter(
+      (field) => answers[field.name] && !form.fields.some((other) => other.name === field.name),
+    ),
+  );
+  let confirmed = $state(false);
+
   function addField() {
     form.fields.push(blankField());
   }
@@ -43,6 +53,7 @@
     const changed = $state.snapshot(form);
     router.post('/admin/people/settings', {
       original,
+      remove: removed.map((field) => field.name),
       changed: { ...changed, fields: toDefinitions(changed.fields) },
     } as any);
   }
@@ -70,12 +81,21 @@
     bind:fields={form.fields}
     {fieldTypes}
     {contentTypes}
-    savedCount={original.fields.length}
-    removalWarning="People will lose what they entered in the fields you removed."
     {errors}
   />
+  {#each removed as field (field.name)}
+    <p class="error" role="alert">
+      {answers[field.name] === 1 ? '1 person has' : `${answers[field.name]} people have`} filled in {field.label}.
+      Their answers will be deleted.
+    </p>
+  {/each}
+  {#if removed.length}
+    <label class="check">
+      <input type="checkbox" bind:checked={confirmed} /> Delete their answers
+    </label>
+  {/if}
   <div class="row">
     <button type="button" class="secondary" onclick={addField}>Add field</button>
-    <button>Save</button>
+    <button disabled={removed.length > 0 && !confirmed}>Save</button>
   </div>
 </form>

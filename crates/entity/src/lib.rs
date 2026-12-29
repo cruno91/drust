@@ -17,7 +17,9 @@ mod workflow;
 pub use access::{
     ACCESS_CONTENT, ADMINISTER_CONTENT_TYPES, Operation, can_write_content, permissions,
 };
-pub use accounts::{AccountSettings, PROFILE_FIELD_TYPES, Registration};
+pub use accounts::{
+    AccountSettings, PROFILE_FIELD_TYPES, Registration, answers_to, delete_answers, removed_fields,
+};
 pub use config::IMAGE_STYLE_PREFIX;
 pub use content::{Content, LANGCODE, NodePresave, Revision};
 pub use content_type::{

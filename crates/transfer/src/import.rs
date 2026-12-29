@@ -576,6 +576,30 @@ async fn apply(
             add_errors("accounts".into(), errors);
         }
     }
+    // Answers to a field that the file leaves out are deleted, so that a field
+    // added later under the same ID cannot show an answer of another type.
+    let mut forgotten = Vec::new();
+    if let Some(accounts) = &accounts {
+        let old = content.account_settings().await?;
+        forgotten = rustpal_entity::removed_fields(&old, accounts);
+        let answers = rustpal_entity::answers_to(db, &forgotten).await?;
+        for field in old
+            .fields
+            .iter()
+            .filter(|field| answers.contains_key(&field.name))
+        {
+            report.notes.push(format!(
+                "accounts: deletes the answers of {} {} to {}",
+                answers[&field.name],
+                if answers[&field.name] == 1 {
+                    "person"
+                } else {
+                    "people"
+                },
+                field.label
+            ));
+        }
+    }
     let roles = read_roles(&items, &permissions, problems)?;
     if !report.problems.is_empty() {
         return Ok(());
@@ -592,6 +616,7 @@ async fn apply(
         config::delete(db, &change.name).await?;
     }
     roles.store(db).await?;
+    rustpal_entity::delete_answers(db, &forgotten).await?;
     for content_type in &types {
         if written.contains(&format!("content_type.{}", content_type.id)) {
             index_references(db, content_type, None).await?;

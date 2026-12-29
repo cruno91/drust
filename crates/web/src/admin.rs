@@ -7,7 +7,7 @@ use axum::{
 };
 use rustpal_auth::{
     ADMINISTER_PERMISSIONS, ADMINISTER_USERS, Error as AuthError, Grants, PermissionId,
-    PermissionRegistry, Role, RoleId, Roles, User, UserId, VIEW_PROFILES,
+    PermissionRegistry, Role, RoleId, Roles, User, UserId, UserSummary, VIEW_PROFILES,
 };
 use rustpal_core::FieldValue;
 use rustpal_entity::{
@@ -325,6 +325,7 @@ pub(crate) async fn delete_role(
 }
 
 const PEOPLE_PER_PAGE: i64 = 50;
+const WAITING_SHOWN: i64 = 50;
 
 #[derive(Deserialize, Default)]
 pub(crate) struct PeopleQuery {
@@ -333,6 +334,30 @@ pub(crate) struct PeopleQuery {
     q: String,
     #[serde(default)]
     page: Option<i64>,
+}
+
+impl PeopleQuery {
+    /// The list as it was, so that a change does not send people back to the
+    /// first page of everybody.
+    fn url(&self) -> String {
+        let mut url = "/admin/people".to_owned();
+        let mut separator = '?';
+        if !self.q.is_empty() {
+            url.push_str(&format!("{separator}q="));
+            for byte in self.q.bytes() {
+                if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+                    url.push(char::from(byte));
+                } else {
+                    url.push_str(&format!("%{byte:02X}"));
+                }
+            }
+            separator = '&';
+        }
+        if let Some(page) = self.page {
+            url.push_str(&format!("{separator}page={page}"));
+        }
+        url
+    }
 }
 
 async fn people_props(app: &App, visitor: &Visitor, query: &PeopleQuery) -> Result<Value> {
@@ -344,23 +369,26 @@ async fn people_props(app: &App, visitor: &Visitor, query: &PeopleQuery) -> Resu
         PEOPLE_PER_PAGE,
     )
     .await?;
-    let users: Vec<_> = found
-        .into_iter()
-        .map(|user| {
-            json!({
-                "id": user.id.0,
-                "name": user.name,
-                "email": user.email,
-                "active": user.active,
-                "awaitingApproval": user.awaiting_approval,
-                "unverified": user.unverified,
-                "roles": user.roles.iter().map(RoleId::as_str).collect::<Vec<_>>(),
-                "isSelf": visitor.account.id() == Some(user.id),
-            })
+    let person = |user: UserSummary| {
+        json!({
+            "id": user.id.0,
+            "name": user.name,
+            "email": user.email,
+            "active": user.active,
+            "awaitingApproval": user.awaiting_approval,
+            "unverified": user.unverified,
+            "roles": user.roles.iter().map(RoleId::as_str).collect::<Vec<_>>(),
+            "isSelf": visitor.account.id() == Some(user.id),
         })
-        .collect();
+    };
+    let users: Vec<_> = found.into_iter().map(person).collect();
+    // Whatever the page or the search, so that nobody waits unseen.
+    let (waiting, waiting_total) = User::waiting(&app.db, WAITING_SHOWN).await?;
+    let waiting: Vec<_> = waiting.into_iter().map(person).collect();
     Ok(json!({
         "users": users,
+        "waiting": waiting,
+        "waitingTotal": waiting_total,
         "total": total,
         "page": page,
         "pages": (total + PEOPLE_PER_PAGE - 1) / PEOPLE_PER_PAGE,
@@ -514,6 +542,7 @@ pub(crate) struct NewUser {
 pub(crate) async fn create_user(
     State(app): State<App>,
     Extension(visitor): Extension<Visitor>,
+    Query(query): Query<PeopleQuery>,
     Json(form): Json<NewUser>,
 ) -> Result<Response> {
     visitor.require(&ADMINISTER_USERS)?;
@@ -528,7 +557,7 @@ pub(crate) async fn create_user(
     let (field, error) = match User::create_with(&app.db, user).await {
         Ok(_) => {
             tracing::info!(target: "audit", user = actor(&visitor), created = %form.name, "user created");
-            return Ok(Redirect::to("/admin/people").into_response());
+            return Ok(Redirect::to(&query.url()).into_response());
         }
         Err(error @ (AuthError::NameTaken(_) | AuthError::EmptyName | AuthError::InvalidName)) => {
             ("name", error)
@@ -540,7 +569,7 @@ pub(crate) async fn create_user(
     let errors = BTreeMap::from([(field.to_owned(), error.to_string())]);
     Ok(visitor.invalid(
         "AdminPeople",
-        people_props(&app, &visitor, &PeopleQuery::default()).await?,
+        people_props(&app, &visitor, &query).await?,
         &errors,
     ))
 }
@@ -556,6 +585,7 @@ pub(crate) async fn update_user(
     State(app): State<App>,
     Extension(visitor): Extension<Visitor>,
     Path(id): Path<i64>,
+    Query(query): Query<PeopleQuery>,
     Json(change): Json<UserChange>,
 ) -> Result<Response> {
     visitor.require(&ADMINISTER_USERS)?;
@@ -583,7 +613,7 @@ pub(crate) async fn update_user(
                 let errors = BTreeMap::from([("email".to_owned(), error.to_string())]);
                 return Ok(visitor.invalid(
                     "AdminPeople",
-                    people_props(&app, &visitor, &PeopleQuery::default()).await?,
+                    people_props(&app, &visitor, &query).await?,
                     &errors,
                 ));
             }
@@ -599,7 +629,7 @@ pub(crate) async fn update_user(
         };
         tracing::info!(target: "audit", user = actor(&visitor), affected = id.0, "{what}");
     }
-    Ok(Redirect::to("/admin/people").into_response())
+    Ok(Redirect::to(&query.url()).into_response())
 }
 
 async fn settings_props(app: &App) -> Result<Value> {
@@ -610,6 +640,7 @@ async fn settings_props(app: &App) -> Result<Value> {
         .collect();
     Ok(json!({
         "settings": app.content.account_settings().await?,
+        "answers": app.content.profile_answers().await?,
         "fieldTypes": field_types,
         "contentTypes": app.content.types().await?.iter()
             .map(|kind| json!({ "id": kind.id, "label": kind.label }))
@@ -630,6 +661,9 @@ pub(crate) struct SettingsChange {
     /// The settings as they were when the form was opened.
     original: AccountSettings,
     changed: AccountSettings,
+    /// The saved fields that have answers, which the form said would be deleted.
+    #[serde(default)]
+    remove: Vec<String>,
 }
 
 pub(crate) async fn save_account_settings(
@@ -640,7 +674,7 @@ pub(crate) async fn save_account_settings(
     visitor.require(&ADMINISTER_USERS)?;
     match app
         .content
-        .save_account_settings(&change.original, &change.changed)
+        .save_account_settings(&change.original, &change.changed, &change.remove)
         .await
     {
         Ok(()) => Ok(Redirect::to("/admin/people").into_response()),

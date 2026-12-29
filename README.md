@@ -81,8 +81,11 @@ Under People, then Account settings, choose whether visitors can register (and w
 administrator approves them first) and which profile fields people can fill in.
 
 A profile field that has been saved keeps its ID and type, because people's answers depend on them.
+Removing one deletes everybody's answers to it, which the form asks you to confirm, and an import
+says how many answers it would delete.
 The people list can be searched and is paged. Click a name to see the person's profile fields, read
-only, if your role has "View the profile fields of people", or to delete the account. You choose each
+only, if your role has "See the profile fields of people on their page" as well as "Manage users",
+or to delete the account. You choose each
 time whether the content they own is kept without an owner or deleted with the account; media they
 uploaded always stays. Sessions, tokens, pending links and waiting emails of the account are deleted,
 and the audit log keeps the event with the account's number. The last administrator cannot be

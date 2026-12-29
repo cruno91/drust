@@ -52,7 +52,11 @@ pub fn permissions() -> Vec<Permission> {
         (ADMINISTER_PERMISSIONS, "Manage roles and permissions", true),
         (ADMINISTER_USERS, "Manage users", true),
         (CANCEL_OWN_ACCOUNT, "Close your own account", false),
-        (VIEW_PROFILES, "View the profile fields of people", true),
+        (
+            VIEW_PROFILES,
+            "See the profile fields of people on their page (also needs Manage users)",
+            true,
+        ),
     ]
     .map(|(id, title, restricted)| Permission {
         id,

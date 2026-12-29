@@ -136,11 +136,30 @@ impl Content {
         Ok(config::get(&self.db, CONFIG).await?.unwrap_or_default())
     }
 
+    /// How many people have filled in each of the fields, for those that
+    /// somebody has.
+    pub async fn profile_answers(&self) -> Result<BTreeMap<String, i64>> {
+        let mut db = self.db.acquire().await?;
+        let names: Vec<String> = self
+            .account_settings()
+            .await?
+            .fields
+            .into_iter()
+            .map(|field| field.name)
+            .collect();
+        answers_to(&mut db, &names).await
+    }
+
     /// Changes the settings. `original` is the version that was edited.
+    /// Fields that are no longer there lose everybody's answers, so that a
+    /// field added later under the same ID starts empty and cannot show an
+    /// answer of another type. If anyone has answered such a field, `remove`
+    /// has to name it, which is the confirmation that the form asks for.
     pub async fn save_account_settings(
         &self,
         original: &AccountSettings,
         changed: &AccountSettings,
+        remove: &[String],
     ) -> Result<()> {
         let errors = changed.errors(self, &self.types().await?);
         if !errors.is_empty() {
@@ -157,6 +176,24 @@ impl Content {
             }
             Err(error) => return Err(error),
         }
+        let gone = removed_fields(original, changed);
+        let answers = answers_to(&mut tx, &gone).await?;
+        for field in original
+            .fields
+            .iter()
+            .filter(|field| answers.contains_key(&field.name))
+        {
+            if !remove.contains(&field.name) {
+                return Err(Error::invalid(
+                    "form",
+                    format!(
+                        "People have filled in {}. Confirm that their answers are deleted.",
+                        field.label
+                    ),
+                ));
+            }
+        }
+        delete_answers(&mut tx, &gone).await?;
         invalidate(&mut tx, &[AccountSettings::CACHE_TAG.to_owned()]).await?;
         tx.commit().await?;
         Ok(())
@@ -235,4 +272,38 @@ impl Content {
         }
         Ok(errors)
     }
+}
+
+/// The IDs of the fields that `changed` no longer has.
+pub fn removed_fields(before: &AccountSettings, changed: &AccountSettings) -> Vec<String> {
+    before
+        .fields
+        .iter()
+        .filter(|field| !changed.fields.iter().any(|other| other.name == field.name))
+        .map(|field| field.name.clone())
+        .collect()
+}
+
+/// How many people have answered each of the fields, leaving out those that
+/// nobody has.
+pub async fn answers_to(db: &mut PgConnection, names: &[String]) -> Result<BTreeMap<String, i64>> {
+    let rows = sqlx::query!(
+        r#"SELECT key AS "key!", count(*) AS "count!" FROM users, jsonb_object_keys(fields) AS key
+        WHERE key = ANY($1) GROUP BY key"#,
+        names
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().map(|row| (row.key, row.count)).collect())
+}
+
+/// Deletes everybody's answers to the fields.
+pub async fn delete_answers(db: &mut PgConnection, names: &[String]) -> Result<()> {
+    sqlx::query!(
+        "UPDATE users SET fields = fields - $1::text[] WHERE fields ?| $1",
+        names
+    )
+    .execute(db)
+    .await?;
+    Ok(())
 }
