@@ -34,6 +34,8 @@ struct RoleItem {
 /// Makes the setup of the site the same as the items, and deletes what is not
 /// among them. Only saves anything if the result is what was `confirmed`, so
 /// passing `None` shows what would happen. Returns whether it was saved.
+/// `secret_key_set` says whether this site has a `SECRET_KEY`, which two-factor
+/// login needs: without it, files cannot add roles that must use it.
 pub async fn import(
     db: &PgPool,
     content: &Content,
@@ -41,6 +43,7 @@ pub async fn import(
     modules: &Modules,
     items: &Items,
     confirmed: Option<&Report>,
+    secret_key_set: bool,
 ) -> Result<(Report, bool)> {
     let mut items = items.clone();
     // Files from before themes say nothing about them.
@@ -208,6 +211,7 @@ pub async fn import(
             &current,
             items,
             &mut report,
+            secret_key_set,
         )
         .await?;
     }
@@ -423,6 +427,7 @@ impl Parser<'_> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn apply(
     db: &mut PgConnection,
     content: &Content,
@@ -431,6 +436,7 @@ async fn apply(
     current: &Items,
     items: &Items,
     report: &mut Report,
+    secret_key_set: bool,
 ) -> Result<()> {
     let had_administrator = has_administrator(db).await?;
     let written: BTreeSet<String> = report
@@ -635,6 +641,22 @@ async fn apply(
             {
                 problems.push(format!("accounts: two-factor role `{id}` does not exist"));
             }
+        }
+        // Without the key nobody could finish the second step, so a file
+        // cannot add roles that need it.
+        let before: Vec<String> = current
+            .get("accounts")
+            .and_then(|own| serde_json::from_value(own["two_factor_roles"].clone()).ok())
+            .unwrap_or_default();
+        let added = accounts
+            .two_factor_roles
+            .iter()
+            .any(|role| !before.contains(role));
+        if added && !secret_key_set {
+            problems.push(
+                "accounts: two-factor login needs SECRET_KEY, which this site does not have"
+                    .to_owned(),
+            );
         }
     }
     if !report.problems.is_empty() {

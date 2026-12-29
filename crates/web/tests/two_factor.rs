@@ -45,7 +45,10 @@ async fn enrol(site: &Client, db: &PgPool, name: &str) -> (Client, Vec<String>, 
     let client = site.log_in(name).await;
     assert_eq!(
         client
-            .post("/user/account/two-factor/start", json!({}))
+            .post(
+                "/user/account/two-factor/start",
+                json!({ "password": PASSWORD }),
+            )
             .await
             .status,
         StatusCode::SEE_OTHER
@@ -362,7 +365,12 @@ async fn setting_up_is_refused_without_a_secret_key(db: PgPool) {
     let ada = site.log_in("ada").await;
     let page = ada.get("/user/account/two-factor").await;
     assert_eq!(page.props()["available"], false);
-    let start = ada.post("/user/account/two-factor/start", json!({})).await;
+    let start = ada
+        .post(
+            "/user/account/two-factor/start",
+            json!({ "password": PASSWORD }),
+        )
+        .await;
     assert!(start.status.is_client_error());
     let stored = sqlx::query_scalar!(r#"SELECT count(*) AS "count!" FROM user_totp"#)
         .fetch_one(&db)
@@ -499,4 +507,102 @@ async fn the_status_page_warns_when_there_is_no_secret_key(db: PgPool) {
     let admin = site.log_in("admin").await;
     let checks = admin.get("/admin/reports/status").await.props()["checks"].to_string();
     assert!(checks.contains("SECRET_KEY is not set"), "{checks}");
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn setting_up_needs_the_password_and_nothing_is_stored_without_it(db: PgPool) {
+    let site = Client::site(&db, true).await;
+    person(&db, "ada", &[]).await;
+    let ada = site.log_in("ada").await;
+    let start = ada
+        .post(
+            "/user/account/two-factor/start",
+            json!({ "password": "not the password" }),
+        )
+        .await;
+    assert_eq!(start.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let stored = sqlx::query_scalar!(r#"SELECT count(*) AS "count!" FROM user_totp"#)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(stored, 0);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn the_two_factor_pages_are_never_cached(db: PgPool) {
+    let site = Client::site(&db, true).await;
+    person(&db, "ada", &[]).await;
+    let ada = site.log_in("ada").await;
+    let page = ada.get("/user/account/two-factor").await;
+    assert_eq!(page.cache_control.as_deref(), Some("no-store"));
+    let start = ada
+        .post(
+            "/user/account/two-factor/start",
+            json!({ "password": PASSWORD }),
+        )
+        .await;
+    assert_eq!(start.cache_control.as_deref(), Some("no-store"));
+    let page = ada.get("/user/account/two-factor").await;
+    assert_eq!(page.cache_control.as_deref(), Some("no-store"));
+    let secret = secret_of(&db, "ada").await;
+    let confirm = ada
+        .post(
+            "/user/account/two-factor/confirm",
+            json!({ "code": now_code(&secret, -1) }),
+        )
+        .await;
+    assert_eq!(confirm.cache_control.as_deref(), Some("no-store"));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_required_role_does_not_lock_anyone_out_on_a_site_without_a_key(db: PgPool) {
+    add_role(&db, "editor", &["access content"]).await;
+    let keyed = Client::site(&db, true).await;
+    person(&db, "ada", &["editor"]).await;
+    person(&db, "grace", &["editor"]).await;
+    let (_, codes, _) = enrol(&keyed, &db, "ada").await;
+    require_two_factor(&db, json!(["editor"])).await;
+
+    let site = Client::site(&db, false).await;
+    // Grace has not set it up and the site cannot ask her to.
+    let grace = site.log_in("grace").await;
+    assert_eq!(grace.get("/user/account").await.status, StatusCode::OK);
+    // Ada can still log in with a recovery code.
+    let reply = site
+        .post(
+            "/user/login",
+            json!({ "name": "ada", "password": PASSWORD }),
+        )
+        .await;
+    let waiting = site.with_cookie(&reply.cookie("login_challenge").unwrap());
+    let reply = waiting
+        .post("/user/login/code", json!({ "code": codes[0] }))
+        .await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    assert!(reply.cookie("session").is_some());
+
+    // The status page calls it a problem.
+    let admin = site.log_in("admin").await;
+    let checks = admin.get("/admin/reports/status").await.props()["checks"].clone();
+    let key = checks
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["title"] == "Secret key")
+        .unwrap();
+    assert_eq!(key["severity"], "problem");
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn without_a_required_role_a_missing_key_is_only_a_warning(db: PgPool) {
+    let site = Client::site(&db, false).await;
+    let admin = site.log_in("admin").await;
+    let checks = admin.get("/admin/reports/status").await.props()["checks"].clone();
+    let key = checks
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["title"] == "Secret key")
+        .unwrap();
+    assert_eq!(key["severity"], "warning");
 }

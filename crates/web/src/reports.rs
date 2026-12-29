@@ -99,16 +99,7 @@ impl StatusCheck for Settings {
                 "The site uses the address of each connection. If a proxy is in front of it, set BEHIND_PROXY.",
             )
         };
-        let key = if self.secret_key {
-            CheckResult::new("Secret key", Severity::Fine, "SECRET_KEY is set.")
-        } else {
-            CheckResult::new(
-                "Secret key",
-                Severity::Warning,
-                "SECRET_KEY is not set, so two-factor login and single sign-on cannot be used. Make one with `openssl rand -base64 32`.",
-            )
-        };
-        vec![cookies, proxy, key]
+        vec![cookies, proxy]
     }
 }
 

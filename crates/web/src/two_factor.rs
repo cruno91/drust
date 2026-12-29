@@ -24,8 +24,6 @@ const CHALLENGE_COOKIE: &str = "login_challenge";
 const CHALLENGE_SECONDS: u32 = 5 * 60;
 const SETUP_PATH: &str = "/user/account/two-factor";
 const WRONG_CODE: &str = "The code is incorrect.";
-const UNAVAILABLE: &str =
-    "Two-factor login is not available on this site. Ask an administrator for help.";
 
 /// The cookie that holds the answer to a login that still needs a code. It is
 /// only sent to the login pages.
@@ -102,10 +100,10 @@ pub(crate) async fn check_code(
         return Ok(Redirect::to("/user/login").into_response());
     };
     let address = client_address(&app, &headers, peer);
-    let Some(key) = &app.secret_key else {
-        return Ok(visitor.invalid("LoginCode", json!({}), &errors("code", UNAVAILABLE)));
-    };
     let name = id.0;
+    // Without the key only recovery codes can be checked, which is how people
+    // get back in after losing it.
+    let key = app.secret_key.as_deref();
     let message = match User::check_second_step(&app.db, key, id, &form.code, address).await {
         Ok(true) => {
             let Some(session) = User::finish_challenge(&app.db, &token).await? else {
@@ -127,12 +125,21 @@ pub(crate) async fn check_code(
             WRONG_CODE.to_owned()
         }
         Err(error @ AuthError::TooManyAttempts) => {
-            tracing::info!(target: "audit", user = name, "login refused: too many codes");
+            tracing::warn!(target: "audit", user = name, "login refused: too many wrong codes");
             error.to_string()
         }
         Err(error) => return Err(error.into()),
     };
     Ok(visitor.invalid("LoginCode", json!({}), &errors("code", message)))
+}
+
+/// The page holds a secret or recovery codes, so nothing may keep it.
+fn no_store(mut response: Response) -> Response {
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("no-store"),
+    );
+    response
 }
 
 fn user_id(visitor: &Visitor) -> Result<UserId> {
@@ -186,19 +193,34 @@ pub(crate) async fn show(
     State(app): State<App>,
     Extension(visitor): Extension<Visitor>,
 ) -> Result<Response> {
-    Ok(visitor.page("AccountTwoFactor", props(&app, &visitor).await?))
+    Ok(no_store(
+        visitor.page("AccountTwoFactor", props(&app, &visitor).await?),
+    ))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Start {
+    password: String,
 }
 
 pub(crate) async fn start(
     State(app): State<App>,
     Extension(visitor): Extension<Visitor>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(form): Json<Start>,
 ) -> Result<Response> {
     let id = user_id(&visitor)?;
-    match User::start_two_factor(&app.db, key(&app)?, id).await {
-        Ok(_) | Err(AuthError::TwoFactorSet) => {}
-        Err(error) => return Err(error.into()),
+    let address = client_address(&app, &headers, peer);
+    match User::start_two_factor(&app.db, key(&app)?, id, &form.password, address).await {
+        Ok(_) | Err(AuthError::TwoFactorSet) => {
+            Ok(no_store(Redirect::to(SETUP_PATH).into_response()))
+        }
+        Err(error) => {
+            let (field, message) = code_error(error)?;
+            invalid(&app, &visitor, field, message).await
+        }
     }
-    Ok(Redirect::to(SETUP_PATH).into_response())
 }
 
 /// The page that shows new recovery codes, once.
@@ -254,11 +276,11 @@ fn user_name(visitor: &Visitor) -> String {
 }
 
 async fn invalid(app: &App, visitor: &Visitor, field: &str, message: String) -> Result<Response> {
-    Ok(visitor.invalid(
+    Ok(no_store(visitor.invalid(
         "AccountTwoFactor",
         props(app, visitor).await?,
         &errors(field, message),
-    ))
+    )))
 }
 
 #[derive(Deserialize)]
@@ -350,7 +372,9 @@ pub(crate) async fn enforce(
         || path.starts_with(SETUP_PATH)
         || path.starts_with("/assets/")
         || path.starts_with("/files/");
-    if allowed || !is_required(app, visitor).await? {
+    // Without the key nobody could finish the second step, so nobody is held
+    // to it: that is how a site that lost its key gets back in.
+    if allowed || app.secret_key.is_none() || !is_required(app, visitor).await? {
         return Ok(None);
     }
     if User::has_two_factor(&app.db, id).await? {
@@ -376,4 +400,47 @@ pub(crate) async fn enforce(
         props,
         &BTreeMap::new(),
     )))
+}
+
+/// Warns when roles must use two-factor login but the site cannot check
+/// codes, and says so as a problem, because people cannot log in properly.
+pub(crate) struct KeyCheck {
+    pub db: sqlx::PgPool,
+    pub key_set: bool,
+}
+
+#[async_trait::async_trait]
+impl rustpal_system::StatusCheck for KeyCheck {
+    async fn check(&self) -> Vec<rustpal_system::CheckResult> {
+        use rustpal_system::{CheckResult, Severity};
+        let title = "Secret key";
+        if self.key_set {
+            return vec![CheckResult::new(
+                title,
+                Severity::Fine,
+                "SECRET_KEY is set.",
+            )];
+        }
+        let required = match rustpal_entity::Content::new(self.db.clone()) {
+            Ok(content) => content
+                .account_settings()
+                .await
+                .map(|settings| !settings.two_factor_roles.is_empty())
+                .unwrap_or(false),
+            Err(_) => false,
+        };
+        vec![if required {
+            CheckResult::new(
+                title,
+                Severity::Problem,
+                "Some roles must use two-factor login, but SECRET_KEY is not set, so the rule is not applied and only recovery codes work. Set SECRET_KEY, or remove the rule under People, then Account settings.",
+            )
+        } else {
+            CheckResult::new(
+                title,
+                Severity::Warning,
+                "SECRET_KEY is not set, so two-factor login and single sign-on cannot be used. Make one with `openssl rand -base64 32`.",
+            )
+        }]
+    }
 }

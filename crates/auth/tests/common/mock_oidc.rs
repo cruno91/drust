@@ -51,6 +51,7 @@ struct Issued {
 
 #[derive(Default)]
 struct Inner {
+    token_endpoint: Option<String>,
     codes: HashMap<String, Issued>,
     next: u32,
 }
@@ -82,6 +83,11 @@ impl Mock {
         mock
     }
 
+    /// Makes discovery name another token address.
+    pub fn set_token_endpoint(&self, url: &str) {
+        self.inner.lock().unwrap().token_endpoint = Some(url.to_owned());
+    }
+
     /// What the provider does after the person signed in there: it sends them
     /// back with a code. Returns the code, and the state from `start_url`.
     pub fn sign_in(&self, start_url: &str, identity: Identity, tricks: Tricks) -> (String, String) {
@@ -111,7 +117,13 @@ async fn discovery(State(mock): State<Mock>) -> Json<Value> {
     Json(json!({
         "issuer": mock.issuer,
         "authorization_endpoint": format!("{}/authorize", mock.issuer),
-        "token_endpoint": format!("{}/token", mock.issuer),
+        "token_endpoint": mock
+            .inner
+            .lock()
+            .unwrap()
+            .token_endpoint
+            .clone()
+            .unwrap_or_else(|| format!("{}/token", mock.issuer)),
         "jwks_uri": format!("{}/jwks", mock.issuer),
         "response_types_supported": ["code"],
         "subject_types_supported": ["public"],

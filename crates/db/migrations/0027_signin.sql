@@ -25,6 +25,15 @@ CREATE TABLE login_challenge (
     attempts integer NOT NULL DEFAULT 0
 );
 
+-- Wrong codes for an account, from any address. Too many in a short time
+-- refuse the code step for that account, however many addresses are used.
+CREATE TABLE code_failure (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id bigint NOT NULL REFERENCES users ON DELETE CASCADE,
+    failed_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX code_failure_user ON code_failure (user_id, failed_at);
+
 -- Sessions from single sign-on do not need the local second step.
 ALTER TABLE sessions ADD COLUMN via_sso boolean NOT NULL DEFAULT false;
 
@@ -58,4 +67,5 @@ CREATE TABLE user_identity (
     user_id bigint NOT NULL REFERENCES users ON DELETE CASCADE,
     PRIMARY KEY (provider, subject)
 );
-CREATE INDEX user_identity_user ON user_identity (user_id);
+-- An account has one identity at each provider, also when two links race.
+CREATE UNIQUE INDEX user_identity_user ON user_identity (provider, user_id);

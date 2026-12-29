@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 
 use crate::{
-    Error, NewUser, Result, User, UserId, login_limit,
+    Error, NewUser, Result, User, UserId,
     user::{hash_token, new_token},
 };
 
@@ -30,6 +30,10 @@ const LOGIN_SECRET: &str = "oidc-login";
 const LOGIN_MINUTES: i32 = 10;
 const TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_ID_LENGTH: usize = 40;
+/// Sign-ins that can be open at once, so that nobody can fill the table by
+/// starting many. Starting one reveals nothing and costs only a redirect, so
+/// it is not counted against the login limits.
+const MAX_OPEN_LOGINS: i64 = 10_000;
 
 /// A provider as administrators see it. The client secret is never given out.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -171,6 +175,20 @@ impl Provider {
             Some(secret) if !secret.is_empty() => Some(key.seal(CLIENT_SECRET, secret.as_bytes())?),
             _ => None,
         };
+        let mut tx = db.begin().await?;
+        // Subjects are only unique for one issuer, so a provider that now
+        // points elsewhere cannot keep who was linked through the old one.
+        let before = sqlx::query_scalar!("SELECT issuer FROM oidc_provider WHERE id = $1", id)
+            .fetch_optional(&mut *tx)
+            .await?;
+        if before.is_some_and(|before| before != issuer) {
+            sqlx::query!("DELETE FROM user_identity WHERE provider = $1", id)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query!("DELETE FROM oidc_login WHERE provider = $1", id)
+                .execute(&mut *tx)
+                .await?;
+        }
         sqlx::query!(
             "INSERT INTO oidc_provider (id, label, issuer, client_id, client_secret, enabled)
             VALUES ($1, $2, $3, $4, $5, $6)
@@ -183,8 +201,9 @@ impl Provider {
             secret,
             settings.enabled
         )
-        .execute(db)
+        .execute(&mut *tx)
         .await?;
+        tx.commit().await?;
         Ok(())
     }
 
@@ -195,6 +214,11 @@ impl Provider {
             .await?;
         Ok(())
     }
+}
+
+fn is_secure(url: &url::Url) -> bool {
+    let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    url.scheme() == "https" || (url.scheme() == "http" && local)
 }
 
 /// The issuer has to be reached over HTTPS, apart from this computer, so that
@@ -255,6 +279,20 @@ async fn connect(
     let metadata = CoreProviderMetadata::discover_async(issuer, &http)
         .await
         .map_err(|_| failed)?;
+    // What discovery found is where the code and the client secret go.
+    let token_url = metadata
+        .token_endpoint()
+        .ok_or(Error::SignIn("the provider has no token address"))?;
+    if ![
+        token_url.url(),
+        metadata.jwks_uri().url(),
+        metadata.authorization_endpoint().url(),
+    ]
+    .into_iter()
+    .all(is_secure)
+    {
+        return Err(Error::SignIn("the provider uses an address without https"));
+    }
     let secret = match &stored.secret {
         Some(sealed) => {
             let plain = key.open(CLIENT_SECRET, sealed)?;
@@ -311,6 +349,12 @@ pub async fn begin(
     sqlx::query!("DELETE FROM oidc_login WHERE expires_at < now()")
         .execute(db)
         .await?;
+    let open = sqlx::query_scalar!(r#"SELECT count(*) AS "count!" FROM oidc_login"#)
+        .fetch_one(db)
+        .await?;
+    if open >= MAX_OPEN_LOGINS {
+        return Err(Error::SignIn("too many sign-ins are open"));
+    }
     sqlx::query!(
         "INSERT INTO oidc_login (state_hash, provider, secret, link_user_id, expires_at)
         VALUES ($1, $2, $3, $4, now() + make_interval(mins => $5))",
@@ -326,11 +370,6 @@ pub async fn begin(
         url: url.to_string(),
         state: csrf.secret().clone(),
     })
-}
-
-/// Counts a start against the limit for the visitor's network.
-pub async fn limit_start(db: &PgPool, address: std::net::IpAddr) -> Result<()> {
-    login_limit::start(db, "sso", address).await
 }
 
 /// What the provider sent back, and what the browser kept.
@@ -420,7 +459,11 @@ pub async fn finish(
         return Err(Error::SignIn("no verified email address"));
     };
     let existing = sqlx::query!(
-        r#"SELECT id, active, signup IS NULL AS "confirmed!" FROM users WHERE lower(email) = lower($1)"#,
+        r#"SELECT id, active, signup IS NULL AS "confirmed!",
+            EXISTS(SELECT 1 FROM user_totp WHERE user_id = users.id AND confirmed_at IS NOT NULL) AS "two_factor!",
+            EXISTS(SELECT 1 FROM user_roles WHERE user_id = users.id
+                AND role_id NOT IN ('authenticated', 'anonymous')) AS "has_roles!"
+        FROM users WHERE lower(email) = lower($1)"#,
         email
     )
     .fetch_optional(db)
@@ -430,6 +473,14 @@ pub async fn finish(
         // that was never confirmed, stays as it is.
         if !existing.active || !existing.confirmed {
             return Err(Error::SignIn("the matching account cannot be used"));
+        }
+        // Whoever can change an account's email address could otherwise take
+        // over an account with more than the default, past its second step.
+        // Those are only linked by the person who owns them, when logged in.
+        if existing.two_factor || existing.has_roles {
+            return Err(Error::SignIn(
+                "the matching account can only be linked by its owner",
+            ));
         }
         let user = UserId(existing.id);
         add_identity(db, provider, &subject, user).await?;

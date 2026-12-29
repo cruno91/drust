@@ -114,6 +114,10 @@
   <Field label="Address of the provider">
     <input type="url" required placeholder="https://accounts.example.com" bind:value={form.issuer} />
   </Field>
+  <p class="muted">
+    Changing this address unlinks everyone who signed in through this provider. They can link
+    again from their account.
+  </p>
   <Field label="Client ID">
     <input type="text" required autocomplete="off" bind:value={form.clientId} />
   </Field>

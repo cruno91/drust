@@ -1,6 +1,6 @@
 <script lang="ts">
   import Title from '../lib/Title.svelte';
-  import { Link, router, useForm } from '@inertiajs/svelte';
+  import { Link, useForm } from '@inertiajs/svelte';
   import Field from '../lib/Field.svelte';
 
   interface Props {
@@ -18,9 +18,11 @@
   const confirm = useForm({ code: '' });
   const disable = useForm({ password: '', code: '' });
   const renew = useForm({ code: '' });
+  const begin = useForm({ password: '' });
 
-  function start() {
-    router.post('/user/account/two-factor/start');
+  function start(event: SubmitEvent) {
+    event.preventDefault();
+    begin.post('/user/account/two-factor/start', { onSuccess: () => begin.reset() });
   }
   function confirmCode(event: SubmitEvent) {
     event.preventDefault();
@@ -111,6 +113,16 @@
     </form>
   {:else}
     <p>Protect your account with a code from an authenticator app.</p>
-    <button onclick={start}>Set up</button>
+    <form onsubmit={start}>
+      <Field label="Your password" error={begin.errors.password}>
+        <input
+          type="password"
+          autocomplete="current-password"
+          required
+          bind:value={begin.password}
+        />
+      </Field>
+      <button disabled={begin.processing}>Set up</button>
+    </form>
   {/if}
 {/if}

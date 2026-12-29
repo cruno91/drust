@@ -109,6 +109,8 @@ enum Mode {
 
 async fn import(db: &sqlx::PgPool, folder: &Path, mode: Mode) -> anyhow::Result<()> {
     let items = read_folder(folder)?;
+    // Two-factor login cannot be turned on for roles on a site without it.
+    let key_set = rustpal_core::SecretKey::from_env()?.is_some();
     // Importing does not touch uploads.
     let files = Arc::new(InMemory::new());
     let modules = rustpal_web::modules_with(db, files.clone(), added_modules())?;
@@ -130,7 +132,7 @@ async fn import(db: &sqlx::PgPool, folder: &Path, mode: Mode) -> anyhow::Result<
     .with_themes(themes);
 
     let (report, _) =
-        rustpal_transfer::import(db, &content, &layout, &modules, &items, None).await?;
+        rustpal_transfer::import(db, &content, &layout, &modules, &items, None, key_set).await?;
     print!("{report}");
     if !report.problems.is_empty() {
         bail!("nothing was imported");
@@ -152,7 +154,8 @@ async fn import(db: &sqlx::PgPool, folder: &Path, mode: Mode) -> anyhow::Result<
     }
     let confirmed = Some(&report);
     let (_, saved) =
-        rustpal_transfer::import(db, &content, &layout, &modules, &items, confirmed).await?;
+        rustpal_transfer::import(db, &content, &layout, &modules, &items, confirmed, key_set)
+            .await?;
     if !saved {
         bail!("the site changed in the meantime, so nothing was imported; try again");
     }

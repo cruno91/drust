@@ -304,6 +304,7 @@ for (const theme of themes) {
 
     await visit(page, own, '/user/account', theme, `${dir}/two-factor-account.png`);
     await visit(page, own, '/user/account/two-factor', theme, `${dir}/two-factor-start.png`);
+    await page.getByLabel('Your password').fill('a long enough password');
     await page.getByRole('button', { name: 'Set up' }).click();
     const secret = (await page.locator('code').first().textContent()) ?? '';
     await page.waitForLoadState('networkidle');

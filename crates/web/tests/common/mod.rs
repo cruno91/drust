@@ -24,6 +24,7 @@ pub struct Reply {
     pub status: StatusCode,
     pub location: Option<String>,
     pub cookies: Vec<String>,
+    pub cache_control: Option<String>,
     pub body: String,
 }
 
@@ -121,6 +122,10 @@ impl Client {
             .headers()
             .get(header::LOCATION)
             .map(|value| value.to_str().unwrap().to_owned());
+        let cache_control = response
+            .headers()
+            .get(header::CACHE_CONTROL)
+            .map(|value| value.to_str().unwrap().to_owned());
         let cookies = response
             .headers()
             .get_all(header::SET_COOKIE)
@@ -132,6 +137,7 @@ impl Client {
             status,
             location,
             cookies,
+            cache_control,
             body: String::from_utf8_lossy(&bytes).into_owned(),
         }
     }

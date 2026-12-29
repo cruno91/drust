@@ -183,6 +183,11 @@ impl User {
 
         login_limit::clear(db, name, address).await?;
         if crate::two_factor::is_enrolled(db, UserId(user.id)).await? {
+            // Someone who has the password but not the code cannot try again
+            // by starting over.
+            if Self::second_step_locked(db, UserId(user.id)).await? {
+                return Err(Error::TooManyAttempts);
+            }
             let token = crate::two_factor::start_challenge(db, UserId(user.id)).await?;
             return Ok(LogIn::Challenge(token));
         }

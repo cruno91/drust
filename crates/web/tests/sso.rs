@@ -135,6 +135,14 @@ async fn an_account_with_the_verified_email_is_logged_in_and_skips_the_local_cod
     .execute(&db)
     .await
     .unwrap();
+    // Accounts with two-factor login are only linked by their owner.
+    sqlx::query!(
+        "INSERT INTO user_identity (provider, subject, user_id) VALUES ('work', 'sub-ada', $1)",
+        id.0
+    )
+    .execute(&db)
+    .await
+    .unwrap();
 
     let reply = through_provider(
         &site,

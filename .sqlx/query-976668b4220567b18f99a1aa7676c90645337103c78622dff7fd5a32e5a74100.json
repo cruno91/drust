@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, active, signup IS NULL AS \"confirmed!\" FROM users WHERE lower(email) = lower($1)",
+  "query": "SELECT id, active, signup IS NULL AS \"confirmed!\",\n            EXISTS(SELECT 1 FROM user_totp WHERE user_id = users.id AND confirmed_at IS NOT NULL) AS \"two_factor!\",\n            EXISTS(SELECT 1 FROM user_roles WHERE user_id = users.id\n                AND role_id NOT IN ('authenticated', 'anonymous')) AS \"has_roles!\"\n        FROM users WHERE lower(email) = lower($1)",
   "describe": {
     "columns": [
       {
@@ -30,6 +30,18 @@
         "name": "confirmed!",
         "type_info": "Bool",
         "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "two_factor!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "has_roles!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -40,8 +52,10 @@
     "nullable": [
       false,
       false,
+      null,
+      null,
       null
     ]
   },
-  "hash": "c1d995cf1526e6be291a2c21a0d26e393aaf9e0fe40c2fa04d73944e38c64cdc"
+  "hash": "976668b4220567b18f99a1aa7676c90645337103c78622dff7fd5a32e5a74100"
 }

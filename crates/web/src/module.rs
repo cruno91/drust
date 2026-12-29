@@ -66,6 +66,10 @@ impl Module for WebModule {
             Arc::new(Uploads(self.files.clone())),
             Arc::new(Rendering(self.renderer.clone())),
             Arc::new(self.settings),
+            Arc::new(crate::two_factor::KeyCheck {
+                db: self.db.clone(),
+                key_set: self.settings.secret_key,
+            }),
             Arc::new(SearchIndex(self.db.clone())),
         ]
     }

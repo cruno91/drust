@@ -1,11 +1,11 @@
 //! Signing in with an identity provider (OpenID Connect), and the pages that
 //! administrators use to set providers up.
 
-use std::{collections::BTreeMap, net::SocketAddr};
+use std::collections::BTreeMap;
 
 use axum::{
     Extension, Json,
-    extract::{ConnectInfo, Path, Query, State},
+    extract::{Path, Query, State},
     http::{HeaderMap, header},
     response::{AppendHeaders, IntoResponse, Redirect, Response},
 };
@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use crate::{
     App, Error, Result,
     accounts::notice,
-    session::{audit_name, client_address, session_cookie},
+    session::{audit_name, session_cookie},
     visitor::Visitor,
 };
 
@@ -69,14 +69,7 @@ fn secret_key(app: &App) -> Option<&SecretKey> {
 }
 
 /// Sends the person to the provider.
-async fn start(
-    app: &App,
-    visitor: &Visitor,
-    headers: &HeaderMap,
-    peer: SocketAddr,
-    provider: &str,
-    link: bool,
-) -> Result<Response> {
+async fn start(app: &App, visitor: &Visitor, provider: &str, link: bool) -> Result<Response> {
     let link_user = if link {
         Some(visitor.account.id().ok_or(Error::Denied)?)
     } else {
@@ -85,12 +78,7 @@ async fn start(
     let Some(key) = secret_key(app) else {
         return Ok(failed(visitor));
     };
-    let address = client_address(app, headers, peer);
-    let started = match oidc::limit_start(&app.db, address).await {
-        Ok(()) => oidc::begin(&app.db, key, provider, &callback(app, provider), link_user).await,
-        Err(error) => Err(error),
-    };
-    match started {
+    match oidc::begin(&app.db, key, provider, &callback(app, provider), link_user).await {
         Ok(started) => Ok((
             AppendHeaders([state_cookie(app, &started.state, STATE_SECONDS)]),
             Redirect::to(&started.url),
@@ -100,7 +88,6 @@ async fn start(
             tracing::info!(target: "audit", provider, reason, "single sign-on could not start");
             Ok(failed(visitor))
         }
-        Err(AuthError::TooManyAttempts) => Ok(failed(visitor)),
         Err(error) => Err(error.into()),
     }
 }
@@ -108,25 +95,21 @@ async fn start(
 pub(crate) async fn sign_in(
     State(app): State<App>,
     Extension(visitor): Extension<Visitor>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    headers: HeaderMap,
     Path(provider): Path<String>,
 ) -> Result<Response> {
     if visitor.user.is_some() {
         return Ok(Redirect::to("/").into_response());
     }
-    start(&app, &visitor, &headers, peer, &provider, false).await
+    start(&app, &visitor, &provider, false).await
 }
 
 /// For someone who is logged in and adds a provider to their account.
 pub(crate) async fn link(
     State(app): State<App>,
     Extension(visitor): Extension<Visitor>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    headers: HeaderMap,
     Path(provider): Path<String>,
 ) -> Result<Response> {
-    start(&app, &visitor, &headers, peer, &provider, true).await
+    start(&app, &visitor, &provider, true).await
 }
 
 #[derive(Deserialize)]

@@ -602,3 +602,125 @@ async fn deleting_a_user_removes_their_links_to_providers(db: PgPool) {
     .unwrap();
     assert_eq!(waiting, 0);
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn many_sign_ins_can_start_from_one_address(db: PgPool) {
+    let mock = Mock::start().await;
+    provider(&db, &mock).await;
+    for _ in 0..12 {
+        oidc::begin(&db, &key(), "work", REDIRECT, None)
+            .await
+            .unwrap();
+    }
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn an_account_with_two_factor_login_is_not_linked_by_email(db: PgPool) {
+    let mock = Mock::start().await;
+    provider(&db, &mock).await;
+    let id = person(&db, "ada", Some("ada@example.com")).await;
+    sqlx::query!(
+        "INSERT INTO user_totp (user_id, secret, confirmed_at) VALUES ($1, '\\x00', now())",
+        id.0
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    let result = plain(&db, &mock, ada(true), NewAccounts::Open).await;
+    assert!(matches!(result, Err(Error::SignIn(_))));
+    assert_eq!(count(&db, "identity").await, 0);
+    // The owner can still link it when logged in.
+    let linked = sign_in(
+        &db,
+        &mock,
+        ada(true),
+        NewAccounts::Closed,
+        Some(id),
+        Tricks::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(linked, SignedIn::Linked(id));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn an_account_with_roles_is_not_linked_by_email_when_someone_changed_its_address(db: PgPool) {
+    let mock = Mock::start().await;
+    provider(&db, &mock).await;
+    let admin = person(&db, "boss", Some("boss@example.com")).await;
+    sqlx::query(
+        "INSERT INTO roles (id, label, is_admin) VALUES ('administrator', 'Administrator', true)",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO user_roles (user_id, role_id) VALUES ($1, 'administrator')")
+        .bind(admin.0)
+        .execute(&db)
+        .await
+        .unwrap();
+    // A user administrator sets the address to one they control.
+    User::set_email(&db, admin, Some("attacker@example.com"))
+        .await
+        .unwrap();
+    let attacker = Identity {
+        subject: "subject-attacker",
+        email: Some("attacker@example.com"),
+        email_verified: true,
+        name: None,
+    };
+    let result = plain(&db, &mock, attacker, NewAccounts::Open).await;
+    assert!(matches!(result, Err(Error::SignIn(_))));
+    assert_eq!(count(&db, "identity").await, 0);
+    assert_eq!(count(&db, "users").await, 1);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn changing_the_issuer_forgets_who_was_linked_through_the_old_one(db: PgPool) {
+    let mock = Mock::start().await;
+    provider(&db, &mock).await;
+    let id = person(&db, "ada", Some("ada@example.com")).await;
+    plain(&db, &mock, ada(true), NewAccounts::Closed)
+        .await
+        .unwrap();
+    assert_eq!(count(&db, "identity").await, 1);
+
+    // Saving again with the same issuer keeps them.
+    provider(&db, &mock).await;
+    assert_eq!(count(&db, "identity").await, 1);
+
+    let other = Mock::start().await;
+    provider(&db, &other).await;
+    assert_eq!(count(&db, "identity").await, 0);
+    assert!(oidc::identities(&db, id).await.unwrap().is_empty());
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_provider_with_a_token_address_without_https_is_refused(db: PgPool) {
+    let mock = Mock::start().await;
+    provider(&db, &mock).await;
+    mock.set_token_endpoint("http://tokens.example.com/token");
+    let result = oidc::begin(&db, &key(), "work", REDIRECT, None).await;
+    assert!(matches!(result, Err(Error::SignIn(_))));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn an_account_has_one_identity_at_a_provider_even_when_links_race(db: PgPool) {
+    let mock = Mock::start().await;
+    provider(&db, &mock).await;
+    let id = person(&db, "ada", None).await;
+    let insert = |subject: &'static str| {
+        let db = db.clone();
+        async move {
+            sqlx::query!(
+                "INSERT INTO user_identity (provider, subject, user_id) VALUES ('work', $1, $2)",
+                subject,
+                id.0
+            )
+            .execute(&db)
+            .await
+        }
+    };
+    assert!(insert("one").await.is_ok());
+    assert!(insert("two").await.is_err());
+}
