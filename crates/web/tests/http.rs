@@ -3954,3 +3954,182 @@ async fn a_module_cannot_reuse_the_id_of_another(db: PgPool) {
         assert!(error.to_string().contains(id), "{error}");
     }
 }
+
+fn found(reply: &Reply) -> Vec<String> {
+    let props = reply.props();
+    props["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|result| result["title"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+fn searchable(title: &str, state: &str, body: &str) -> Value {
+    json!({
+        "title": title, "state": state, "alias": "",
+        "fields": { "body": [{ "type": "html", "value": format!("<p>{body}</p>") }] },
+    })
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn the_search_page_shows_only_published_content_with_marked_words(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    for (title, state, body) in [
+        (
+            "Public lighthouse",
+            "published",
+            "A tall lighthouse by the sea",
+        ),
+        ("Secret lighthouse", "draft", "A hidden lighthouse plan"),
+    ] {
+        let reply = admin
+            .post("/node/add/article", searchable(title, state, body))
+            .await;
+        assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+    }
+    // An administrator can open the draft, and still does not find it here: the
+    // results are the same for everyone, so that counts agree.
+    for client in [&visitor, &admin] {
+        let reply = client.get("/search?q=lighthouse").await;
+        assert_eq!(reply.status, StatusCode::OK);
+        assert_eq!(found(&reply), ["Public lighthouse"]);
+        let props = reply.props();
+        assert_eq!(props["total"], 1);
+        assert!(
+            props["results"][0]["snippet"]
+                .as_str()
+                .unwrap()
+                .contains("<mark>lighthouse</mark>")
+        );
+    }
+    let empty = visitor.get("/search").await;
+    assert_eq!(empty.props()["searched"], false);
+    assert_eq!(
+        found(&visitor.get("/search?q=nothingmatches").await).len(),
+        0
+    );
+    // Words with markup are shown as words.
+    let props = visitor.get("/search?q=%3Cscript%3E").await.props();
+    assert_eq!(props["q"], "<script>");
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn the_search_page_needs_the_permission_to_view_content(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    admin
+        .post(
+            "/node/add/article",
+            searchable("Open", "published", "words"),
+        )
+        .await;
+    assert_eq!(visitor.get("/search?q=words").await.status, StatusCode::OK);
+    let revoke = json!({ "role": "anonymous", "permission": "access content", "granted": false });
+    admin.post("/admin/permissions", revoke).await;
+    assert_eq!(
+        visitor.get("/search?q=words").await.status,
+        StatusCode::FORBIDDEN
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn search_pages_are_kept_apart_by_what_was_searched_for(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    for (title, body) in [("Cats", "about cats"), ("Dogs", "about dogs")] {
+        admin
+            .post("/node/add/article", searchable(title, "published", body))
+            .await;
+    }
+    assert_eq!(found(&visitor.get("/search?q=cats").await), ["Cats"]);
+    assert_eq!(found(&visitor.get("/search?q=dogs").await), ["Dogs"]);
+    assert_eq!(found(&visitor.get("/search?q=cats").await), ["Cats"]);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn views_with_exposed_filters_keep_the_values_in_the_address(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    for (title, body) in [("Alpha story", "tide"), ("Beta story", "moon")] {
+        admin
+            .post("/node/add/article", searchable(title, "published", body))
+            .await;
+    }
+    let view = json!({
+        "id": "stories", "label": "Stories", "path": "/stories", "permission": null,
+        "content_type": "article", "filters": [],
+        "sort": { "by": "title", "descending": false }, "page_size": 10,
+        "exposed": [{ "key": "q", "label": "Search", "kind": { "type": "keywords" } }],
+    });
+    let reply = admin
+        .post("/admin/views", json!({ "original": null, "changed": view }))
+        .await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+
+    let titles = |reply: &Reply| -> Vec<String> {
+        reply.props()["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|node| node["title"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let all = visitor.get("/stories").await;
+    assert_eq!(titles(&all), ["Alpha story", "Beta story"]);
+    assert_eq!(all.props()["controls"][0]["key"], "q");
+    let chosen = visitor.get("/stories?q=moon").await;
+    assert_eq!(titles(&chosen), ["Beta story"]);
+    assert_eq!(chosen.props()["controls"][0]["value"], "moon");
+    // Nothing that fits means no filter, and not an error.
+    assert_eq!(visitor.get("/stories?q=%20").await.status, StatusCode::OK);
+    assert_eq!(titles(&visitor.get("/stories?q=%20").await).len(), 2);
+    assert_eq!(
+        titles(&visitor.get("/stories?q=moon").await),
+        ["Beta story"]
+    );
+    // A draft is not found by the filter.
+    admin
+        .post(
+            "/node/add/article",
+            searchable("Gamma story", "draft", "moon"),
+        )
+        .await;
+    assert_eq!(
+        titles(&visitor.get("/stories?q=moon").await),
+        ["Beta story"]
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_view_with_a_value_filter_is_cached_for_each_choice(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    article_with_new_fields(&admin).await;
+    for (title, size) in [("Small one", "small"), ("Large one", "large")] {
+        let mut node = article(title, None);
+        node["alias"] = json!("");
+        node["fields"] = json!({ "size": [{ "type": "text", "value": size }] });
+        let reply = admin.post("/node/add/article", node).await;
+        assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+    }
+    let view = json!({
+        "id": "sizes", "label": "Sizes", "path": "/sizes", "permission": null,
+        "content_type": "article", "filters": [],
+        "sort": { "by": "title", "descending": false }, "page_size": 10,
+        "exposed": [{ "key": "size", "label": "Size", "kind": { "type": "equals", "field": "size" } }],
+    });
+    let reply = admin
+        .post("/admin/views", json!({ "original": null, "changed": view }))
+        .await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+    let count = |reply: Reply| reply.props()["nodes"].as_array().unwrap().len();
+    assert_eq!(count(visitor.get("/sizes").await), 2);
+    assert_eq!(count(visitor.get("/sizes?size=large").await), 1);
+    assert_eq!(count(visitor.get("/sizes?size=small").await), 1);
+    // Another order of the same values is the same page.
+    assert_eq!(count(visitor.get("/sizes?size=large&x=1").await), 1);
+    assert_eq!(count(visitor.get("/sizes?x=1&size=large").await), 1);
+    assert_eq!(count(visitor.get("/sizes").await), 2);
+}

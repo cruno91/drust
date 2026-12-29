@@ -2,13 +2,13 @@ use std::collections::BTreeMap;
 
 use axum::{
     Extension, Json,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{StatusCode, Uri},
     response::{IntoResponse, Redirect, Response},
 };
 use rustpal_core::{Access, CacheMetadata, Renderable};
 use rustpal_entity::{Error as EntityError, NODE_LIST_TAG};
-use rustpal_views::{ADMINISTER_VIEWS, Display, Results, Table, View, Viewer};
+use rustpal_views::{ADMINISTER_VIEWS, Control, Display, Results, Table, View, Viewer};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -21,6 +21,8 @@ struct ViewPage {
     table: Table,
     path: String,
     access: Access,
+    /// The filters that visitors choose, with what they chose.
+    controls: Vec<Control>,
 }
 
 impl Renderable for ViewPage {
@@ -38,6 +40,7 @@ impl Renderable for ViewPage {
             "headings": self.headings,
             "rows": self.table.rows,
             "grouped": self.view.group_by.is_some(),
+            "controls": self.controls,
         }))
     }
     fn cache_metadata(&self) -> CacheMetadata {
@@ -52,22 +55,31 @@ pub(crate) async fn show(app: &App, visitor: &Visitor, view: View, uri: &Uri) ->
     if !access.is_allowed() {
         return Err(Error::Denied);
     }
-    let page = uri
-        .query()
-        .and_then(|query| query.split('&').find_map(|part| part.strip_prefix("page=")))
+    let query = Query::<BTreeMap<String, String>>::try_from_uri(uri)
+        .map(|Query(query)| query)
+        .unwrap_or_default();
+    let page = query
+        .get("page")
         .and_then(|page| page.parse().ok())
         .unwrap_or(1);
-    let results = app.views.run(&view, page).await?;
+    let exposed = app.views.exposed(&view, &query).await?;
+    let results = app.views.run(&exposed.view, page).await?;
     let table = rows(app, visitor, &view, &results).await?;
     let headings = view.headings(&app.content.types().await?);
-    visitor.show(&ViewPage {
+    let shown = ViewPage {
         view,
         headings,
         results,
         table,
         path: uri.path().to_owned(),
         access,
-    })
+        controls: exposed.controls,
+    };
+    // Every search is a page of its own, and none is worth keeping.
+    if exposed.keywords {
+        return Ok(visitor.page(shown.component(), shown.props()?));
+    }
+    visitor.show(&shown)
 }
 
 async fn rows(app: &App, visitor: &Visitor, view: &View, results: &Results) -> Result<Table> {
@@ -113,6 +125,7 @@ async fn form_props(app: &App, view: Option<&View>) -> Result<Value> {
         "view": view,
         "types": app.content.types().await?,
         "terms": terms,
+        "vocabularies": app.content.vocabularies().await?,
         "permissions": permissions,
     }))
 }

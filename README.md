@@ -69,6 +69,20 @@ curl http://127.0.0.1:3000/api/v1/content/article \
   -d '{"title": "Hello", "fields": {"body": "<p>Hi</p>"}}'
 ```
 
+## Search
+
+Published content can be searched at `/search` (needs the permission to view content). The index holds the live version of
+published content only: title (most weight), text fields and list labels, and term names. Drafts, unpublished content and a
+draft waiting beside a live page are never in it, so everyone, administrators included, sees the same results and counts. It is
+kept up to date when content is saved, and rebuilt by the background job `search.reindex` (queued by the migration, by an
+import, and when a term, content type or the search language changes). Words are matched as the site's **Language of search**
+says (Settings): `simple` matches exact words, `english` also finds "running" for "run". The status page shows how much of the
+published content can be found.
+
+Views can have filters that visitors choose (words, a term, a field value, a range of dates or numbers). The values are in the
+address, such as `/news?q=tide&day_from=2026-01-01`. A bad value is ignored. Pages that depend on typed words are not cached. A view can sort by
+**best match**, if it has a filter on words.
+
 ## Move a site's setup
 
 Content types, taxonomy vocabularies, views, menus, blocks, settings, account settings and roles can be moved to

@@ -14,6 +14,7 @@ mod module_routes;
 mod node;
 mod renderer;
 mod reports;
+mod search;
 mod session;
 mod setup;
 mod taxonomy;
@@ -46,6 +47,7 @@ pub use assets::Assets;
 pub use error::{Error, Result};
 pub use module::{modules, modules_with};
 pub use renderer::Renderer;
+pub use search::reindex_job;
 pub use setup::setup;
 
 const CACHED_PAGES: u64 = 10_000;

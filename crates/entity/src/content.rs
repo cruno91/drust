@@ -11,6 +11,7 @@ use crate::{
     field_types::{self, CONTENT},
     node::Fields,
     references::{References, index_references},
+    search::{SearchLanguage, enqueue_reindex, index_node},
     workflow::set_published,
 };
 
@@ -104,6 +105,8 @@ impl Content {
         if original.workflow != changed.workflow {
             tags.extend(self.change_workflow(&mut tx, changed).await?);
         }
+        // Fields and states decide what is searchable.
+        enqueue_reindex(&mut tx).await?;
         config::update(
             &mut tx,
             &format!("{TYPE_PREFIX}{}", original.id),
@@ -798,6 +801,8 @@ impl Content {
         } else {
             set_alias(&mut tx, node.alias.as_deref(), id).await?;
             index_references(&mut tx, &content_type, Some(id)).await?;
+            let language = SearchLanguage::current(&mut tx).await?;
+            index_node(&mut tx, &self.field_types, &content_type, id, language).await?;
         }
 
         node.id = Some(EntityId(id));

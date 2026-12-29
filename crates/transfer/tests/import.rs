@@ -131,6 +131,7 @@ fn view(term: Value) -> Value {
         "content_type": "page",
         "display": { "type": "teasers" },
         "group_by": null,
+        "exposed": [],
         "filters": [{ "test": "tagged", "term": term }],
         "sort": { "by": "created", "descending": true },
         "page_size": 10,
@@ -1052,4 +1053,29 @@ async fn a_view_cannot_be_imported_at_the_path_of_a_page_of_a_module(db: PgPool)
     .await
     .unwrap();
     assert!(!saved);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn the_search_language_and_exposed_filters_move_between_sites(db: PgPool) {
+    let site = Site::new(db).await;
+    let mut items = site.items().await;
+    assert_eq!(items["site"]["search_language"], "simple");
+    items.get_mut("site").unwrap()["search_language"] = json!("german");
+    site.import(&items).await;
+    assert_eq!(site.items().await["site"]["search_language"], "german");
+
+    // A file from before search leaves the language alone.
+    let mut old = site.items().await;
+    old.get_mut("site")
+        .unwrap()
+        .as_object_mut()
+        .unwrap()
+        .remove("search_language");
+    assert!(!site.check(&old).await.has_changes());
+    site.import(&old).await;
+    assert_eq!(site.items().await["site"]["search_language"], "german");
+
+    // A language that does not exist is refused.
+    items.get_mut("site").unwrap()["search_language"] = json!("klingon");
+    assert!(!site.check(&items).await.problems.is_empty());
 }

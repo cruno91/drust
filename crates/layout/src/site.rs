@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use rustpal_cache::invalidate;
-use rustpal_entity::{Error, Result, config};
+use rustpal_entity::{Error, Result, SearchLanguage, config, enqueue_reindex};
 use serde::{Deserialize, Serialize};
 
 use crate::{Known, Layout, LinkTarget};
@@ -20,6 +20,10 @@ pub struct Site {
     /// Look of administration pages.
     #[serde(default = "default_theme")]
     pub admin_theme: String,
+    /// How search cuts up and shortens words. Sites from before search have
+    /// no shortening.
+    #[serde(default)]
+    pub search_language: SearchLanguage,
 }
 
 /// Sites from before there were themes keep looking as they did.
@@ -77,6 +81,9 @@ impl Layout {
         }
         let mut tx = self.db.begin().await?;
         config::update(&mut tx, CONFIG, original, site).await?;
+        if original.search_language != site.search_language {
+            enqueue_reindex(&mut tx).await?;
+        }
         invalidate(&mut tx, &[Site::CACHE_TAG.to_owned()]).await?;
         tx.commit().await?;
         Ok(())

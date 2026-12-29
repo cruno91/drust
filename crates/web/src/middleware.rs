@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, net::SocketAddr, sync::Arc};
 use axum::{
     body::{Body, Bytes, to_bytes},
     extract::{ConnectInfo, Request, State},
-    http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header},
+    http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, header},
     middleware::Next,
     response::{IntoResponse, Response},
 };
@@ -83,7 +83,7 @@ pub(crate) async fn cache_pages(
     let key = format!(
         "{} {}",
         request.headers().contains_key(INERTIA),
-        request.uri()
+        page_address(request.uri())
     );
     if let Some(page) = app.pages.get(&key).await? {
         return Ok((page.headers, page.body).into_response());
@@ -124,6 +124,18 @@ pub(crate) async fn cache_pages(
     };
     app.pages.set(key, page, &metadata, snapshot);
     Ok(Response::from_parts(parts, Body::from(body)))
+}
+
+/// The address a page is kept under. The values in the address change what
+/// pages show, such as search words and view filters, so they are part of it,
+/// in a fixed order: the same choices are one page, whatever order they come in.
+fn page_address(uri: &Uri) -> String {
+    let Some(query) = uri.query() else {
+        return uri.path().to_owned();
+    };
+    let mut parts: Vec<_> = query.split('&').filter(|part| !part.is_empty()).collect();
+    parts.sort_unstable();
+    format!("{}?{}", uri.path(), parts.join("&"))
 }
 
 /// Whether the page is for visitors, and not for running the site.
@@ -199,4 +211,18 @@ pub(crate) async fn add_client_address(
     let address = client_address(&app, request.headers(), peer);
     request.extensions_mut().insert(ClientAddress(address));
     next.run(request).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pages_are_kept_under_their_values_in_a_fixed_order() {
+        let address = |uri: &str| page_address(&uri.parse().unwrap());
+        assert_eq!(address("/news"), "/news");
+        assert_eq!(address("/news?b=2&a=1"), address("/news?a=1&b=2"));
+        assert_ne!(address("/search?q=cats"), address("/search?q=dogs"));
+        assert_ne!(address("/news?a=1"), address("/news"));
+    }
 }

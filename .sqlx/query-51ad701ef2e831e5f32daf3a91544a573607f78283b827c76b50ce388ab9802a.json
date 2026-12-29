@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO jobs (kind, payload)\n        SELECT $1, '{\"after\": 0}'::jsonb\n        WHERE NOT EXISTS (\n            SELECT FROM jobs WHERE kind = $1 AND payload = '{\"after\": 0}'::jsonb\n                AND attempts < max_attempts AND (locked_until IS NULL OR locked_until < now())\n        )",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "51ad701ef2e831e5f32daf3a91544a573607f78283b827c76b50ce388ab9802a"
+}
