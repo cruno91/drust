@@ -33,7 +33,7 @@
 
 <ul class="cards plain">
   {#each checks as check, index (index)}
-    <li class="card {check.severity}">
+    <li class="card is-{check.severity}">
       <strong>{check.title}: {words[check.severity]}</strong>
       <p class:error={check.severity === 'problem'}>{check.message}</p>
     </li>
@@ -78,11 +78,11 @@
     gap: 0.5rem;
   }
 
-  .card.warning {
+  .card.is-warning {
     border-left: 0.3rem solid var(--accent);
   }
 
-  .card.problem {
+  .card.is-problem {
     border-left: 0.3rem solid var(--danger);
   }
 
