@@ -92,8 +92,9 @@ impl Content {
                 source: row.source,
                 to_content: row.target_path.is_none(),
                 target: row.target_path.unwrap_or_else(|| {
-                    row.alias
-                        .unwrap_or_else(|| format!("/node/{}", row.target_entity.unwrap_or_default()))
+                    row.alias.unwrap_or_else(|| {
+                        format!("/node/{}", row.target_entity.unwrap_or_default())
+                    })
                 }),
                 status: u16::try_from(row.status).unwrap_or(301),
                 automatic: row.automatic,

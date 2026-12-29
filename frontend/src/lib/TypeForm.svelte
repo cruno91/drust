@@ -32,6 +32,10 @@
       id: type?.id ?? '',
       label: type?.label ?? '',
       workflow: type?.workflow ?? '',
+      path_pattern: type?.path_pattern ?? '',
+      description_field: type?.seo?.description_field ?? '',
+      image_field: type?.seo?.image_field ?? '',
+      in_sitemap: type?.seo?.in_sitemap ?? true,
       fields: (type?.fields ?? []).map((field) => ({
         ...field,
         options: field.options ?? [],
@@ -63,11 +67,18 @@
 
   function save(event: SubmitEvent) {
     event.preventDefault();
-    const { id, label, workflow, fields } = $state.snapshot(form);
+    const { id, label, workflow, fields, path_pattern, description_field, image_field, in_sitemap } =
+      $state.snapshot(form);
     onsave({
       id,
       label,
       ...(workflow ? { workflow } : {}),
+      ...(path_pattern.trim() ? { path_pattern: path_pattern.trim() } : {}),
+      seo: {
+        ...(description_field ? { description_field } : {}),
+        ...(image_field ? { image_field } : {}),
+        in_sitemap,
+      },
       // Settings that a field type does not use are left out.
       fields: fields.map(({ saved, options, content_types, ...field }) => ({
         ...field,
@@ -92,6 +103,33 @@
       {/each}
     </select>
   </Field>
+  <Field label="Path pattern (optional)" error={errors.path_pattern}>
+    <input type="text" placeholder="/blog/[year]/[title]" bind:value={form.path_pattern} />
+  </Field>
+  <p class="muted">
+    Editors do not type paths when this is set. You can use [title], [type], [year], [month], [day]
+    and [field:field_id].
+  </p>
+  <Field label="Description for search engines" error={errors['seo.description_field']}>
+    <select bind:value={form.description_field}>
+      <option value="">None: the editor writes it on each page</option>
+      {#each form.fields.filter((field) => ['text', 'long_text', 'rich_text'].includes(field.field_type)) as field (field)}
+        <option value={field.name}>{field.label}</option>
+      {/each}
+    </select>
+  </Field>
+  <Field label="Image for sharing" error={errors['seo.image_field']}>
+    <select bind:value={form.image_field}>
+      <option value="">None</option>
+      {#each form.fields.filter((field) => field.field_type === 'media') as field (field)}
+        <option value={field.name}>{field.label}</option>
+      {/each}
+    </select>
+  </Field>
+  <label class="check">
+    <input type="checkbox" bind:checked={form.in_sitemap} />
+    Include in the sitemap
+  </label>
   {#each form.fields as field, index (field)}
     <fieldset class="card">
       <legend>Field {index + 1}</legend>

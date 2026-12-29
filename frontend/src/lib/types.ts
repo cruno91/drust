@@ -125,6 +125,9 @@ export interface ContentType {
   /** The ID of the workflow, if changes to content are moderated. */
   workflow?: string | null;
   fields: FieldDefinition[];
+  /** How paths are made, such as `/blog/[year]/[title]`. */
+  path_pattern?: string | null;
+  seo?: { description_field?: string | null; image_field?: string | null; in_sitemap: boolean };
 }
 
 export interface Role {

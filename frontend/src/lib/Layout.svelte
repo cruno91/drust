@@ -5,6 +5,7 @@
   import AdminBar from './AdminBar.svelte';
   import Blocks from './Blocks.svelte';
   import type { ShownBlock } from './blocks';
+  import { applyHead, type Head } from './head';
   import type { CurrentUser } from './types';
 
   let { children }: { children: Snippet } = $props();
@@ -14,6 +15,11 @@
   const hasSidebar = $derived(blocks?.some(({ region }) => region === 'sidebar') ?? false);
   // Only public pages can have a layout of their own.
   const Themed = $derived(blocks ? themes.find(({ id }) => id === page.props.theme)?.layout : null);
+
+  // The server writes the tags for search engines into the first page.
+  $effect(() => {
+    applyHead(page.props.head as Head | null);
+  });
 
   // The server sets the theme of the first page. Later pages can have another.
   $effect(() => {

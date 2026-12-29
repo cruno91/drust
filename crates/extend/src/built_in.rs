@@ -6,7 +6,8 @@ use std::sync::Arc;
 use rustpal_auth::{ADMINISTER_PERMISSIONS, ADMINISTER_USERS, Permission};
 use rustpal_core::FieldType;
 use rustpal_entity::{
-    ADMINISTER_CONTENT_TYPES, ADMINISTER_WORKFLOWS, can_manage_terms, workflow_permissions,
+    ADMINISTER_CONTENT_TYPES, ADMINISTER_REDIRECTS, ADMINISTER_WORKFLOWS, can_manage_terms,
+    workflow_permissions,
 };
 use rustpal_layout::{ADMINISTER_BLOCKS, ADMINISTER_MENUS, ADMINISTER_SITE, BlockType};
 use rustpal_media::{ADMINISTER_IMAGE_STYLES, can_browse};
@@ -112,6 +113,12 @@ impl Module for Entity {
                 "/admin/types",
                 40,
                 Requires::Permission(ADMINISTER_CONTENT_TYPES),
+            ),
+            link(
+                "Redirects",
+                "/admin/config/redirects",
+                55,
+                Requires::Permission(ADMINISTER_REDIRECTS),
             ),
             link(
                 "Workflows",

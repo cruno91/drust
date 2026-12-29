@@ -12,8 +12,11 @@ mod middleware;
 mod module;
 mod module_routes;
 mod node;
+mod path_job;
+mod redirects;
 mod renderer;
 mod reports;
+mod seo;
 mod session;
 mod setup;
 mod taxonomy;
@@ -65,6 +68,8 @@ pub struct App {
     behind_proxy: bool,
     site_url: String,
     modules: Arc<Modules>,
+    /// The most addresses in one sitemap file.
+    sitemap_size: i64,
 }
 
 impl App {
@@ -115,6 +120,7 @@ impl App {
             renderer: None,
             behind_proxy: false,
             site_url: "http://localhost".to_owned(),
+            sitemap_size: seo::SITEMAP_LIMIT,
         };
         // Until `with_mail`, email is written to the log.
         app.modules = Arc::new(app.modules.as_ref().clone().with(Arc::new(
@@ -139,6 +145,14 @@ impl App {
     pub fn with_renderer(mut self, renderer: Renderer) -> Self {
         self.renderer = Some(renderer);
         self.update_web_module();
+        self
+    }
+
+    /// Splits the sitemap into files of this many addresses. Search engines
+    /// accept 50,000, which is the default.
+    #[must_use]
+    pub fn with_sitemap_size(mut self, size: i64) -> Self {
+        self.sitemap_size = size.max(1);
         self
     }
 
@@ -172,6 +186,7 @@ impl App {
             db: self.db.clone(),
             files: self.files.clone(),
             renderer: self.renderer.clone(),
+            content: Some(self.content.clone()),
             settings: reports::Settings {
                 secure_cookies: self.secure_cookies,
                 behind_proxy: self.behind_proxy,
@@ -319,6 +334,15 @@ impl App {
                 get(admin::account_settings).post(admin::save_account_settings),
             )
             .route("/admin/people/{id}", post(admin::update_user))
+            .route("/sitemap.xml", get(seo::sitemap))
+            .route("/sitemap/{file}", get(seo::sitemap_file))
+            .route("/robots.txt", get(seo::robots))
+            .route(
+                "/admin/config/redirects",
+                get(redirects::list).post(redirects::create),
+            )
+            .route("/admin/config/redirects/delete", post(redirects::delete))
+            .route("/admin/types/{id}/paths", post(admin::regenerate_paths))
             .route("/admin/reports/status", get(reports::status))
             .route("/admin/reports/jobs/{id}/retry", post(reports::retry_job))
             .route("/admin/reports/jobs/{id}/delete", post(reports::delete_job))

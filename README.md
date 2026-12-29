@@ -69,6 +69,28 @@ curl http://127.0.0.1:3000/api/v1/content/article \
   -d '{"title": "Hello", "fields": {"body": "<p>Hi</p>"}}'
 ```
 
+## Paths, redirects, sitemap and search tags
+
+- **Redirects.** When the path of published content changes, the old path redirects (301) to the content, wherever
+  it is then. Under Redirects (`/admin/config/redirects`, permission "Manage redirects") administrators also add
+  redirects by hand. A redirect cannot loop or lead to another redirect, cannot take the path of a page of the site,
+  a view or content, and only leaves the site when an administrator enters an `https://` address. Redirects are
+  looked up last, after content, views and the pages of modules, and are not part of an export.
+- **Path patterns.** A content type can have a pattern such as `/blog/[year]/[title]`. Tokens: `[title]`, `[type]`,
+  `[year]`, `[month]`, `[day]` (from the date the content was made) and `[field:field_id]` (the first value of a
+  text, list, number or date field). Parts are made lower case with hyphens, accents removed (`Ærø café!` becomes
+  `aero-cafe`), and a number is added when the path is taken (`-2`, `-3`). The content form offers "Make the path
+  from the title". On the content type, "Update all paths" queues a job that gives existing content its pattern
+  path in batches; the old paths redirect.
+- **Sitemap.** `/sitemap.xml` lists published content that anonymous visitors may view, with its last change, using
+  `SITE_URL`. Past 50,000 addresses it becomes a list of `/sitemap/1.xml`, `/sitemap/2.xml` and so on. Content
+  types can be left out, and so can single pages ("Ask search engines to leave this page out"). `/robots.txt` names
+  the sitemap. Both are cached and change with the content.
+- **Tags for search engines and sharing.** The server writes the title, description, canonical link, Open Graph and
+  Twitter card tags into the head of every content page, with or without server-side rendering. A content type picks
+  a text field for the description and an image field for the shared image, and can have a field of the type
+  "Search and sharing" for a title, a description and "leave out of search engines" on each page.
+
 ## Move a site's setup
 
 Content types, taxonomy vocabularies, views, menus, blocks, settings, account settings and roles can be moved to

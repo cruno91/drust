@@ -31,6 +31,7 @@ rustpal-transfer.workspace = true
 rustpal-views.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+time.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "net", "signal"] }

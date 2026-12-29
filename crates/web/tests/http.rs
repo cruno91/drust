@@ -2711,6 +2711,7 @@ async fn administration_links_come_from_the_modules_and_respect_permissions(db: 
             "Image styles",
             "Content types",
             "Workflows",
+            "Redirects",
             "Taxonomy",
             "Views",
             "Menus",
@@ -2724,7 +2725,7 @@ async fn administration_links_come_from_the_modules_and_respect_permissions(db: 
     );
     let props = admin.get("/").await.props();
     assert_eq!(
-        props["user"]["adminLinks"][5],
+        props["user"]["adminLinks"][6],
         json!({ "label": "Taxonomy", "url": "/admin/taxonomy" })
     );
 

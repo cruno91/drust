@@ -186,6 +186,45 @@ pub(crate) async fn update_type(
     Ok(visitor.invalid("AdminType", edit_type_props(&app, &id).await?, &errors))
 }
 
+#[derive(Deserialize)]
+pub(crate) struct PathUpdate {
+    /// Leave the paths that content already has.
+    only_missing: bool,
+}
+
+/// Starts giving existing content the paths of the type's pattern.
+pub(crate) async fn regenerate_paths(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+    Path(id): Path<String>,
+    Json(update): Json<PathUpdate>,
+) -> Result<Response> {
+    visitor.require(&ADMINISTER_CONTENT_TYPES)?;
+    let content_type = app.content.content_type(&id).await?;
+    if content_type.path_pattern.is_none() {
+        let errors = BTreeMap::from([(
+            "form".to_owned(),
+            "Save a path pattern for this content type first.".to_owned(),
+        )]);
+        return Ok(visitor.invalid("AdminType", edit_type_props(&app, &id).await?, &errors));
+    }
+    let payload = crate::path_job::Payload {
+        content_type: id.clone(),
+        only_missing: update.only_missing,
+        after: 0,
+    };
+    let mut connection = app.db.acquire().await?;
+    rustpal_system::enqueue(
+        &mut connection,
+        crate::path_job::REGENERATE_PATHS,
+        &payload,
+        None,
+    )
+    .await?;
+    tracing::info!(target: "audit", user = actor(&visitor), content_type = id, "paths of content queued for update");
+    Ok(Redirect::to(&format!("/admin/types/{id}?queued=1")).into_response())
+}
+
 pub(crate) async fn defined_permissions(app: &App) -> Result<PermissionRegistry> {
     let site = SiteDefinition::load(&app.content).await?;
     Ok(app.modules.permissions(&site)?)

@@ -4,13 +4,15 @@
 use std::sync::Arc;
 
 use object_store::ObjectStore;
+use rustpal_entity::Content;
 use rustpal_extend::{Module, Modules, built_in_modules};
-use rustpal_system::{ScheduledTask, StatusCheck};
+use rustpal_system::{JobHandler, ScheduledTask, StatusCheck};
 use sqlx::PgPool;
 
 use crate::{
     Renderer, Result,
     account_tasks::DeleteStale,
+    path_job::RegeneratePaths,
     reports::{Rendering, Settings, Uploads},
 };
 
@@ -29,6 +31,7 @@ pub fn modules_with(
         db: db.clone(),
         files,
         renderer: None,
+        content: None,
         settings: Settings {
             secure_cookies: true,
             behind_proxy: false,
@@ -47,6 +50,8 @@ pub(crate) struct WebModule {
     pub db: PgPool,
     pub files: Arc<dyn ObjectStore>,
     pub renderer: Option<Renderer>,
+    /// For jobs that change content. Set once the content exists.
+    pub content: Option<Arc<Content>>,
     pub settings: Settings,
 }
 
@@ -65,6 +70,18 @@ impl Module for WebModule {
             Arc::new(Rendering(self.renderer.clone())),
             Arc::new(self.settings),
         ]
+    }
+
+    fn job_handlers(&self) -> Vec<Arc<dyn JobHandler>> {
+        self.content
+            .iter()
+            .map(|content| -> Arc<dyn JobHandler> {
+                Arc::new(RegeneratePaths {
+                    db: self.db.clone(),
+                    content: content.clone(),
+                })
+            })
+            .collect()
     }
 
     fn scheduled_tasks(&self) -> Vec<Arc<dyn ScheduledTask>> {

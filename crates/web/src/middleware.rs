@@ -171,6 +171,7 @@ pub(crate) async fn identify(
         site: app.layout.site().await?,
         blocks,
         content_type: None,
+        head: None,
         user,
         account,
         assets: app.assets.clone(),
