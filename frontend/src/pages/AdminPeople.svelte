@@ -55,7 +55,7 @@
   </ul>
 {/if}
 <div class="scroll">
-  <table>
+  <table class="stacked">
     <thead><tr><th>Name</th><th>Email address</th><th>Roles</th><th>Can log in</th></tr></thead>
     <tbody>
       {#each users as user (user.id)}
@@ -64,8 +64,8 @@
             {user.name}{user.isSelf ? ' (you)' : ''}
             {#if user.unverified}<span class="muted">Not confirmed yet</span>{/if}
           </th>
-          <td>{user.email ?? ''}</td>
-          <td>
+          <td data-label="Email address">{user.email ?? ''}</td>
+          <td data-label="Roles">
             {#if user.unverified}
               <span class="muted">Roles can be given once the account is confirmed.</span>
             {/if}
@@ -81,7 +81,7 @@
               </label>
             {/each}
           </td>
-          <td>
+          <td data-label="Can log in">
             <input
               type="checkbox"
               aria-label={`${user.name} can log in`}

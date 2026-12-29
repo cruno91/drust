@@ -36,7 +36,10 @@ function watch(page: Page): string[] {
   const problems: string[] = [];
   page.on('pageerror', (error) => problems.push(`script error: ${error.message}`));
   page.on('console', (message) => {
-    if (message.type() === 'error') problems.push(`console: ${message.text()}`);
+    // The browser itself reports every 403 and 404 page this way. That is not a script error.
+    if (message.type() === 'error' && !/Failed to load resource/.test(message.text())) {
+      problems.push(`console: ${message.text()}`);
+    }
     if (/hydrat/i.test(message.text())) problems.push(`hydration: ${message.text()}`);
   });
   return problems;
@@ -75,13 +78,76 @@ async function addArticle(page: Page, title: string): Promise<string> {
   return new URL(page.url()).pathname;
 }
 
-async function visit(page: Page, problems: string[], path: string, theme: string, shot: string) {
+async function visit(
+  page: Page,
+  problems: string[],
+  path: string,
+  theme: string,
+  shot: string,
+  status?: number,
+) {
   const response = await page.goto(path);
-  expect(response?.status(), path).toBeLessThan(400);
+  if (status) expect(response?.status(), path).toBe(status);
+  else expect(response?.status(), path).toBeLessThan(400);
   await page.waitForLoadState('networkidle');
   await expect(page.locator('html'), path).toHaveAttribute('data-theme', theme);
   await page.screenshot({ path: shot, fullPage: true });
   expect(problems, path).toEqual([]);
+}
+
+/** Adds a content type with a date and a date and time, and content that has them. */
+async function addEvent(page: Page): Promise<string> {
+  const origin = new URL(page.url()).origin;
+  const headers = { Origin: origin };
+  const field = (name: string, label: string, field_type: string) => ({
+    name,
+    label,
+    field_type,
+    required: false,
+    multiple: false,
+    vocabulary: null,
+  });
+  await page.request.post('/admin/types', {
+    headers,
+    data: {
+      id: 'event',
+      label: 'Event',
+      fields: [field('day', 'Day', 'date'), field('starts', 'Starts', 'date_time')],
+    },
+  });
+  await page.request.post('/admin/views', {
+    headers,
+    data: {
+      changed: {
+        id: 'events',
+        label: 'Events',
+        path: '/events',
+        permission: null,
+        content_type: 'event',
+        filters: [],
+        sort: { by: 'created', descending: true },
+        page_size: 10,
+        display: {
+          type: 'table',
+          columns: [{ kind: 'title' }, { kind: 'field', name: 'starts' }, { kind: 'created' }],
+        },
+        group_by: null,
+      },
+    },
+  });
+  await page.request.post('/node/add/event', {
+    headers,
+    data: {
+      title: 'A party',
+      state: 'published',
+      alias: '/party',
+      fields: {
+        day: [{ type: 'date', value: '2026-12-04' }],
+        starts: [{ type: 'date_time', value: '2026-12-04T10:30:00Z' }],
+      },
+    },
+  });
+  return '/party';
 }
 
 const name = (path: string) => path.replace(/^\//, '').replace(/\//g, '_') || 'home';
@@ -97,16 +163,19 @@ for (const theme of themes) {
     await chooseTheme(admin, theme);
     await openRegistration(admin);
     const article = await addArticle(admin, `A page in the ${theme} theme`);
-    for (const path of adminPages) {
+    const event = await addEvent(admin);
+    for (const path of [...adminPages, event, '/events']) {
       await visit(admin, adminProblems, path, theme, `${dir}/admin-${name(path)}.png`);
     }
 
     // A visitor who is not logged in, so server-side rendering is used.
     const visitor = await browser.newPage();
     const visitorProblems = watch(visitor);
-    for (const path of [...publicPages, article]) {
+    for (const path of [...publicPages, article, event, '/events']) {
       await visit(visitor, visitorProblems, path, theme, `${dir}/visitor-${name(path)}.png`);
     }
+    await visit(visitor, visitorProblems, '/node/999999', theme, `${dir}/visitor-missing.png`, 404);
+    await visit(visitor, visitorProblems, '/admin/content', theme, `${dir}/visitor-denied.png`, 403);
     await admin.close();
     await visitor.close();
   });

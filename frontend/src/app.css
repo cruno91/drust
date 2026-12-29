@@ -208,6 +208,39 @@ button.plain {
   overflow-x: auto;
 }
 
+ul.plain {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A table whose rows become small blocks on a phone, each cell with its heading. */
+@media (max-width: 32rem) {
+  table.stacked thead {
+    display: none;
+  }
+
+  table.stacked :is(tbody, tr, th, td) {
+    display: block;
+  }
+
+  table.stacked tr {
+    border-bottom: 1px solid var(--line);
+  }
+
+  table.stacked :is(th, td) {
+    border-bottom: 0;
+    padding: 0.3rem 0.75rem;
+  }
+
+  table.stacked td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    color: var(--muted, inherit);
+    font-size: 0.8rem;
+  }
+}
+
 table {
   width: 100%;
   border-collapse: collapse;
