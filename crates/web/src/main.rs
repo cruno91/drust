@@ -96,6 +96,11 @@ async fn import(db: &sqlx::PgPool, folder: &Path, mode: Mode) -> anyhow::Result<
     // Importing does not touch uploads.
     let files = Arc::new(InMemory::new());
     let modules = rustpal_web::modules_with(db, files.clone(), added_modules())?;
+    // Without the built frontend, any theme is accepted.
+    let dist = PathBuf::from(env::var("FRONTEND_DIST").unwrap_or("frontend/dist".into()));
+    let themes = Assets::load(&dist)
+        .map(|assets| assets.theme_ids())
+        .unwrap_or_default();
     let content = Arc::new(modules.content(db.clone())?);
     let views = Views::new(db.clone(), content.clone());
     let media = MediaLibrary::new(db.clone(), files);
@@ -105,7 +110,8 @@ async fn import(db: &sqlx::PgPool, folder: &Path, mode: Mode) -> anyhow::Result<
         views,
         media,
         modules.block_types()?,
-    );
+    )
+    .with_themes(themes);
 
     let (report, _) =
         rustpal_transfer::import(db, &content, &layout, &modules, &items, None).await?;

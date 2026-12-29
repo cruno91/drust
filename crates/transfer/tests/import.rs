@@ -1053,3 +1053,58 @@ async fn a_view_cannot_be_imported_at_the_path_of_a_page_of_a_module(db: PgPool)
     .unwrap();
     assert!(!saved);
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_role_with_an_unknown_permission_is_reported_by_name(db: PgPool) {
+    let site = Site::new(db).await;
+    let mut items = site.items().await;
+    items.insert(
+        "role.writer".into(),
+        json!({
+            "id": "writer",
+            "label": "Writer",
+            "is_admin": false,
+            "permissions": ["fly to the moon"],
+        }),
+    );
+    let report = site.check(&items).await;
+    assert!(
+        report
+            .problems
+            .iter()
+            .any(|problem| problem
+                == "role.writer: The permission “fly to the moon” does not exist."),
+        "{:?}",
+        report.problems
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn the_site_settings_and_blocks_of_a_file_are_checked_like_the_forms(db: PgPool) {
+    let mut site = Site::new(db).await;
+    site.layout = site.layout.clone().with_themes(vec!["default".into()]);
+    let mut items = site.items().await;
+    let mut settings = items["site"].clone();
+    settings["theme"] = json!("nonexistent");
+    items.insert("site".into(), settings);
+    let block = json!({
+        "title": "",
+        "region": "sidebar",
+        "block_type": "text",
+        "settings": { "text": "<p>Hi</p>" },
+        "show": { "paths": [], "content_types": ["nothing"], "roles": ["nobody"] },
+    });
+    items.insert("blocks".into(), json!([block]));
+    let report = site.check(&items).await;
+    for problem in [
+        "site: Choose a theme.",
+        "blocks: Choose content types that exist.",
+        "blocks: Choose roles that exist.",
+    ] {
+        assert!(
+            report.problems.iter().any(|found| found == problem),
+            "{problem}: {:?}",
+            report.problems
+        );
+    }
+}

@@ -9,7 +9,7 @@ use axum::{
     http::{HeaderMap, header},
     response::{IntoResponse, Redirect, Response},
 };
-use rustpal_auth::{Error as AuthError, User};
+use rustpal_auth::{Error as AuthError, LogIn, User};
 use serde::Deserialize;
 
 use crate::{
@@ -80,12 +80,16 @@ pub(crate) async fn log_in(
     Json(form): Json<Credentials>,
 ) -> Result<Response> {
     let address = client_address(&app, &headers, peer);
-    let error = match User::log_in(&app.db, &form.name, &form.password, address).await {
-        Ok(Some(token)) => {
+    let error = match User::log_in_as(&app.db, &form.name, &form.password, address).await {
+        Ok(LogIn::Session(token)) => {
             tracing::info!(target: "audit", user = %audit_name(&form.name), "logged in");
             return Ok((set_cookie(&app, &token, TWO_WEEKS), Redirect::to("/")).into_response());
         }
-        Ok(None) => {
+        Ok(LogIn::WaitingForApproval) => {
+            tracing::info!(target: "audit", user = %audit_name(&form.name), "login refused: waiting for approval");
+            "Your account is waiting for approval by an administrator.".to_owned()
+        }
+        Ok(LogIn::Refused) => {
             tracing::info!(target: "audit", user = %audit_name(&form.name), "login failed: wrong name or password");
             "The name or password is incorrect.".to_owned()
         }

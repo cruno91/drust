@@ -670,6 +670,14 @@ async fn views_list_content_at_their_path(db: PgPool) {
         visitor.get("/news?page=3").await.status,
         StatusCode::NOT_FOUND
     );
+    for page in ["0", "abc", "-1", ""] {
+        let url = format!("/news?page={page}");
+        assert_eq!(
+            visitor.get(&url).await.status,
+            StatusCode::NOT_FOUND,
+            "{url}"
+        );
+    }
 
     // New content, and changes to the view, show up on cached pages.
     let mut node = article("Four", None);
@@ -800,14 +808,22 @@ async fn content_can_use_media(db: PgPool) {
     );
     admin.post(&item, json!({ "name": "Minutes" })).await;
     assert_eq!(name(visitor.get("/hello").await.props()), "Minutes");
-    admin.post(&format!("{item}/delete"), json!({})).await;
+    // A file that pages use is not deleted behind their backs.
+    let refused = admin.post(&format!("{item}/delete"), json!({})).await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(
-        visitor.get("/hello").await.props()["fields"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
+        refused.props()["errors"]["form"],
+        "This file is used by \u{201c}First\u{201d}. Remove it from there first."
     );
+    assert_eq!(name(visitor.get("/hello").await.props()), "Minutes");
+    // Once nothing uses it, it can go.
+    let id = admin.get("/hello").await.props()["node"]["id"].to_string();
+    let edit = format!("/node/{id}/edit");
+    let revision = admin.get(&edit).await.props()["node"]["revision"].as_i64();
+    admin.post(&edit, article("First", revision)).await;
+    let deleted = admin.post(&format!("{item}/delete"), json!({})).await;
+    assert_eq!(deleted.status, StatusCode::SEE_OTHER);
+    assert_eq!(admin.get(&item).await.status, StatusCode::NOT_FOUND);
 }
 
 fn png(width: u32, height: u32) -> Vec<u8> {
@@ -1075,7 +1091,18 @@ async fn images_in_text_follow_the_library(db: PgPool) {
         .post(&manage, json!({ "name": "Fjord", "alt": "Blue water" }))
         .await;
     assert!(body(visitor.get("/hello").await.props()).contains("Blue water"));
-    admin.post(&format!("{manage}/delete"), json!({})).await;
+    // Text that shows the image uses it, so the file stays until the text
+    // does not.
+    let refused = admin.post(&format!("{manage}/delete"), json!({})).await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let node_id = admin.get("/hello").await.props()["node"]["id"].to_string();
+    let edit = format!("/node/{node_id}/edit");
+    let revision = admin.get(&edit).await.props()["node"]["revision"].as_i64();
+    let mut plain = article("First", revision);
+    plain["fields"]["body"] = json!([{ "type": "html", "value": "<p>Look:</p>" }]);
+    admin.post(&edit, plain).await;
+    let deleted = admin.post(&format!("{manage}/delete"), json!({})).await;
+    assert_eq!(deleted.status, StatusCode::SEE_OTHER);
     assert_eq!(body(visitor.get("/hello").await.props()), "<p>Look:</p>");
 }
 
@@ -1157,6 +1184,22 @@ async fn blocks_surround_public_pages(db: PgPool) {
         block("Articles", json!(["article"]))
     ]);
     let change = json!({ "original": original, "changed": changed });
+    // Content types and roles that do not exist are mistakes, not wishes.
+    let mut wrong = block("Wrong", json!(["nonexistent"]));
+    wrong["show"]["roles"] = json!(["nobody"]);
+    let reply = admin
+        .post(
+            "/admin/blocks",
+            json!({ "original": original, "changed": [wrong] }),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let errors = reply.props()["errors"].clone();
+    assert_eq!(
+        errors["blocks.0.content_types"],
+        "Choose content types that exist."
+    );
+    assert_eq!(errors["blocks.0.roles"], "Choose roles that exist.");
     assert_eq!(
         visitor.post("/admin/blocks", change.clone()).await.status,
         StatusCode::FORBIDDEN
@@ -1473,6 +1516,20 @@ async fn a_role_that_may_only_archive_can_archive_but_not_edit(db: PgPool) {
     let archive = json!({ "state": "archived", "revision": revision, "note": "Outdated" });
     let reply = ola.post(&state, archive).await;
     assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+    // The archived page is not theirs to see, so they are not sent to an
+    // error page: they are told what happened.
+    assert_eq!(
+        reply.location.as_deref(),
+        Some("/admin/content?notice=hidden")
+    );
+    let list = ola.get("/admin/content?notice=hidden").await.props();
+    assert!(
+        list["notice"]
+            .as_str()
+            .unwrap()
+            .starts_with("Your change was saved.")
+    );
+    assert!(ola.get("/admin/content").await.props()["notice"].is_null());
     assert_eq!(visitor.get("/hello").await.status, StatusCode::FORBIDDEN);
     // Only the state changed.
     let page = admin.get("/hello").await.props();
@@ -1871,6 +1928,22 @@ async fn registration_can_wait_for_an_administrators_approval(db: PgPool) {
         StatusCode::UNPROCESSABLE_ENTITY,
         "not approved yet"
     );
+    // Only someone who knows the password is told why. A wrong password, and
+    // a name that nobody has, get the same answer as always.
+    assert_eq!(
+        waiting.props()["errors"]["name"],
+        "Your account is waiting for approval by an administrator."
+    );
+    for (name, password) in [("eve", "wrong password"), ("nobody", PASSWORD)] {
+        let refused = visitor
+            .post("/user/login", json!({ "name": name, "password": password }))
+            .await;
+        assert_eq!(
+            refused.props()["errors"]["name"],
+            "The name or password is incorrect.",
+            "{name}"
+        );
+    }
 
     let admin = visitor.log_in("admin").await;
     let people = admin.get("/admin/people").await.props();
@@ -2683,7 +2756,7 @@ async fn reports_need_the_permission_to_view_them(db: PgPool) {
     );
     assert_eq!(
         link_labels(&worker.get("/").await.props()),
-        ["Content", "Status", "Log"]
+        ["Status", "Log"]
     );
 }
 
@@ -2734,8 +2807,14 @@ async fn administration_links_come_from_the_modules_and_respect_permissions(db: 
     let role = rustpal_auth::RoleId::new("editor").unwrap();
     User::create(&db, "ed", PASSWORD, &[role]).await.unwrap();
     let ed = visitor.log_in("ed").await;
-    assert_eq!(link_labels(&ed.get("/").await.props()), ["Content"]);
-    for permission in ["administer views", "administer site", "create media"] {
+    // Nothing to do with content, so no empty list of it to open.
+    assert!(link_labels(&ed.get("/").await.props()).is_empty());
+    for permission in [
+        "edit any article content",
+        "administer views",
+        "administer site",
+        "create media",
+    ] {
         let grant = json!({ "role": "editor", "permission": permission, "granted": true });
         admin.post("/admin/permissions", grant).await;
     }
@@ -3887,13 +3966,10 @@ async fn what_a_module_adds_appears_on_the_site(db: PgPool) {
     let role = rustpal_auth::RoleId::new("viewer").unwrap();
     User::create(&db, "vi", PASSWORD, &[role]).await.unwrap();
     let vi = visitor.log_in("vi").await;
-    assert_eq!(link_labels(&vi.get("/").await.props()), ["Content"]);
+    assert!(link_labels(&vi.get("/").await.props()).is_empty());
     let grant = json!({ "role": "viewer", "permission": "view the weather", "granted": true });
     admin.post("/admin/permissions", grant).await;
-    assert_eq!(
-        link_labels(&vi.get("/").await.props()),
-        ["Content", "Weather"]
-    );
+    assert_eq!(link_labels(&vi.get("/").await.props()), ["Weather"]);
 }
 
 fn check_message(status: &Value, title: &str) -> (String, String) {
@@ -3953,4 +4029,303 @@ async fn a_module_cannot_reuse_the_id_of_another(db: PgPool) {
             .unwrap();
         assert!(error.to_string().contains(id), "{error}");
     }
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn text_with_the_nul_character_is_refused_instead_of_failing(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    // Logged out, in a form and in the address.
+    let login = visitor
+        .post("/user/login", json!({ "name": "a\u{0}b", "password": "x" }))
+        .await;
+    assert_eq!(login.status, StatusCode::BAD_REQUEST);
+    assert!(
+        login
+            .body
+            .contains("Text cannot contain the NUL character.")
+    );
+    let raw = Request::post("/user/password")
+        .header("x-inertia", "true")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(r#"{"email":"a\u0000b@example.com"}"#))
+        .unwrap();
+    assert_eq!(visitor.send(raw).await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        admin.get("/admin/reports/logs?search=%00").await.status,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        admin.get("/admin/content-search?text=%00").await.status,
+        StatusCode::BAD_REQUEST
+    );
+    let created = admin
+        .post("/node/add/article", article("Has a \u{0} in it", None))
+        .await;
+    assert_eq!(created.status, StatusCode::BAD_REQUEST);
+    // A backslash and letters that only look like the character are text.
+    let backslash = admin
+        .post("/node/add/article", article(r"Looks like \u0000", None))
+        .await;
+    assert_eq!(backslash.status, StatusCode::SEE_OTHER);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn the_nul_character_is_refused_whichever_way_it_comes_in(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let json_as = |kind: &str, url: &str, body: &str| {
+        Request::post(url.to_owned())
+            .header("x-inertia", "true")
+            .header(header::CONTENT_TYPE, kind.to_owned())
+            .body(Body::from(body.to_owned()))
+            .unwrap()
+    };
+    // Any case, and any type with the suffix, is JSON to the server.
+    for kind in ["Application/JSON", "application/vnd.x+json"] {
+        let request = json_as(kind, "/user/login", r#"{"name":"a\u0000b","password":"x"}"#);
+        let reply = visitor.send(request).await;
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{kind}");
+        assert_eq!(
+            reply.props()["message"],
+            "Text cannot contain the NUL character."
+        );
+    }
+    // In the path, logged out. The site shows the error page for it.
+    let reply = visitor.get("/node/add/%00").await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    assert_eq!(reply.props()["status"], 400);
+    // The API answers in its own format.
+    let request = Request::get("/api/v1/content/%00")
+        .body(Body::empty())
+        .unwrap();
+    let reply = visitor.send(request).await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    let problem: Value = serde_json::from_str(&reply.body).unwrap();
+    assert_eq!(problem["status"], 400);
+    assert_eq!(problem["detail"], "Text cannot contain the NUL character.");
+    let request = Request::post("/api/v1/content/article")
+        .header(header::CONTENT_TYPE, "Application/JSON")
+        .body(Body::from(r#"{"title":"a\u0000b"}"#))
+        .unwrap();
+    let reply = visitor.send(request).await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    assert!(reply.body.contains("\"detail\""));
+    // In the text of an upload.
+    let admin = visitor.log_in("admin").await;
+    let reply = upload(&admin, "notes.txt", "alt\0text", b"hello").await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let errors: Value = serde_json::from_str(&reply.body).unwrap();
+    assert_eq!(
+        errors["errors"]["alt"],
+        "Text cannot contain the NUL character."
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn an_old_failed_job_can_still_be_tried_again(db: PgPool) {
+    let admin = Client::site(&db).await.log_in("admin").await;
+    let mut first = 0;
+    for _ in 0..101 {
+        let id = sqlx::query_scalar!(
+            "INSERT INTO jobs (kind, payload, attempts, max_attempts, last_error)
+            VALUES ('unknown_kind', '{}', 5, 5, 'broken') RETURNING id"
+        )
+        .fetch_one(&db)
+        .await
+        .unwrap();
+        // The first one is beyond the newest hundred that the page lists.
+        first = if first == 0 { id } else { first };
+    }
+    let retried = admin
+        .post(&format!("/admin/reports/jobs/{first}/retry"), json!({}))
+        .await;
+    assert_eq!(retried.status, StatusCode::SEE_OTHER);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_failed_email_shows_who_and_what_and_cannot_be_retried(db: PgPool) {
+    let admin = Client::site(&db).await.log_in("admin").await;
+    let payload = json!({
+        "to": "ann@example.com",
+        "subject": "Reset your password",
+        "text": "",
+        "error": "no server",
+    });
+    let id = sqlx::query_scalar!(
+        "INSERT INTO jobs (kind, payload, attempts, max_attempts, last_error)
+        VALUES ('send_email', $1, 5, 5, 'no server') RETURNING id",
+        payload
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    let props = admin.get("/admin/reports/status").await.props();
+    let job = &props["failedJobs"][0];
+    assert_eq!(job["label"], "Email");
+    assert_eq!(
+        job["details"],
+        json!(["To: ann@example.com", "Subject: Reset your password"])
+    );
+    assert_eq!(job["retryable"], false);
+    assert!(!props.to_string().contains("\"text\""));
+    let retry = admin
+        .post(&format!("/admin/reports/jobs/{id}/retry"), json!({}))
+        .await;
+    assert_eq!(retry.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let attempts = sqlx::query_scalar!("SELECT attempts FROM jobs WHERE id = $1", id)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(attempts, 5);
+    let delete = admin
+        .post(&format!("/admin/reports/jobs/{id}/delete"), json!({}))
+        .await;
+    assert_eq!(delete.status, StatusCode::SEE_OTHER);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn mistakes_are_explained_in_plain_sentences(db: PgPool) {
+    let admin = Client::site(&db).await.log_in("admin").await;
+    let errors = |reply: &Reply| reply.props()["errors"].clone();
+
+    let role = json!({ "id": "anonymous", "label": "Again" });
+    let reply = admin.post("/admin/roles", role).await;
+    assert_eq!(errors(&reply)["id"], "A role with this ID already exists.");
+    let role = json!({ "id": "Bad Role", "label": "Bad" });
+    let reply = admin.post("/admin/roles", role).await;
+    assert_eq!(
+        errors(&reply)["id"],
+        "Use lowercase letters, digits and underscores."
+    );
+
+    let reply = admin.post("/admin/roles/anonymous/delete", json!({})).await;
+    assert_eq!(
+        reply.props()["message"],
+        "This role is built in, so it cannot be deleted or made an administrator."
+    );
+
+    // A whole number field refuses text, and says what to enter.
+    let kind = json!({
+        "id": "counted", "label": "Counted",
+        "fields": [{ "name": "count", "label": "Count", "field_type": "integer" }],
+    });
+    admin.post("/admin/types", kind).await;
+    let wrong = json!({
+        "title": "Wrong", "state": "published", "alias": "",
+        "fields": { "count": [{ "type": "text", "value": "many" }] },
+    });
+    let reply = admin.post("/node/add/counted", wrong).await;
+    assert_eq!(errors(&reply)["fields.count"], "Enter a whole number.");
+
+    // Saving old content again says so, with a full sentence.
+    admin.post("/node/add/article", article("Old", None)).await;
+    let id = admin.get("/hello").await.props()["node"]["id"].to_string();
+    let edit = admin.get(&format!("/node/{id}/edit")).await.props();
+    let stale = edit["node"]["revision"].as_i64().unwrap() + 100;
+    let reply = admin
+        .post(&format!("/node/{id}/edit"), article("Newer", Some(stale)))
+        .await;
+    assert_eq!(
+        errors(&reply)["form"],
+        "Someone else has changed this content since you opened it."
+    );
+
+    let token = json!({ "name": "t", "read_only": true, "days": 0 });
+    let reply = admin.post("/user/account/tokens", token).await;
+    assert_eq!(
+        serde_json::from_str::<Value>(&reply.body).unwrap()["errors"]["name"],
+        "Choose how long the token works."
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn the_status_page_says_where_email_goes(db: PgPool) {
+    let admin = Client::site(&db).await.log_in("admin").await;
+    let status = admin.get("/admin/reports/status").await.props();
+    let (severity, message) = check_message(&status, "Email");
+    assert_eq!(severity, "warning");
+    assert!(message.contains("only written to the log"), "{message}");
+
+    let app = App::new(
+        db.clone(),
+        Arc::new(InMemory::new()),
+        Assets::default(),
+        true,
+    )
+    .unwrap()
+    .with_mail(
+        Mailer::smtp("smtps://user:secret@mail.example.com:465", "a@example.com").unwrap(),
+        SITE_URL,
+    );
+    let visitor = Client {
+        router: router(app),
+        cookie: None,
+    };
+    let login = json!({ "name": "admin", "password": PASSWORD });
+    let cookie = visitor.post("/user/login", login).await.cookie.unwrap();
+    let admin = Client {
+        router: visitor.router.clone(),
+        cookie: cookie.split(';').next().map(str::to_owned),
+    };
+    let status = admin.get("/admin/reports/status").await;
+    let (severity, message) = check_message(&status.props(), "Email");
+    assert_eq!(severity, "fine");
+    assert_eq!(message, "Email is sent through mail.example.com.");
+    assert!(!status.body.contains("secret"));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn only_themes_that_the_frontend_has_can_be_chosen(db: PgPool) {
+    setup(&db, "admin", PASSWORD).await.unwrap();
+    let dist = std::env::temp_dir().join(format!("rustpal-themes-{}", std::process::id()));
+    std::fs::create_dir_all(dist.join(".vite")).unwrap();
+    std::fs::create_dir_all(dist.join("assets")).unwrap();
+    let manifest = r#"{"src/main.ts":{"file":"","css":["assets/main.css"]}}"#;
+    std::fs::write(dist.join(".vite/manifest.json"), manifest).unwrap();
+    std::fs::write(
+        dist.join("assets/main.css"),
+        ":root[data-theme=default]{--a:1}:root[data-theme=fjord]{--a:2}",
+    )
+    .unwrap();
+    let assets = Assets::load(&dist).unwrap();
+    std::fs::remove_dir_all(&dist).unwrap();
+    let app = App::new(db.clone(), Arc::new(InMemory::new()), assets, true).unwrap();
+    let visitor = Client {
+        router: router(app),
+        cookie: None,
+    };
+    let login = json!({ "name": "admin", "password": PASSWORD });
+    let cookie = visitor.post("/user/login", login).await.cookie.unwrap();
+    let admin = Client {
+        router: visitor.router.clone(),
+        cookie: cookie.split(';').next().map(str::to_owned),
+    };
+
+    let original = admin.get("/admin/site").await.props()["settings"].take();
+    let with = |theme: &str| {
+        let mut changed = original.clone();
+        changed["theme"] = json!(theme);
+        json!({ "original": original, "changed": changed })
+    };
+    let reply = admin.post("/admin/site", with("nonexistent")).await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(reply.props()["errors"]["theme"], "Choose a theme.");
+    let reply = admin.post("/admin/site", with("fjord")).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn the_focal_point_is_shown_as_it_was_entered(db: PgPool) {
+    let admin = Client::site(&db).await.log_in("admin").await;
+    let reply = upload(&admin, "fjord.png", "A fjord", &png(100, 50)).await;
+    let id = serde_json::from_str::<Value>(&reply.body).unwrap()["id"].take();
+    let page = format!("/admin/media/{id}");
+    admin
+        .post(
+            &format!("{page}/focal-point"),
+            json!({ "x": 0.9, "y": 0.1 }),
+        )
+        .await;
+    let shown = admin.get(&page).await.props();
+    assert_eq!(shown["item"]["focalPoint"], json!([0.9, 0.1]));
 }

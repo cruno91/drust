@@ -54,15 +54,32 @@ impl Plugin for BuiltIn {
     }
 }
 
+impl BuiltIn {
+    /// What to tell people whose value was not accepted.
+    fn hint(&self) -> &'static str {
+        match self.id {
+            "text" => "Enter text on one line.",
+            "long_text" => "Enter text.",
+            "integer" => "Enter a whole number.",
+            "decimal" => "Enter a number.",
+            "boolean" => "Choose yes or no.",
+            "date" => "Enter a date such as 2026-12-04.",
+            "date_time" => "Enter a date and a time.",
+            "link" => "Enter an address starting with https:// or /, on one line.",
+            "email" => "Enter a valid email address.",
+            LIST => "Choose one of the options.",
+            RICH_TEXT => "Enter formatted text.",
+            _ => "Choose a valid value.",
+        }
+    }
+}
+
 impl FieldType for BuiltIn {
     fn validate(&self, value: &FieldValue) -> Result<()> {
         if (self.accepts)(value) {
             Ok(())
         } else {
-            Err(Error::InvalidField(format!(
-                "expected {}",
-                self.label.to_lowercase()
-            )))
+            Err(Error::InvalidField(self.hint().into()))
         }
     }
     fn widget(&self) -> &str {

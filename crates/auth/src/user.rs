@@ -59,6 +59,17 @@ pub struct NewUser<'a> {
     pub unverified: bool,
 }
 
+/// How a try to log in ended.
+#[derive(Debug, PartialEq, Eq)]
+pub enum LogIn {
+    /// The token of the new session.
+    Session(String),
+    /// The password is right, but an administrator has to approve the account.
+    WaitingForApproval,
+    /// The name or password is wrong, or the account is blocked.
+    Refused,
+}
+
 impl User {
     pub async fn create(
         db: &PgPool,
@@ -124,10 +135,25 @@ impl User {
         password: &str,
         address: IpAddr,
     ) -> Result<Option<String>> {
+        Ok(match Self::log_in_as(db, name, password, address).await? {
+            LogIn::Session(token) => Some(token),
+            LogIn::WaitingForApproval | LogIn::Refused => None,
+        })
+    }
+
+    /// Like `log_in`, but says when the password was right and an
+    /// administrator has not approved the account yet. That is only said to
+    /// someone who knows the password, so it tells nobody else anything.
+    pub async fn log_in_as(
+        db: &PgPool,
+        name: &str,
+        password: &str,
+        address: IpAddr,
+    ) -> Result<LogIn> {
         let name = name.trim();
         login_limit::start(db, name, address).await?;
         let user = sqlx::query!(
-            "SELECT id, password_hash, active FROM users
+            "SELECT id, password_hash, active, signup = 'pending' AS \"waiting\" FROM users
             WHERE lower(name) = lower($1) OR lower(email) = lower($1)
             ORDER BY lower(name) = lower($1) DESC LIMIT 1",
             name
@@ -137,15 +163,18 @@ impl User {
 
         // A name wins over an address that is the same, so that nobody can take
         // over the login of someone whose name looks like an address.
-        let user = user.filter(|user| user.active);
+        let user = user.filter(|user| user.active || user.waiting == Some(true));
         let Some(user) = user else {
             // Take as long as a wrong password would, so that response times do
             // not reveal which names exist.
             hash_password(password.to_owned()).await?;
-            return Ok(None);
+            return Ok(LogIn::Refused);
         };
         if !verify_password(password.to_owned(), user.password_hash).await? {
-            return Ok(None);
+            return Ok(LogIn::Refused);
+        }
+        if !user.active {
+            return Ok(LogIn::WaitingForApproval);
         }
 
         login_limit::clear(db, name, address).await?;
@@ -161,7 +190,7 @@ impl User {
         )
         .execute(db)
         .await?;
-        Ok(Some(token))
+        Ok(LogIn::Session(token))
     }
 
     /// The user a session belongs to, or `None` if it is no longer valid.

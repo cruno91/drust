@@ -26,7 +26,7 @@ use std::{path::Path, sync::Arc};
 use axum::{
     Router,
     extract::DefaultBodyLimit,
-    middleware::from_fn_with_state,
+    middleware::{from_fn, from_fn_with_state},
     routing::{get, post},
 };
 use module_routes::Routes;
@@ -102,7 +102,8 @@ impl App {
                 views.clone(),
                 media.clone(),
                 modules.block_types()?,
-            ),
+            )
+            .with_themes(assets.theme_ids()),
             modules,
             media,
             files,
@@ -324,6 +325,7 @@ impl App {
             .route("/admin/reports/jobs/{id}/delete", post(reports::delete_job))
             .with_module_routes(routes)?
             .fallback(node::show_alias)
+            .layer(from_fn(middleware::reject_nul))
             .layer(from_fn_with_state(self.clone(), middleware::identify))
             .layer(from_fn_with_state(self.clone(), middleware::cache_pages))
             .layer(from_fn_with_state(self.clone(), middleware::guard))

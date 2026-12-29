@@ -28,7 +28,14 @@ pub(crate) struct ContentFilter {
     /// Only content whose newest version is in this state.
     #[serde(default)]
     state: Option<String>,
+    /// Why the visitor was sent here: `hidden` after a change that took the
+    /// content out of their sight.
+    #[serde(default)]
+    notice: Option<String>,
 }
+
+const HIDDEN_NOTICE: &str = "Your change was saved. You cannot view the content in its new state, \
+    so it is not shown here.";
 
 /// Content the visitor can change or review.
 pub(crate) async fn content(
@@ -90,7 +97,12 @@ pub(crate) async fn content(
         .collect();
     Ok(visitor.page(
         "AdminContent",
-        json!({ "nodes": nodes, "state": filter.state, "states": states }),
+        json!({
+            "nodes": nodes,
+            "state": filter.state,
+            "states": states,
+            "notice": (filter.notice.as_deref() == Some("hidden")).then_some(HIDDEN_NOTICE),
+        }),
     ))
 }
 
@@ -292,6 +304,10 @@ pub(crate) async fn create_role(
             Err(error @ AuthError::DuplicateRole(_)) => Err(("id", error.to_string())),
             result => Ok(result?),
         },
+        Err(AuthError::InvalidRoleId(_)) => Err((
+            "id",
+            "Use lowercase letters, digits and underscores.".to_owned(),
+        )),
         Err(error) => Err(("id", error.to_string())),
     };
     Ok(match result {

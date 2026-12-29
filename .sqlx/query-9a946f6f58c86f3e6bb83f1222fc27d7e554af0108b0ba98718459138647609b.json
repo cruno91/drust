@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, password_hash, active FROM users\n            WHERE lower(name) = lower($1) OR lower(email) = lower($1)\n            ORDER BY lower(name) = lower($1) DESC LIMIT 1",
+  "query": "SELECT id, password_hash, active, signup = 'pending' AS \"waiting\" FROM users\n            WHERE lower(name) = lower($1) OR lower(email) = lower($1)\n            ORDER BY lower(name) = lower($1) DESC LIMIT 1",
   "describe": {
     "columns": [
       {
@@ -35,6 +35,12 @@
             "name": "active"
           }
         }
+      },
+      {
+        "ordinal": 3,
+        "name": "waiting",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -45,8 +51,9 @@
     "nullable": [
       false,
       false,
-      false
+      false,
+      null
     ]
   },
-  "hash": "c9c25eb6936332a2bfa19564e2b166c88eca49fd34b36d5274877ae161d813db"
+  "hash": "9a946f6f58c86f3e6bb83f1222fc27d7e554af0108b0ba98718459138647609b"
 }

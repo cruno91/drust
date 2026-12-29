@@ -35,8 +35,17 @@ const adminPages = [
 function watch(page: Page): string[] {
   const problems: string[] = [];
   page.on('pageerror', (error) => problems.push(`script error: ${error.message}`));
+  page.on('response', (response) => {
+    if (response.status() >= 500) problems.push(`${response.status()} from ${response.url()}`);
+  });
   page.on('console', (message) => {
-    if (message.type() === 'error') problems.push(`console: ${message.text()}`);
+    // The browser itself reports the page's own 403 and 404 this way. That is not a script
+    // error, but a missing stylesheet, image or script is.
+    const ownDocument =
+      /Failed to load resource/.test(message.text()) && message.location().url === page.url();
+    if (message.type() === 'error' && !ownDocument) {
+      problems.push(`console: ${message.text()}`);
+    }
     if (/hydrat/i.test(message.text())) problems.push(`hydration: ${message.text()}`);
   });
   return problems;
@@ -75,13 +84,106 @@ async function addArticle(page: Page, title: string): Promise<string> {
   return new URL(page.url()).pathname;
 }
 
-async function visit(page: Page, problems: string[], path: string, theme: string, shot: string) {
+async function visit(
+  page: Page,
+  problems: string[],
+  path: string,
+  theme: string,
+  shot: string,
+  status?: number,
+) {
   const response = await page.goto(path);
-  expect(response?.status(), path).toBeLessThan(400);
+  if (status) expect(response?.status(), path).toBe(status);
+  else expect(response?.status(), path).toBeLessThan(400);
   await page.waitForLoadState('networkidle');
   await expect(page.locator('html'), path).toHaveAttribute('data-theme', theme);
   await page.screenshot({ path: shot, fullPage: true });
   expect(problems, path).toEqual([]);
+  // Nothing may make the page scroll sideways, and plain lists have no indent.
+  const layout = await page.evaluate(() => ({
+    wider: document.documentElement.scrollWidth - window.innerWidth,
+    indented: [...document.querySelectorAll('ul.plain')].filter(
+      (list) => getComputedStyle(list).paddingLeft !== '0px',
+    ).length,
+  }));
+  expect(layout.wider, `${path} scrolls sideways`).toBeLessThanOrEqual(0);
+  expect(layout.indented, `${path} has an indented plain list`).toBe(0);
+}
+
+/**
+ * Posts setup data, and fails at once if the site refuses it. The runs share one site, so what an
+ * earlier run made is already there, which the site says as "already".
+ */
+async function send(page: Page, path: string, options: { headers: Record<string, string>; data: object }) {
+  const response = await page.request.post(path, options);
+  const text = await response.text();
+  const there = response.status() === 422 && /already/.test(text);
+  expect(response.ok() || there, `${path}: ${response.status()} ${text.slice(0, 300)}`).toBe(true);
+}
+
+/** Adds a content type with a date and a date and time, and content that has them. */
+async function addEvent(page: Page): Promise<string> {
+  const origin = new URL(page.url()).origin;
+  const headers = { Origin: origin };
+  const field = (name: string, label: string, field_type: string) => ({
+    name,
+    label,
+    field_type,
+    required: false,
+    multiple: false,
+    vocabulary: null,
+  });
+  await send(page, '/admin/types', {
+    headers,
+    data: {
+      id: 'event',
+      label: 'Event',
+      fields: [field('day', 'Day', 'date'), field('starts', 'Starts', 'date_time')],
+    },
+  });
+  await send(page, '/admin/views', {
+    headers,
+    data: {
+      changed: {
+        id: 'events',
+        label: 'Events',
+        path: '/events',
+        permission: null,
+        content_type: 'event',
+        filters: [],
+        sort: { by: 'created', descending: true },
+        page_size: 10,
+        display: {
+          type: 'table',
+          columns: [{ kind: 'title' }, { kind: 'field', name: 'starts' }, { kind: 'created' }],
+        },
+        group_by: null,
+      },
+    },
+  });
+  await send(page, '/node/add/event', {
+    headers,
+    data: {
+      title: 'A party',
+      state: 'published',
+      alias: '/party',
+      fields: {
+        day: [{ type: 'date', value: '2026-12-04' }],
+        starts: [{ type: 'date_time', value: '2026-12-04T10:30:00Z' }],
+      },
+    },
+  });
+  // A title that is one long word must not widen the page.
+  await send(page, '/node/add/event', {
+    headers,
+    data: {
+      title: 'Averyveryverylongtitlethathasnospacesinitatallsothatitcannotbebrokenanywhere'.repeat(3),
+      state: 'published',
+      alias: '/long',
+      fields: {},
+    },
+  });
+  return '/party';
 }
 
 const name = (path: string) => path.replace(/^\//, '').replace(/\//g, '_') || 'home';
@@ -97,16 +199,19 @@ for (const theme of themes) {
     await chooseTheme(admin, theme);
     await openRegistration(admin);
     const article = await addArticle(admin, `A page in the ${theme} theme`);
-    for (const path of adminPages) {
+    const event = await addEvent(admin);
+    for (const path of [...adminPages, event, '/events', '/long', '/node/add/event']) {
       await visit(admin, adminProblems, path, theme, `${dir}/admin-${name(path)}.png`);
     }
 
     // A visitor who is not logged in, so server-side rendering is used.
     const visitor = await browser.newPage();
     const visitorProblems = watch(visitor);
-    for (const path of [...publicPages, article]) {
+    for (const path of [...publicPages, article, event, '/events', '/long']) {
       await visit(visitor, visitorProblems, path, theme, `${dir}/visitor-${name(path)}.png`);
     }
+    await visit(visitor, visitorProblems, '/node/999999', theme, `${dir}/visitor-missing.png`, 404);
+    await visit(visitor, visitorProblems, '/admin/content', theme, `${dir}/visitor-denied.png`, 403);
     await admin.close();
     await visitor.close();
   });
