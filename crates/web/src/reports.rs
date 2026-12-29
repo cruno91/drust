@@ -67,6 +67,7 @@ impl StatusCheck for Rendering {
 pub(crate) struct Settings {
     pub secure_cookies: bool,
     pub behind_proxy: bool,
+    pub secret_key: bool,
 }
 
 #[async_trait::async_trait]

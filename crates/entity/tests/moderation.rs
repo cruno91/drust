@@ -6,6 +6,7 @@ use sqlx::PgPool;
 
 fn page(moderated: bool) -> ContentType {
     ContentType {
+        preview_url: None,
         id: "page".into(),
         label: "Page".into(),
         workflow: moderated.then(|| "editorial".to_owned()),

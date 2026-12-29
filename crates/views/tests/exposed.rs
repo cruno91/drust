@@ -62,6 +62,7 @@ async fn site(db: &PgPool) -> Site {
         .await
         .unwrap();
     let kind = ContentType {
+        preview_url: None,
         id: "gig".into(),
         label: "Gig".into(),
         workflow: None,

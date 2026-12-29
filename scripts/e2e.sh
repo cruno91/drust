@@ -43,6 +43,8 @@ export SITE_URL=http://host.docker.internal:3100
 export INSECURE_COOKIES=1
 export MEDIA_DIR="$work/media"
 export SSR_URL=http://127.0.0.1:13715
+# Two-factor login and single sign-on need it.
+export SECRET_KEY=$(openssl rand -base64 32)
 mkdir -p "$MEDIA_DIR"
 
 SQLX_OFFLINE=true cargo build -q -p rustpal-web

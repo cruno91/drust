@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE config SET data = jsonb_set(data, '{two_factor_roles}', $1) WHERE name = 'accounts'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e5c1de1491b376001e30e522ba8c6742c43b1c9b40a683949ccacf7538eaa65e"
+}

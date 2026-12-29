@@ -12,6 +12,7 @@ use sqlx::PgPool;
 use crate::{
     Renderer, Result,
     account_tasks::DeleteStale,
+    editorial::{CleanUp, RunSchedules},
     path_job::RegeneratePaths,
     reports::{Rendering, Settings, Uploads},
     search::{self, QueueReindex, SearchIndex},
@@ -31,11 +32,12 @@ pub fn modules_with(
     let web: Arc<dyn Module> = Arc::new(WebModule {
         db: db.clone(),
         files,
-        renderer: None,
         content: None,
+        renderer: None,
         settings: Settings {
             secure_cookies: true,
             behind_proxy: false,
+            secret_key: false,
         },
     });
     // Through `new`, so that a module of the site cannot take the place of
@@ -50,9 +52,9 @@ pub fn modules_with(
 pub(crate) struct WebModule {
     pub db: PgPool,
     pub files: Arc<dyn ObjectStore>,
-    pub renderer: Option<Renderer>,
-    /// For jobs that change content. Set once the content exists.
+    /// Without it, scheduled changes and path jobs do not run: set by `App`.
     pub content: Option<Arc<Content>>,
+    pub renderer: Option<Renderer>,
     pub settings: Settings,
 }
 
@@ -70,6 +72,10 @@ impl Module for WebModule {
             Arc::new(Uploads(self.files.clone())),
             Arc::new(Rendering(self.renderer.clone())),
             Arc::new(self.settings),
+            Arc::new(crate::two_factor::KeyCheck {
+                db: self.db.clone(),
+                key_set: self.settings.secret_key,
+            }),
             Arc::new(SearchIndex(self.db.clone())),
         ]
     }
@@ -91,9 +97,14 @@ impl Module for WebModule {
     }
 
     fn scheduled_tasks(&self) -> Vec<Arc<dyn ScheduledTask>> {
-        vec![
+        let mut tasks: Vec<Arc<dyn ScheduledTask>> = vec![
             Arc::new(DeleteStale(self.db.clone())),
             Arc::new(QueueReindex(self.db.clone())),
-        ]
+        ];
+        if let Some(content) = &self.content {
+            tasks.push(Arc::new(RunSchedules(content.clone())));
+            tasks.push(Arc::new(CleanUp(content.clone())));
+        }
+        tasks
     }
 }

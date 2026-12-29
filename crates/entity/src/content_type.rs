@@ -19,6 +19,10 @@ pub struct ContentType {
     /// one, content is either a draft or published.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub workflow: Option<String>,
+    /// Where a separate frontend shows a preview of this content. It has
+    /// `{token}` and may have `{path}`; see `preview_url_error`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview_url: Option<String>,
     pub fields: Vec<FieldDefinition>,
     /// How the paths of content of this type are made, such as
     /// `/blog/[year]/[title]`. Without one, paths are typed in.
@@ -73,6 +77,8 @@ struct StoredContentType {
     moderated: bool,
     #[serde(default)]
     workflow: Option<String>,
+    #[serde(default)]
+    preview_url: Option<String>,
     fields: Vec<FieldDefinition>,
     #[serde(default)]
     path_pattern: Option<String>,
@@ -88,6 +94,7 @@ impl From<StoredContentType> for ContentType {
             workflow: stored
                 .workflow
                 .or_else(|| stored.moderated.then(|| "editorial".to_owned())),
+            preview_url: stored.preview_url,
             fields: stored.fields,
             path_pattern: stored.path_pattern,
             seo: stored.seo,
@@ -211,6 +218,9 @@ impl ContentType {
             && !workflows.contains(workflow)
         {
             errors.insert("workflow".into(), "Choose a workflow.".into());
+        }
+        if let Some(message) = self.preview_url.as_deref().and_then(preview_url_error) {
+            errors.insert("preview_url".into(), message.into());
         }
         let mut names = BTreeSet::new();
         for (index, field) in self.fields.iter().enumerate() {
@@ -409,6 +419,69 @@ pub fn id_error(id: &str) -> Option<&'static str> {
 /// What is wrong with a path for content or a view, if anything.
 ///
 /// `taken` holds the paths of the pages that modules add.
+/// Why a preview address cannot be used. It has to be a web address that is
+/// secure or on this computer, with `{token}` and at most `{path}` between
+/// braces: anything else could make an editor's click go somewhere unexpected.
+pub fn preview_url_error(url: &str) -> Option<&'static str> {
+    if url.len() > 2000 {
+        return Some("Use a shorter address.");
+    }
+    let rest = url
+        .strip_prefix("https://")
+        .map(|rest| (true, rest))
+        .or_else(|| url.strip_prefix("http://").map(|rest| (false, rest)));
+    let Some((secure, rest)) = rest else {
+        return Some("Start with https://, or http://localhost for testing.");
+    };
+    let host = rest
+        .split(['/', '?', '#', ':'])
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    // Whatever comes before the host would be a name and password.
+    if host.is_empty()
+        || rest
+            .split(['/', '?', '#'])
+            .next()
+            .is_some_and(|part| part.contains('@'))
+    {
+        return Some("Enter a web address with a host.");
+    }
+    if !secure && !matches!(host.as_str(), "localhost" | "127.0.0.1") {
+        return Some("Start with https://, or http://localhost for testing.");
+    }
+    if url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Some("Do not use spaces.");
+    }
+    // Nothing between braces may touch the host: `https://example.com{path}`
+    // could become `example.com.evil.com`.
+    if rest
+        .split(['/', '?', '#'])
+        .next()
+        .is_some_and(|authority| authority.contains(['{', '}']))
+    {
+        return Some("Put a / after the host, before {token} and {path}.");
+    }
+    let mut left = url;
+    let mut token = false;
+    while let Some(start) = left.find(['{', '}']) {
+        let tail = &left[start..];
+        if let Some(after) = tail.strip_prefix("{token}") {
+            token = true;
+            left = after;
+        } else if let Some(after) = tail.strip_prefix("{path}") {
+            left = after;
+        } else {
+            return Some("Only {token} and {path} can go between braces.");
+        }
+    }
+    if token {
+        None
+    } else {
+        Some("Put {token} in the address.")
+    }
+}
+
 pub fn path_error(path: &str, taken: &ReservedPaths) -> Option<&'static str> {
     if path == "/" {
         // It does start with a slash, so the front page is the reason.
@@ -497,5 +570,41 @@ mod tests {
                 .unwrap()
                 .starts_with("Start with /")
         );
+    }
+}
+
+#[cfg(test)]
+mod preview_url_tests {
+    use super::preview_url_error;
+
+    #[test]
+    fn addresses_for_previews_are_secure_or_local_and_only_use_known_placeholders() {
+        for good in [
+            "https://site.example/preview?token={token}",
+            "https://site.example/{path}?t={token}",
+            "http://localhost:5173/preview/{token}",
+            "http://127.0.0.1:3000/p/{token}/{path}",
+        ] {
+            assert_eq!(preview_url_error(good), None, "{good}");
+        }
+        for bad in [
+            "javascript:alert({token})",
+            "http://site.example/{token}",
+            "https://site.example/",
+            "https://site.example/{token}/{other}",
+            "https://site.example/{token",
+            "ftp://site.example/{token}",
+            "https://user:pw@site.example/{token}",
+            "https://localhost@evil.example/{token}",
+            "https://site.example/a b/{token}",
+            "//site.example/{token}",
+            "http://localhost.evil.example/{token}",
+            "https://example.com{path}?t={token}",
+            "https://example.com{token}/x",
+            "https://example.com:{token}/x",
+            "http://localhost{path}/{token}",
+        ] {
+            assert!(preview_url_error(bad).is_some(), "{bad}");
+        }
     }
 }

@@ -591,7 +591,7 @@ impl Content {
     /// version being edited already had them: someone else may have added those.
     /// Content that does not exist gets the same answer, so that saving cannot
     /// be used to find out which content exists.
-    async fn check_new_references(
+    pub(crate) async fn check_new_references(
         &self,
         content_type: &ContentType,
         node: &Node,
@@ -687,6 +687,26 @@ impl Content {
         on_live: bool,
         permissions: Option<&AccountPermissions>,
     ) -> Result<EntityId> {
+        self.store_from(node, author, note, on_live, permissions, None)
+            .await
+    }
+
+    /// Like `store`. With `scheduled`, the save is that scheduled change: the
+    /// transition starts from the states of the version that was approved
+    /// instead of the version that is being replaced, and the change is marked done in the same transaction, so that a
+    /// crash can never make it run twice. If it is no longer waiting, this is
+    /// a conflict and nothing is saved.
+    pub(crate) async fn store_from(
+        &self,
+        node: Node,
+        author: Option<UserId>,
+        note: &str,
+        on_live: bool,
+        permissions: Option<&AccountPermissions>,
+        scheduled: Option<Scheduled<'_>>,
+    ) -> Result<EntityId> {
+        let start = scheduled.as_ref().and_then(|found| found.start);
+        let schedule = scheduled.as_ref().map(|found| found.id);
         let mut event = NodePresave(node);
         self.presave.dispatch(&mut event).await?;
         let mut node = event.0;
@@ -770,6 +790,19 @@ impl Content {
                 .fetch_optional(&mut *tx)
                 .await?
                 .ok_or(Error::NotFound)?;
+                // After the entity row, which deleting the node locks first.
+                if let Some(schedule) = schedule {
+                    let marked = sqlx::query!(
+                        "UPDATE scheduled_transition SET state = 'done', finished_at = now()
+                        WHERE id = $1 AND state = 'waiting'",
+                        schedule
+                    )
+                    .execute(&mut *tx)
+                    .await?;
+                    if marked.rows_affected() != 1 {
+                        return Err(Error::Conflict);
+                    }
+                }
                 // Without a workflow, a draft that was waiting no longer counts.
                 let expected = if workflow.is_some() && !on_live {
                     saved.latest_revision
@@ -799,7 +832,8 @@ impl Content {
                     )
                     .fetch_all(&mut *tx)
                     .await?;
-                    check_transition(workflow, &from, &node.state, permissions)?;
+                    let from = start.unwrap_or(&from);
+                    check_transition(workflow, from, &node.state, permissions)?;
                     if on_live && !live {
                         return Err(Error::invalid(
                             "state",
@@ -1039,4 +1073,11 @@ pub(crate) fn changed_tags(node: &Node) -> Vec<String> {
         .into_iter()
         .chain([NODE_LIST_TAG.to_owned()])
         .collect()
+}
+
+/// A scheduled change that a save carries out.
+pub(crate) struct Scheduled<'a> {
+    pub id: i64,
+    /// The states the transition starts from, when a workflow decides it.
+    pub start: Option<&'a [State]>,
 }

@@ -41,8 +41,11 @@ tracing-subscriber.workspace = true
 
 [dev-dependencies]
 image.workspace = true
+openidconnect.workspace = true
+tokio = { workspace = true, features = ["net", "rt-multi-thread"] }
 rustpal-webhooks.workspace = true
 tower.workspace = true
+url.workspace = true
 
 [lints]
 workspace = true

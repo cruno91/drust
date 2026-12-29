@@ -235,6 +235,11 @@ ul.plain {
     padding: 0.3rem 0.75rem;
   }
 
+  /* A cell with nothing to show takes no room. */
+  table.stacked td.none {
+    display: none;
+  }
+
   table.stacked td[data-label]::before {
     content: attr(data-label);
     display: block;

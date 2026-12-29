@@ -7,17 +7,24 @@ publish.workspace = true
 
 [dependencies]
 argon2.workspace = true
+hmac.workspace = true
+openidconnect.workspace = true
 rand.workspace = true
 rustpal-cache.workspace = true
 rustpal-core.workspace = true
+serde.workspace = true
 serde_json.workspace = true
+sha1.workspace = true
 sha2.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+url.workspace = true
 
 [dev-dependencies]
+axum.workspace = true
 rustpal-db.workspace = true
+tokio = { workspace = true, features = ["net", "rt-multi-thread"] }
 
 [lints]
 workspace = true

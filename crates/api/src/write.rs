@@ -13,14 +13,22 @@ use serde_json::{Map, Value};
 use crate::{
     Api, BASE_PATH,
     caller::Caller,
-    content::{load, local_id, respond},
+    content::{load, local_id, respond_with},
     include::Options,
     problem::{Problem, Result},
 };
 
 /// Parts of content that the API returns but that cannot be changed. Clients
 /// may send them back.
-const READ_ONLY: [&str; 6] = ["id", "type", "url", "created_at", "updated_at", "meta"];
+const READ_ONLY: [&str; 7] = [
+    "id",
+    "type",
+    "url",
+    "created_at",
+    "updated_at",
+    "schedules",
+    "meta",
+];
 
 const IMAGE_ID: &str = "data-media=\"";
 
@@ -39,7 +47,7 @@ pub(crate) async fn create(
     let mut node = Node::new(content_type.id.clone(), caller.account.id());
     apply(&api, &content_type, &mut node, changes).await?;
     let id = save(&api, &caller, node).await?;
-    let response = saved(&api, &content_type, id).await?;
+    let response = saved(&api, &caller, &content_type, id).await?;
     let uuid = crate::content::uuid(&api.db, id).await?;
     let location = format!("{BASE_PATH}/content/{}/{uuid}", content_type.id);
     Ok((
@@ -76,7 +84,7 @@ pub(crate) async fn update(
     api.content.fit(&content_type, &mut node.fields).await?;
     apply(&api, &content_type, &mut node, changes).await?;
     let id = save(&api, &caller, node).await?;
-    saved(&api, &content_type, id).await
+    saved(&api, &caller, &content_type, id).await
 }
 
 pub(crate) async fn delete(
@@ -156,10 +164,25 @@ async fn allowed_states(api: &Api, caller: &Caller, node: &Node) -> Result<Vec<S
 }
 
 /// The version that was just saved, which can be a draft beside the live one.
-async fn saved(api: &Api, content_type: &ContentType, id: EntityId) -> Result<Response> {
+async fn saved(
+    api: &Api,
+    caller: &Caller,
+    content_type: &ContentType,
+    id: EntityId,
+) -> Result<Response> {
     let node = api.content.load(id).await?.ok_or_else(Problem::not_found)?;
     let node = api.content.latest(node).await?;
-    respond(api, content_type, node, &Options::default(), vec![]).await
+    // The same as reading it, so that clients can compare the two.
+    let schedules = crate::editorial::schedules_for(api, caller, &node).await?;
+    respond_with(
+        api,
+        content_type,
+        node,
+        &Options::default(),
+        vec![],
+        schedules,
+    )
+    .await
 }
 
 async fn apply(

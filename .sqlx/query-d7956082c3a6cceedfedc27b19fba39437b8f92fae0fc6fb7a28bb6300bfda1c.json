@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT (SELECT count(*) FROM user_totp) AS \"totp!\",\n            (SELECT count(*) FROM recovery_code) AS \"codes!\",\n            (SELECT count(*) FROM login_challenge) AS \"challenges!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "totp!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "codes!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "challenges!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "d7956082c3a6cceedfedc27b19fba39437b8f92fae0fc6fb7a28bb6300bfda1c"
+}

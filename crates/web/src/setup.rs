@@ -63,6 +63,7 @@ pub async fn setup(db: &PgPool, name: &str, password: &str) -> Result<()> {
             };
             content
                 .create_type(&ContentType {
+                    preview_url: None,
                     workflow: None,
                     id: id.into(),
                     label: label.into(),

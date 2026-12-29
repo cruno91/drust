@@ -36,6 +36,7 @@
       description_field: type?.seo?.description_field ?? '',
       image_field: type?.seo?.image_field ?? '',
       in_sitemap: type?.seo?.in_sitemap ?? true,
+      previewUrl: type?.preview_url ?? '',
       fields: editable(type?.fields ?? []),
     })),
   );
@@ -46,8 +47,17 @@
 
   function save(event: SubmitEvent) {
     event.preventDefault();
-    const { id, label, workflow, fields, path_pattern, description_field, image_field, in_sitemap } =
-      $state.snapshot(form);
+    const {
+      id,
+      label,
+      workflow,
+      previewUrl,
+      fields,
+      path_pattern,
+      description_field,
+      image_field,
+      in_sitemap,
+    } = $state.snapshot(form);
     onsave({
       id,
       label,
@@ -58,6 +68,7 @@
         ...(image_field ? { image_field } : {}),
         in_sitemap,
       },
+      ...(previewUrl.trim() ? { preview_url: previewUrl.trim() } : {}),
       // Settings that a field type does not use are left out.
       fields: toDefinitions(fields),
     });
@@ -105,6 +116,18 @@
     <input type="checkbox" bind:checked={form.in_sitemap} />
     Include in the sitemap
   </label>
+  <Field label="Preview address" error={errors.preview_url}>
+    <input
+      type="url"
+      placeholder="https://www.example.com/preview?token={'{token}'}"
+      bind:value={form.previewUrl}
+    />
+    <p class="muted">
+      Where your separate frontend shows a preview. {'{token}'} is replaced by a link that works for
+      one hour, and {'{path}'} by the path of the content. Leave it empty if the site does not use
+      one.
+    </p>
+  </Field>
   <FieldEditor
     bind:fields={form.fields}
     {fieldTypes}

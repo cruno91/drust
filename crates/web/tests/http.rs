@@ -45,6 +45,7 @@ struct Reply {
     cache: Option<String>,
     body: String,
     bytes: Vec<u8>,
+    headers: header::HeaderMap,
 }
 
 impl Reply {
@@ -130,6 +131,7 @@ impl Client {
                 .map(|value| value.to_str().unwrap().to_owned())
         };
         let status = response.status();
+        let headers = response.headers().clone();
         let (location, cookie) = (text(header::LOCATION), text(header::SET_COOKIE));
         let cache = text(header::CACHE_CONTROL);
         let bytes = to_bytes(response.into_body(), usize::MAX)
@@ -144,6 +146,7 @@ impl Client {
             // Files are not text.
             body: String::from_utf8_lossy(&bytes).into_owned(),
             bytes,
+            headers,
         }
     }
 
@@ -152,6 +155,23 @@ impl Client {
             .header("x-inertia", "true")
             .header("x-inertia-version", "");
         self.send(request.body(Body::empty()).unwrap()).await
+    }
+
+    /// Like a browser form that is sent from the page, and not by Inertia.
+    async fn post_form(&self, url: &str, fields: &[(&str, &str)]) -> Reply {
+        let encoded: Vec<_> = fields
+            .iter()
+            .map(|(name, value)| {
+                let value: String = value.bytes().map(|byte| format!("%{byte:02X}")).collect();
+                format!("{name}={value}")
+            })
+            .collect();
+        let request = Request::builder()
+            .method(Method::POST)
+            .uri(url)
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+        self.send(request.body(Body::from(encoded.join("&"))).unwrap())
+            .await
     }
 
     async fn post(&self, url: &str, body: Value) -> Reply {
@@ -5490,6 +5510,301 @@ async fn values_that_a_page_does_not_read_do_not_make_copies_in_the_cache(db: Pg
     );
 }
 
+/// A moderated article that is live, with a newer draft that waits.
+async fn live_with_draft(db: &PgPool) -> (Client, Client, Client, String) {
+    let (visitor, admin, ada) = moderated_site(db).await;
+    admin.post("/node/add/article", article("Live", None)).await;
+    let page = admin.get("/hello").await.props();
+    let id = page["node"]["id"].to_string();
+    let mut draft = article("Secret draft", page["moderation"]["revision"].as_i64());
+    draft["state"] = json!("draft");
+    ada.post(&format!("/node/{id}/edit"), draft).await;
+    (visitor, admin, ada, id)
+}
+
+async fn preview_link(editor: &Client, id: &str, days: i64) -> String {
+    let reply = editor
+        .post(
+            &format!("/node/{id}/preview-links"),
+            json!({ "days": days }),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::OK);
+    let link = reply.props()["newLink"].as_str().unwrap().to_owned();
+    link.strip_prefix("http://localhost").unwrap().to_owned()
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_preview_link_shows_the_draft_to_anyone_and_is_kept_out_of_search(db: PgPool) {
+    let (visitor, _, ada, id) = live_with_draft(&db).await;
+    let url = preview_link(&ada, &id, 7).await;
+    let shown = visitor.get(&url).await;
+    assert_eq!(shown.status, StatusCode::OK);
+    assert_eq!(shown.props()["node"]["title"], "Secret draft");
+    assert_eq!(shown.props()["canEdit"], false);
+    assert!(shown.props()["preview"]["notice"].is_string());
+    let header = |name: &str| {
+        shown
+            .headers
+            .get(name)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert!(header("x-robots-tag").contains("noindex"));
+    assert_eq!(header("cache-control"), "private, no-store");
+    assert_eq!(header("referrer-policy"), "no-referrer");
+    // The real page still shows what is live.
+    assert_eq!(visitor.get("/hello").await.props()["node"]["title"], "Live");
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn only_a_hash_of_the_preview_token_is_stored(db: PgPool) {
+    let (_, _, ada, id) = live_with_draft(&db).await;
+    let url = preview_link(&ada, &id, 7).await;
+    let token = url.rsplit('/').next().unwrap();
+    let found: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM preview_link WHERE token_hash = convert_to($1, 'UTF8')",
+    )
+    .bind(token)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(found, 0);
+    let stored: i64 = sqlx::query_scalar("SELECT count(*) FROM preview_link")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(stored, 1);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn revoked_expired_and_unknown_preview_links_look_the_same(db: PgPool) {
+    let (visitor, _, ada, id) = live_with_draft(&db).await;
+    let revoked = preview_link(&ada, &id, 7).await;
+    let expired = preview_link(&ada, &id, 7).await;
+    sqlx::query("UPDATE preview_link SET expires_at = now() - interval '1 hour' WHERE id = (SELECT max(id) FROM preview_link)")
+        .execute(&db)
+        .await
+        .unwrap();
+    let links = ada.get(&format!("/node/{id}/schedule")).await.props()["links"].clone();
+    let first = links[0]["id"].clone();
+    assert_eq!(
+        ada.post(
+            &format!("/node/{id}/preview-links/{first}/revoke"),
+            json!({})
+        )
+        .await
+        .status,
+        StatusCode::SEE_OTHER
+    );
+    let unknown = visitor.get("/preview/nothing").await;
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+    for url in [revoked, expired] {
+        let reply = visitor.get(&url).await;
+        assert_eq!(reply.status, unknown.status);
+        assert_eq!(reply.props()["component"], unknown.props()["component"]);
+    }
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn people_who_cannot_edit_cannot_make_preview_links_or_schedules(db: PgPool) {
+    let (visitor, _, _, id) = live_with_draft(&db).await;
+    User::create(&db, "member", PASSWORD, &[]).await.unwrap();
+    let member = visitor.log_in("member").await;
+    for client in [&visitor, &member] {
+        for (url, body) in [
+            (format!("/node/{id}/preview-links"), json!({ "days": 7 })),
+            (
+                format!("/node/{id}/schedule"),
+                json!({ "revision": 1, "transition": "publish", "runAt": 1_900_000_000_i64 }),
+            ),
+        ] {
+            assert_eq!(client.post(&url, body).await.status, StatusCode::FORBIDDEN);
+        }
+        assert_eq!(
+            client.get(&format!("/node/{id}/schedule")).await.status,
+            StatusCode::FORBIDDEN
+        );
+    }
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_preview_of_unsaved_changes_saves_nothing(db: PgPool) {
+    let (_, admin, _, id) = live_with_draft(&db).await;
+    let before: i64 = sqlx::query_scalar("SELECT count(*) FROM revision")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    let data = article("Only a preview", None).to_string();
+    let reply = admin
+        .post_form(&format!("/node/{id}/preview"), &[("data", &data)])
+        .await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert!(reply.body.contains("Only a preview"));
+    assert_eq!(
+        reply.headers.get("cache-control").unwrap(),
+        "private, no-store"
+    );
+    assert!(reply.headers.get("x-robots-tag").is_some());
+    let new = admin
+        .post_form("/node/add/article/preview", &[("data", &data)])
+        .await;
+    assert_eq!(new.status, StatusCode::OK);
+    let after: i64 = sqlx::query_scalar("SELECT count(*) FROM revision")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(before, after);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn an_unsaved_preview_needs_the_right_to_edit(db: PgPool) {
+    let (visitor, _, _, id) = live_with_draft(&db).await;
+    let data = article("Nope", None).to_string();
+    for url in [
+        format!("/node/{id}/preview"),
+        "/node/add/article/preview".to_owned(),
+    ] {
+        let reply = visitor.post_form(&url, &[("data", &data)]).await;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN, "{url}");
+    }
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn two_versions_can_be_compared_on_the_history_page(db: PgPool) {
+    let (visitor, admin, _, id) = live_with_draft(&db).await;
+    let history = admin.get(&format!("/node/{id}/history")).await.props();
+    let revisions = history["revisions"].as_array().unwrap();
+    let (newer, older) = (&revisions[0]["id"], &revisions[1]["id"]);
+    let page = admin
+        .get(&format!("/node/{id}/compare?from={older}&to={newer}"))
+        .await
+        .props();
+    let title = page["diffs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|diff| diff["name"] == "title")
+        .unwrap();
+    assert_eq!(title["changed"], true);
+    assert!(
+        title["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|line| line["kind"] == "added" && line["text"] == "Secret draft")
+    );
+    // Visitors cannot look at the history, so they cannot compare either.
+    assert_eq!(
+        visitor.get(&format!("/node/{id}/compare")).await.status,
+        StatusCode::FORBIDDEN
+    );
+    // A version that is not one of this page's cannot be compared.
+    assert_eq!(
+        admin
+            .get(&format!("/node/{id}/compare?from={older}&to=999999"))
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_scheduled_change_is_made_by_the_task_and_shown_on_the_page(db: PgPool) {
+    setup(&db, "admin", PASSWORD).await.unwrap();
+    let app = App::new(
+        db.clone(),
+        Arc::new(InMemory::new()),
+        Assets::default(),
+        true,
+    )
+    .unwrap();
+    let visitor = Client {
+        router: router(app.clone()),
+        cookie: None,
+    };
+    let admin = visitor.log_in("admin").await;
+    let mut hidden = article("Later", None);
+    hidden["state"] = json!("draft");
+    admin.post("/node/add/article", hidden).await;
+    let page = admin.get("/hello").await.props();
+    let id = page["node"]["id"].to_string();
+    let form = admin.get(&format!("/node/{id}/edit")).await.props();
+    let revision = form["node"]["revision"].clone();
+    let past = admin
+        .post(
+            &format!("/node/{id}/schedule"),
+            json!({ "revision": revision, "transition": "published", "runAt": 1000 }),
+        )
+        .await;
+    assert_eq!(past.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let soon = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 3600;
+    let made = admin
+        .post(
+            &format!("/node/{id}/schedule"),
+            json!({ "revision": revision, "transition": "published", "runAt": soon }),
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::SEE_OTHER);
+    let listed = admin.get(&format!("/node/{id}/schedule")).await.props();
+    assert_eq!(listed["schedules"][0]["state"], "waiting");
+    // The content list shows when it is due.
+    let list = admin.get("/admin/content").await.props();
+    assert_eq!(list["nodes"][0]["scheduled"], soon);
+    assert_eq!(visitor.get("/hello").await.status, StatusCode::FORBIDDEN);
+
+    sqlx::query("UPDATE scheduled_transition SET run_at = now() - interval '1 minute'")
+        .execute(&db)
+        .await
+        .unwrap();
+    let mut system = rustpal_system::System::new(db.clone());
+    for task in app.modules().scheduled_tasks() {
+        system.add_task(task);
+    }
+    system.tick().await.unwrap();
+    assert_eq!(visitor.get("/hello").await.status, StatusCode::OK);
+    let listed = admin.get(&format!("/node/{id}/schedule")).await.props();
+    assert_eq!(listed["schedules"][0]["state"], "done");
+    let list = admin.get("/admin/content").await.props();
+    assert!(list["nodes"][0]["scheduled"].is_null());
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_waiting_schedule_can_be_cancelled(db: PgPool) {
+    let (_, admin, _, id) = live_with_draft(&db).await;
+    let form = admin.get(&format!("/node/{id}/edit")).await.props();
+    let soon = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 86_400;
+    let made = admin
+        .post(
+            &format!("/node/{id}/schedule"),
+            json!({ "revision": form["node"]["revision"], "transition": "publish", "runAt": soon }),
+        )
+        .await;
+    assert_eq!(
+        made.status,
+        StatusCode::SEE_OTHER,
+        "{:?}",
+        made.props()["errors"]
+    );
+    let listed = admin.get(&format!("/node/{id}/schedule")).await.props();
+    let schedule = listed["schedules"][0]["id"].clone();
+    admin
+        .post(&format!("/node/{id}/schedule/{schedule}/cancel"), json!({}))
+        .await;
+    let listed = admin.get(&format!("/node/{id}/schedule")).await.props();
+    assert_eq!(listed["schedules"], json!([]));
+}
+
 #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
 async fn the_history_of_an_anonymous_visitor_does_not_count_versions_a_transition_would_show(
     db: PgPool,
@@ -5534,4 +5849,115 @@ async fn the_history_of_an_anonymous_visitor_does_not_count_versions_a_transitio
     assert_eq!(history["pages"], 1);
     let all = admin.get(&format!("{node}/history?page=2")).await.props();
     assert_eq!(all["revisions"].as_array().unwrap().len(), 1);
+}
+
+/// Collects what tracing writes.
+#[derive(Clone, Default)]
+struct Captured(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Captured {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Captured {
+    type Writer = Captured;
+    fn make_writer(&'a self) -> Captured {
+        self.clone()
+    }
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_preview_request_logs_no_token_at_any_level(db: PgPool) {
+    let (visitor, _, ada, id) = live_with_draft(&db).await;
+    let url = preview_link(&ada, &id, 7).await;
+    let token = url.rsplit('/').next().unwrap().to_owned();
+    let captured = Captured::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .with_writer(captured.clone())
+        .finish();
+    let guard = tracing::subscriber::set_default(subscriber);
+    assert_eq!(visitor.get(&url).await.status, StatusCode::OK);
+    assert_eq!(
+        visitor.get("/preview/not-a-real-token").await.status,
+        StatusCode::NOT_FOUND
+    );
+    // The API has a preview of its own, and the token is as private there.
+    let api = format!("/api/v1/preview/{token}");
+    assert_eq!(visitor.get(&api).await.status, StatusCode::OK);
+    drop(guard);
+    let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+    assert!(log.contains("/preview/[token]"), "{log}");
+    assert!(log.contains("/api/v1/preview/[token]"), "{log}");
+    assert!(!log.contains(&token), "{log}");
+    assert!(!log.contains("not-a-real-token"), "{log}");
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn open_preview_sends_the_editor_to_the_frontend_with_a_link_for_an_hour(db: PgPool) {
+    let (visitor, _, ada, id) = live_with_draft(&db).await;
+    // Without an address for the type there is nothing to open.
+    assert_eq!(
+        ada.post(&format!("/node/{id}/open-preview"), json!({}))
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        ada.get(&format!("/node/{id}/schedule")).await.props()["canOpenPreview"],
+        false
+    );
+    sqlx::query(
+        "UPDATE config SET data = jsonb_set(data, '{preview_url}',
+            '\"https://front.example/preview/{token}?path={path}\"')
+        WHERE name = 'content_type.article'",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    assert_eq!(
+        ada.get(&format!("/node/{id}/schedule")).await.props()["canOpenPreview"],
+        true
+    );
+    let reply = ada
+        .post(&format!("/node/{id}/open-preview"), json!({}))
+        .await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    let location = reply.headers.get("location").unwrap().to_str().unwrap();
+    let rest = location
+        .strip_prefix("https://front.example/preview/")
+        .unwrap();
+    let (token, path) = rest.split_once("?path=").unwrap();
+    assert_eq!(path, "hello");
+    assert_eq!(
+        reply.headers.get("cache-control").unwrap(),
+        "private, no-store"
+    );
+    // The token works, for one hour, as a link for the frontend.
+    let (kind, hours): (String, f64) = sqlx::query_as(
+        "SELECT kind, (extract(epoch FROM expires_at - created_at) / 3600)::float8 FROM preview_link",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(kind, "headless");
+    assert!((hours - 1.0).abs() < 0.01);
+    assert_eq!(
+        visitor.get(&format!("/preview/{token}")).await.status,
+        StatusCode::OK
+    );
+    // People who may not edit cannot open it.
+    assert_eq!(
+        visitor
+            .post(&format!("/node/{id}/open-preview"), json!({}))
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
 }

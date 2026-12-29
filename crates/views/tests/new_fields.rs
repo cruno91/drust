@@ -24,6 +24,7 @@ fn gig() -> ContentType {
         })
         .to_vec();
     ContentType {
+        preview_url: None,
         workflow: None,
         id: "gig".into(),
         label: "Gig".into(),

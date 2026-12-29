@@ -124,6 +124,8 @@ export interface ContentType {
   label: string;
   /** The ID of the workflow, if changes to content are moderated. */
   workflow?: string | null;
+  /** Where a separate frontend shows a preview, with `{token}` and `{path}`. */
+  preview_url?: string | null;
   fields: FieldDefinition[];
   /** How paths are made, such as `/blog/[year]/[title]`. */
   path_pattern?: string | null;

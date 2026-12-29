@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT name, email, active, coalesce(signup = 'pending', false) AS \"awaiting_approval!\",\n                coalesce(signup = 'unverified', false) AS \"unverified!\",\n                ARRAY(SELECT role_id FROM user_roles WHERE user_id = users.id) AS \"roles!\"\n            FROM users WHERE id = $1",
+  "query": "SELECT name, email, active, coalesce(signup = 'pending', false) AS \"awaiting_approval!\",\n                coalesce(signup = 'unverified', false) AS \"unverified!\",\n                ARRAY(SELECT role_id FROM user_roles WHERE user_id = users.id) AS \"roles!\",\n                EXISTS(SELECT 1 FROM user_totp WHERE user_id = users.id AND confirmed_at IS NOT NULL) AS \"two_factor!\"\n            FROM users WHERE id = $1",
   "describe": {
     "columns": [
       {
@@ -53,6 +53,12 @@
         "name": "roles!",
         "type_info": "TextArray",
         "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "two_factor!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -66,8 +72,9 @@
       false,
       null,
       null,
+      null,
       null
     ]
   },
-  "hash": "da3f203f0b1f798287e18f041d3ddbfca97c25af7b61dbfb3b78cd1a9d52b5b4"
+  "hash": "afcc5b5ffee933b0e52e997062967235c7ff4a05663479e36fb551003309c89e"
 }

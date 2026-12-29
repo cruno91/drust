@@ -3,6 +3,7 @@
 mod cache;
 mod caller;
 mod content;
+mod editorial;
 mod include;
 mod library;
 mod nul;
@@ -20,7 +21,7 @@ use axum::{
     extract::Request,
     middleware::{Next, from_fn, from_fn_with_state},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{delete, get, post},
 };
 use rustpal_entity::Content;
 use rustpal_layout::Layout;
@@ -94,6 +95,15 @@ impl Api {
                     .patch(write::update)
                     .delete(write::delete),
             )
+            .route(
+                "/content/{type}/{id}/schedule",
+                post(editorial::create_schedule),
+            )
+            .route(
+                "/content/{type}/{id}/schedule/{schedule}",
+                delete(editorial::cancel_schedule),
+            )
+            .route("/preview/{token}", get(editorial::preview))
             .route("/terms/{vocabulary}", get(library::terms))
             .route("/media", get(library::media_list))
             .route("/media/{id}", get(library::media))

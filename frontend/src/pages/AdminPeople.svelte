@@ -13,6 +13,7 @@
     awaitingApproval: boolean;
     unverified: boolean;
     roles: string[];
+    twoFactor: boolean;
     isSelf: boolean;
   }
   interface Props {
@@ -53,6 +54,12 @@
     router.post(`/admin/people/${user.id}${here()}`, change, { preserveScroll: true });
   }
 
+  function resetTwoFactor(user: Person) {
+    if (confirm(`Remove two-factor login for ${user.name}? They can set it up again.`)) {
+      router.post(`/admin/people/${user.id}/two-factor/reset`, {}, { preserveScroll: true });
+    }
+  }
+
   function setRole(user: Person, role: string, granted: boolean) {
     const others = user.roles.filter((id) => id !== role);
     update(user, { roles: granted ? [...others, role] : others });
@@ -67,7 +74,10 @@
 <Title text="People" />
 
 <h1>People</h1>
-<p><Link href="/admin/people/settings">Account settings</Link></p>
+<p>
+  <Link href="/admin/people/settings">Account settings</Link> ·
+  <Link href="/admin/people/sso">Single sign-on</Link>
+</p>
 {#if waiting.length}
   <h2>Waiting for approval</h2>
   <ul class="plain">
@@ -94,7 +104,7 @@
 </p>
 <div class="scroll">
   <table class="stacked">
-    <thead><tr><th>Name</th><th>Email address</th><th>Roles</th><th>Can log in</th></tr></thead>
+    <thead><tr><th>Name</th><th>Email address</th><th>Roles</th><th>Can log in</th><th>Two-factor login</th></tr></thead>
     <tbody>
       {#each users as user (user.id)}
         <tr>
@@ -127,6 +137,22 @@
               disabled={user.isSelf}
               onchange={(event) => update(user, { active: event.currentTarget.checked })}
             />
+          </td>
+          <td data-label="Two-factor login">
+            {#if user.twoFactor}
+              On
+              {#if !user.isSelf}
+                <button
+                  class="secondary"
+                  aria-label={`Remove two-factor login for ${user.name}`}
+                  onclick={() => resetTwoFactor(user)}
+                >
+                  Remove
+                </button>
+              {/if}
+            {:else}
+              <span class="muted">Off</span>
+            {/if}
           </td>
         </tr>
       {/each}

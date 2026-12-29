@@ -5,6 +5,7 @@ mod account_tasks;
 mod accounts;
 mod admin;
 mod assets;
+mod editorial;
 mod error;
 mod layout;
 mod media;
@@ -20,7 +21,9 @@ mod search;
 mod seo;
 mod session;
 mod setup;
+mod sso;
 mod taxonomy;
+mod two_factor;
 mod views;
 mod visitor;
 mod workflow;
@@ -72,6 +75,7 @@ pub struct App {
     modules: Arc<Modules>,
     /// The most addresses in one sitemap file.
     sitemap_size: i64,
+    secret_key: Option<Arc<rustpal_core::SecretKey>>,
 }
 
 impl App {
@@ -124,6 +128,7 @@ impl App {
             behind_proxy: false,
             site_url: "http://localhost".to_owned(),
             sitemap_size: seo::SITEMAP_LIMIT,
+            secret_key: None,
         };
         // Until `with_mail`, email is written to the log.
         app.modules = Arc::new(app.modules.as_ref().clone().with(Arc::new(
@@ -139,6 +144,15 @@ impl App {
     #[must_use]
     pub fn behind_proxy(mut self) -> Self {
         self.behind_proxy = true;
+        self.update_web_module();
+        self
+    }
+
+    /// Encrypts what the site has to read again, such as two-factor secrets.
+    /// Without it, those features refuse to work.
+    #[must_use]
+    pub fn with_secret_key(mut self, key: rustpal_core::SecretKey) -> Self {
+        self.secret_key = Some(Arc::new(key));
         self.update_web_module();
         self
     }
@@ -188,11 +202,12 @@ impl App {
         let module = module::WebModule {
             db: self.db.clone(),
             files: self.files.clone(),
-            renderer: self.renderer.clone(),
             content: Some(self.content.clone()),
+            renderer: self.renderer.clone(),
             settings: reports::Settings {
                 secure_cookies: self.secure_cookies,
                 behind_proxy: self.behind_proxy,
+                secret_key: self.secret_key.is_some(),
             },
         };
         self.modules = Arc::new(self.modules.as_ref().clone().with(Arc::new(module)));
@@ -227,6 +242,12 @@ impl App {
         let router = Routes::new()
             .route("/", get(node::home))
             .route("/user/login", get(session::form).post(session::log_in))
+            .route(
+                "/user/login/code",
+                get(two_factor::code_form).post(two_factor::check_code),
+            )
+            .route("/user/sso/{provider}", get(sso::sign_in))
+            .route("/user/sso/{provider}/callback", get(sso::finish))
             .route("/user/logout", post(session::log_out))
             .route(
                 "/user/register",
@@ -252,6 +273,22 @@ impl App {
             .route("/user/account/password", post(account::change_password))
             .route("/user/account/profile", post(account::change_profile))
             .route("/user/account/email", post(account::change_email))
+            .route("/user/account/two-factor", get(two_factor::show))
+            .route("/user/account/two-factor/start", post(two_factor::start))
+            .route(
+                "/user/account/two-factor/confirm",
+                post(two_factor::confirm),
+            )
+            .route(
+                "/user/account/two-factor/disable",
+                post(two_factor::disable),
+            )
+            .route(
+                "/user/account/two-factor/recovery",
+                post(two_factor::new_recovery_codes),
+            )
+            .route("/user/account/sso/{provider}", get(sso::link))
+            .route("/user/account/sso/{provider}/unlink", post(sso::unlink))
             .route("/user/account/close", post(account::close))
             .route("/user/account/tokens", post(account::create_token))
             .route(
@@ -265,6 +302,24 @@ impl App {
             .route("/node/{id}/delete", post(node::delete))
             .route("/node/{id}/draft", get(node::show_draft))
             .route("/node/{id}/state", post(node::change_state))
+            .route(
+                "/node/{id}/schedule",
+                get(editorial::page).post(editorial::schedule),
+            )
+            .route(
+                "/node/{id}/schedule/{schedule}/cancel",
+                post(editorial::cancel),
+            )
+            .route("/node/{id}/preview-links", post(editorial::create_link))
+            .route("/node/{id}/open-preview", post(editorial::open_preview))
+            .route(
+                "/node/{id}/preview-links/{link}/revoke",
+                post(editorial::revoke_link),
+            )
+            .route("/node/{id}/preview", post(editorial::preview_edit))
+            .route("/node/add/{type}/preview", post(editorial::preview_new))
+            .route("/node/{id}/compare", get(editorial::versions))
+            .route("/preview/{token}", get(editorial::shared))
             .route("/node/{id}/history", get(node::history))
             .route("/node/{id}/history/{revision}", get(node::show_revision))
             .route("/node/{id}/history/{revision}/restore", post(node::restore))
@@ -353,6 +408,12 @@ impl App {
             )
             .route("/admin/config/redirects/delete", post(redirects::delete))
             .route("/admin/types/{id}/paths", post(admin::regenerate_paths))
+            .route("/admin/people/sso", get(sso::admin).post(sso::save))
+            .route("/admin/people/sso/{id}/delete", post(sso::delete))
+            .route(
+                "/admin/people/{id}/two-factor/reset",
+                post(two_factor::reset),
+            )
             .route(
                 "/admin/people/{id}",
                 get(admin::person).post(admin::update_user),
@@ -371,7 +432,20 @@ impl App {
             .route("/files/{name}", get(media::file))
             .route("/files/styles/{style}/{name}", get(media::styled_file))
             .nest_service("/assets", ServeDir::new(dist.join("assets")))
-            .layer(TraceLayer::new_for_http())
+            .layer(
+                TraceLayer::new_for_http().make_span_with(|request: &axum::http::Request<_>| {
+                    // Preview links work for whoever has them: keep them out of logs.
+                    let path = request.uri().path();
+                    let path = if path.starts_with("/preview/") {
+                        "/preview/[token]"
+                    } else if path.starts_with("/api/v1/preview/") {
+                        "/api/v1/preview/[token]"
+                    } else {
+                        path
+                    };
+                    tracing::debug_span!("request", method = %request.method(), path = %path)
+                }),
+            )
             .with_state(self);
         Ok(router)
     }

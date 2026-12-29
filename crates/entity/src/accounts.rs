@@ -49,6 +49,10 @@ pub enum Registration {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccountSettings {
     pub registration: Registration,
+    /// The IDs of roles. People with one of these must log in with a second step, and are
+    /// sent to set it up until they have.
+    #[serde(default)]
+    pub two_factor_roles: Vec<String>,
     /// What people can say about themselves.
     pub fields: Vec<FieldDefinition>,
 }
@@ -60,6 +64,7 @@ impl AccountSettings {
     /// The content type that the profile fields are checked against.
     pub fn profile_type(&self) -> ContentType {
         ContentType {
+            preview_url: None,
             id: "account".into(),
             label: "Account".into(),
             workflow: None,

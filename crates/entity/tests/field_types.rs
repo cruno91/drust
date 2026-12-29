@@ -36,6 +36,7 @@ fn event() -> ContentType {
     let mut related = field("related", "content");
     related.content_types = vec!["event".into()];
     ContentType {
+        preview_url: None,
         id: "event".into(),
         label: "Event".into(),
         workflow: None,
@@ -55,6 +56,7 @@ fn event() -> ContentType {
 
 fn page() -> ContentType {
     ContentType {
+        preview_url: None,
         id: "page".into(),
         label: "Page".into(),
         workflow: None,

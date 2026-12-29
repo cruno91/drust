@@ -22,6 +22,7 @@ impl Site {
     async fn new(db: &PgPool) -> Self {
         let content = Arc::new(Content::new(db.clone()).unwrap());
         let page = ContentType {
+            preview_url: None,
             workflow: None,
             id: "page".into(),
             label: "Page".into(),

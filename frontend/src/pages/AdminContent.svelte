@@ -12,6 +12,8 @@
     revision: number;
     canEdit: boolean;
     canDelete: boolean;
+    /** When the next scheduled change is due, in seconds since 1970. */
+    scheduled: number | null;
     transitions: { state: State; label: string }[];
   }
   interface Report {
@@ -186,7 +188,7 @@
 
 {#if nodes.length}
   <div class="scroll">
-    <table>
+    <table class="stacked">
       <thead>
         <tr>
           <th>
@@ -197,7 +199,7 @@
               onchange={toggleAll}
             />
           </th>
-          <th>Title</th><th>Status</th><th></th>
+          <th>Title</th><th>Status</th><th>Scheduled</th><th></th>
         </tr>
       </thead>
       <tbody>
@@ -215,10 +217,17 @@
               <Link href={node.draft ? `/node/${node.id}/draft` : node.url}>{node.title}</Link>
               <br /><span class="muted">{node.type}</span>
             </td>
-            <td>
+            <td data-label="Status">
               {label(node.state)}{node.draft
                 ? `, newer version: ${label(node.draft).toLowerCase()}`
                 : ''}
+            </td>
+            <td data-label="Scheduled" class:none={!node.scheduled}>
+              {#if node.scheduled}
+                <Link href={`/node/${node.id}/schedule`}>
+                  {new Date(node.scheduled * 1000).toLocaleString()}
+                </Link>
+              {/if}
             </td>
             <td>{#if node.canEdit}<Link href={`/node/${node.id}/edit`}>Edit</Link>{/if}</td>
           </tr>

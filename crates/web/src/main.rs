@@ -12,6 +12,7 @@ use object_store::{
     ObjectStore, ObjectStoreExt, aws::AmazonS3Builder, local::LocalFileSystem, memory::InMemory,
     prefix::PrefixStore,
 };
+use rustpal_auth::User;
 use rustpal_layout::Layout;
 use rustpal_mail::Mailer;
 use rustpal_media::MediaLibrary;
@@ -57,12 +58,23 @@ async fn run(db: &sqlx::PgPool) -> anyhow::Result<()> {
             eprintln!("Created {name}.");
             Ok(())
         }
+        ["reset-two-factor", name] => {
+            let id = User::find_id(db, name)
+                .await?
+                .context("no one has this name")?;
+            User::remove_two_factor(db, id).await?;
+            tracing::info!(target: "audit", user = "command line", affected = id.0, "two-factor login removed");
+            eprintln!("Two-factor login was removed for {name}.");
+            Ok(())
+        }
         ["export", folder] => export(db, Path::new(folder)).await,
         ["import", folder] => import(db, Path::new(folder), Mode::Ask).await,
         ["import", folder, "--dry-run"] => import(db, Path::new(folder), Mode::DryRun).await,
         ["import", folder, "--yes"] => import(db, Path::new(folder), Mode::Yes).await,
         _ => {
-            bail!("usage: rustpal [setup NAME | export FOLDER | import FOLDER [--dry-run | --yes]]")
+            bail!(
+                "usage: rustpal [setup NAME | reset-two-factor NAME | export FOLDER | import FOLDER [--dry-run | --yes]]"
+            )
         }
     }
 }
@@ -97,6 +109,8 @@ enum Mode {
 
 async fn import(db: &sqlx::PgPool, folder: &Path, mode: Mode) -> anyhow::Result<()> {
     let items = read_folder(folder)?;
+    // Two-factor login cannot be turned on for roles on a site without it.
+    let key_set = rustpal_core::SecretKey::from_env()?.is_some();
     // Importing does not touch uploads.
     let files = Arc::new(InMemory::new());
     let modules = rustpal_web::modules_with(db, files.clone(), added_modules())?;
@@ -118,7 +132,7 @@ async fn import(db: &sqlx::PgPool, folder: &Path, mode: Mode) -> anyhow::Result<
     .with_themes(themes);
 
     let (report, _) =
-        rustpal_transfer::import(db, &content, &layout, &modules, &items, None).await?;
+        rustpal_transfer::import(db, &content, &layout, &modules, &items, None, key_set).await?;
     print!("{report}");
     if !report.problems.is_empty() {
         bail!("nothing was imported");
@@ -140,7 +154,8 @@ async fn import(db: &sqlx::PgPool, folder: &Path, mode: Mode) -> anyhow::Result<
     }
     let confirmed = Some(&report);
     let (_, saved) =
-        rustpal_transfer::import(db, &content, &layout, &modules, &items, confirmed).await?;
+        rustpal_transfer::import(db, &content, &layout, &modules, &items, confirmed, key_set)
+            .await?;
     if !saved {
         bail!("the site changed in the meantime, so nothing was imported; try again");
     }
@@ -245,6 +260,9 @@ async fn serve(db: sqlx::PgPool) -> anyhow::Result<()> {
     }
     if setting("SMTP_URL").is_none() {
         tracing::warn!("SMTP_URL is not set, so email is written to the log instead of sent");
+    }
+    if let Some(key) = rustpal_core::SecretKey::from_env()? {
+        app = app.with_secret_key(key);
     }
     app = app.with_mail(Mailer::from_env()?, &site_url);
     if setting("BEHIND_PROXY").is_some() {

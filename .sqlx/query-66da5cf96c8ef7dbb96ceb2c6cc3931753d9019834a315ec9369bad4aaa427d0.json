@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO user_identity (provider, subject, user_id) VALUES ('work', $1, $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "66da5cf96c8ef7dbb96ceb2c6cc3931753d9019834a315ec9369bad4aaa427d0"
+}
