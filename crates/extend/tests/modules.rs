@@ -398,3 +398,11 @@ fn only_paths_of_the_site_are_redirect_targets() {
         assert!(!is_same_site_path(bad), "{bad:?}");
     }
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn content_made_by_the_modules_refuses_the_paths_of_their_pages(db: PgPool) {
+    let modules = modules(&db, &Arc::default());
+    let content = modules.content(db.clone()).unwrap();
+    assert!(!content.reserved_paths.is_empty());
+    assert!(content.reserved_paths.contains("/admin/reports/logs"));
+}

@@ -93,10 +93,7 @@ impl App {
         // Fails now, and not when the first visitor comes, if two pages clash.
         modules.routes()?;
         let modules = Arc::new(modules);
-        let content = Arc::new(
-            Content::with_field_types(db.clone(), modules.field_types()?)
-                .with_reserved_paths(modules.reserved_paths()?),
-        );
+        let content = Arc::new(modules.content(db.clone())?);
         let views = Views::new(db.clone(), content.clone());
         let media = MediaLibrary::new(db.clone(), files.clone());
         let mut app = Self {

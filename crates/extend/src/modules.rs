@@ -2,8 +2,10 @@ use std::sync::Arc;
 
 use rustpal_auth::{AccountPermissions, PermissionRegistry};
 use rustpal_core::{FieldType, PathError, PluginRegistry, ReservedPaths};
+use rustpal_entity::Content;
 use rustpal_layout::BlockType;
 use rustpal_system::{ScheduledTask, StatusCheck, StatusChecks};
+use sqlx::PgPool;
 
 use crate::{AdminLink, Method, Module, Route, SiteDefinition, link::ShownLink, normalize_path};
 
@@ -73,6 +75,14 @@ impl Modules {
             registry.register(field_type)?;
         }
         Ok(registry)
+    }
+
+    /// Content with the field types of the modules, which cannot be given an
+    /// alias that a page of a module has. Every program that works with content
+    /// makes it here, so that none of them can forget either.
+    pub fn content(&self, db: PgPool) -> Result<Content> {
+        Ok(Content::with_field_types(db, self.field_types()?)
+            .with_reserved_paths(self.reserved_paths()?))
     }
 
     pub fn block_types(&self) -> Result<PluginRegistry<dyn BlockType>> {
