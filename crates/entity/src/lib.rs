@@ -12,6 +12,7 @@ mod node;
 mod path_pattern;
 mod redirect;
 mod references;
+mod search;
 mod seo;
 mod sitemap;
 mod state;
@@ -23,7 +24,10 @@ pub use access::{
     ACCESS_CONTENT, ADMINISTER_CONTENT_TYPES, ADMINISTER_REDIRECTS, Operation, can_write_content,
     permissions,
 };
-pub use accounts::{AccountSettings, PROFILE_FIELD_TYPES, Registration};
+pub use accounts::{
+    AccountSettings, PROFILE_FIELD_TYPES, Registration, added_fields, answers_to, delete_answers,
+    removed_fields,
+};
 pub use aliases::{REGENERATE_BATCH, Regenerated};
 pub use config::IMAGE_STYLE_PREFIX;
 pub use content::{Content, LANGCODE, NodePresave, Revision};
@@ -36,6 +40,12 @@ pub use node::{Fields, NODE_LIST_TAG, Node, WaitingDraft};
 pub use path_pattern::{PathPattern, slug};
 pub use redirect::{Redirect, Resolved, normalize_path};
 pub use references::{References, index_references, referenced_ids};
+pub use search::{
+    REINDEX_JOB, REINDEX_NODES_JOB, SEARCH_PAGE_SIZE, SearchHit, SearchLanguage, SearchPage,
+    SearchQuery, enqueue_reindex, enqueue_reindex_batch, enqueue_reindex_if_idle,
+    enqueue_reindex_nodes, finish_reindex, is_current_pass, is_empty_search, referring_nodes,
+    search_counts,
+};
 pub use seo::{Head, image_of, meta_of};
 pub use sitemap::SitemapEntry;
 pub use state::State;

@@ -159,6 +159,7 @@ fn view(display: Display) -> View {
         page_size: 10,
         display,
         group_by: None,
+        exposed: vec![],
     }
 }
 

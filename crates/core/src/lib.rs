@@ -10,6 +10,7 @@ mod html;
 mod plugin;
 mod render;
 mod reserved;
+mod secret;
 
 pub use access::{Access, AccessResult};
 pub use cache::CacheMetadata;
@@ -21,3 +22,4 @@ pub use html::Html;
 pub use plugin::{Plugin, PluginRegistry};
 pub use render::Renderable;
 pub use reserved::{PathError, ReservedPaths};
+pub use secret::{SecretError, SecretKey};

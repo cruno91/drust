@@ -26,7 +26,7 @@ pub(crate) async fn terms(
     let mut terms = api.content.terms(&vocabulary.id).await?;
     terms.sort_by_key(|term| term.id);
     terms.retain(|term| page.cursor().is_none_or(|cursor| term.id.0 > cursor));
-    let next_cursor = cut(&mut terms, page.limit(), |term| term.id.0);
+    let next_cursor = cut(&mut terms, page.limit()?, |term| term.id.0);
     let ids: Vec<_> = terms.iter().map(|term| term.id).collect();
     let details = details(&api.db, &ids).await?;
     let data: Vec<_> = terms
@@ -71,7 +71,7 @@ pub(crate) async fn media_list(
         return Err(caller.denied());
     }
     let Query(page) = page?;
-    let limit = page.limit();
+    let limit = page.limit()?;
     let mut ids = sqlx::query_scalar!(
         "SELECT id FROM entity
         WHERE entity_type = 'media' AND ($1::bigint IS NULL OR id < $1)

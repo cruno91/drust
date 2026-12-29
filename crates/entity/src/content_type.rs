@@ -402,7 +402,10 @@ pub fn id_error(id: &str) -> Option<&'static str> {
 ///
 /// `taken` holds the paths of the pages that modules add.
 pub fn path_error(path: &str, taken: &ReservedPaths) -> Option<&'static str> {
-    if !is_alias(path) {
+    if path == "/" {
+        // It does start with a slash, so the front page is the reason.
+        Some("This path is used by the site itself.")
+    } else if !is_alias(path) {
         Some("Start with / and use lowercase letters, digits, hyphens and underscores.")
     } else if is_reserved(path) || taken.contains(path) {
         Some("This path is used by the site itself.")
@@ -447,5 +450,19 @@ mod tests {
         }
         assert!(is_reserved("/admin") && is_reserved("/node/1"));
         assert!(!is_reserved("/administration") && !is_reserved("/news/admin"));
+    }
+
+    #[test]
+    fn the_front_page_path_is_said_to_be_used_by_the_site() {
+        let taken = ReservedPaths::default();
+        assert_eq!(
+            path_error("/", &taken),
+            Some("This path is used by the site itself.")
+        );
+        assert!(
+            path_error("about", &taken)
+                .unwrap()
+                .starts_with("Start with /")
+        );
     }
 }

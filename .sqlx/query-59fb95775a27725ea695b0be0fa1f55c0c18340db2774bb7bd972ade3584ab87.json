@@ -1,0 +1,53 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT revision_id, title, fields AS \"fields: Json<Fields>\" FROM entity\n        JOIN revision_translation ON revision_id = current_revision AND langcode = $1\n        WHERE entity.id = $2 AND entity_type = 'node' AND published",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "revision_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "revision_translation",
+            "name": "revision_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "revision_translation",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "fields: Json<Fields>",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "revision_translation",
+            "name": "fields"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "59fb95775a27725ea695b0be0fa1f55c0c18340db2774bb7bd972ade3584ab87"
+}

@@ -20,7 +20,26 @@ pub(crate) fn replace_references(
 ) -> bool {
     match value {
         Value::Array(items) => {
-            items.retain_mut(|item| replace_references(item, replace));
+            let mut kept = Vec::new();
+            for mut item in std::mem::take(items) {
+                // The sublinks are done first, whatever the order of the keys,
+                // so that they are done even if their parent is dropped.
+                let mut children = item.get_mut("children").map(Value::take);
+                if let Some(children) = &mut children {
+                    replace_references(children, replace);
+                }
+                if replace_references(&mut item, replace) {
+                    if let (Some(children), Some(slot)) = (children, item.get_mut("children")) {
+                        *slot = children;
+                    }
+                    kept.push(item);
+                } else if let Some(Value::Array(children)) = children {
+                    // A menu link that leads nowhere is dropped, but its
+                    // sublinks still work, so they take its place.
+                    kept.extend(children);
+                }
+            }
+            *items = kept;
             true
         }
         Value::String(text) => {
@@ -109,5 +128,26 @@ mod tests {
                 "text": r#"<p>a</p><img data-media="one"><p>b</p>"#,
             })
         );
+    }
+
+    #[test]
+    fn the_sublinks_of_a_broken_link_stay() {
+        let mut value = json!({ "links": [
+            { "label": "a", "target": { "kind": "node", "value": 2 }, "children": [
+                { "label": "b", "target": { "kind": "node", "value": 1 }, "children": [] },
+                { "label": "c", "target": { "kind": "node", "value": 2 }, "children": [] },
+            ] },
+            { "label": "d", "target": { "kind": "url", "value": "/" }, "children": [] },
+        ] });
+        let mut replace = |_, id: &Value| (*id == json!(1)).then(|| json!("one"));
+        assert!(replace_references(&mut value, &mut replace));
+        let labels: Vec<_> = value["links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|link| link["label"].as_str().unwrap())
+            .collect();
+        assert_eq!(labels, ["b", "d"]);
+        assert_eq!(value["links"][0]["target"]["value"], "one");
     }
 }

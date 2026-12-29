@@ -15,8 +15,9 @@
     canDelete: boolean;
     /** The image in the thumbnail style, if that style exists. */
     preview: string | null;
+    errors: Record<string, string>;
   }
-  let { item, usedBy, uses, inBlocks, canEdit, canDelete, preview }: Props = $props();
+  let { item, usedBy, uses, inBlocks, canEdit, canDelete, preview, errors }: Props = $props();
   const form = useForm(untrack(() => ({ name: item.name, alt: item.alt ?? '' })));
   // Percentages, for people who cannot point at the image.
   const focal = useForm(
@@ -51,8 +52,7 @@
   }
 
   function remove() {
-    const warning = uses ? ` It is used in ${places} and will disappear from there.` : '';
-    if (confirm(`Delete “${item.name}”?${warning}`)) {
+    if (confirm(`Delete “${item.name}”?`)) {
       router.post(`/admin/media/${item.id}/delete`);
     }
   }
@@ -108,4 +108,9 @@
   {#each usedBy as node (node.id)}<li><Link href={node.url}>{node.title}</Link></li>{/each}
   {#if inBlocks}<li>Blocks around pages</li>{/if}
 </ul>
-{#if canDelete}<button class="danger" onclick={remove}>Delete</button>{/if}
+{#if errors.form}<p class="error" role="alert">{errors.form}</p>{/if}
+{#if canDelete && uses}
+  <p class="muted">A file that is used cannot be deleted. Remove it from the places above first.</p>
+{:else if canDelete}
+  <button class="danger" onclick={remove}>Delete</button>
+{/if}

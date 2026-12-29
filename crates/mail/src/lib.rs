@@ -39,9 +39,20 @@ pub struct Message {
 
 #[derive(Clone)]
 enum Transport {
-    Smtp(AsyncSmtpTransport<Tokio1Executor>),
+    Smtp(AsyncSmtpTransport<Tokio1Executor>, String),
     Log,
     Memory(Outbox),
+}
+
+/// Where a mailer sends messages.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Destination {
+    /// A mail server, by its host name.
+    Smtp(String),
+    /// The log, so nobody receives them.
+    Log,
+    /// Memory, for tests.
+    Memory,
 }
 
 /// Sends email. Cheap to clone.
@@ -94,14 +105,24 @@ impl Outbox {
     }
 }
 
+/// A setting from the environment. An empty one counts as not set, as a
+/// compose file leaves it when `.env` has no line for it.
+fn setting(name: &str) -> Option<String> {
+    present(env::var(name).ok())
+}
+
+fn present(value: Option<String>) -> Option<String> {
+    value.filter(|value| !value.trim().is_empty())
+}
+
 const DEFAULT_FROM: &str = "rustpal@localhost";
 
 impl Mailer {
     /// SMTP if `SMTP_URL` is set (such as `smtp://user:pass@host:587`),
     /// otherwise `Log`. `MAIL_FROM` is the sender address.
     pub fn from_env() -> Result<Self> {
-        let from = env::var("MAIL_FROM").unwrap_or_else(|_| DEFAULT_FROM.to_owned());
-        let Ok(url) = env::var("SMTP_URL") else {
+        let from = setting("MAIL_FROM").unwrap_or_else(|| DEFAULT_FROM.to_owned());
+        let Some(url) = setting("SMTP_URL") else {
             return Ok(Self::log(&from));
         };
         Self::smtp(&url, &from)
@@ -111,12 +132,17 @@ impl Mailer {
     pub fn smtp(url: &str, from: &str) -> Result<Self> {
         mailbox(from)?;
         check_tls(url)?;
+        // Only the host: the address can hold a user name and a password.
+        let host = url::Url::parse(url)
+            .ok()
+            .and_then(|url| url.host_str().map(str::to_owned))
+            .unwrap_or_default();
         let transport = AsyncSmtpTransport::<Tokio1Executor>::from_url(url)
             .map_err(Error::SmtpUrl)?
             .build();
         Ok(Self {
             from: from.to_owned(),
-            transport: Transport::Smtp(transport),
+            transport: Transport::Smtp(transport, host),
         })
     }
 
@@ -138,9 +164,18 @@ impl Mailer {
         (mailer, outbox)
     }
 
+    /// Where messages go, for the status page. Never includes credentials.
+    pub fn destination(&self) -> Destination {
+        match &self.transport {
+            Transport::Smtp(_, host) => Destination::Smtp(host.clone()),
+            Transport::Log => Destination::Log,
+            Transport::Memory(_) => Destination::Memory,
+        }
+    }
+
     pub async fn send(&self, message: Message) -> Result<()> {
         match &self.transport {
-            Transport::Smtp(smtp) => {
+            Transport::Smtp(smtp, _) => {
                 smtp.send(build(&self.from, &message)?).await?;
             }
             Transport::Log => {
@@ -211,6 +246,15 @@ mod tests {
             subject: "Hello".to_owned(),
             text: "Body".to_owned(),
         }
+    }
+
+    #[test]
+    fn empty_settings_count_as_not_set() {
+        assert_eq!(present(Some(String::new())), None);
+        assert_eq!(
+            present(Some("smtp://host".into())).as_deref(),
+            Some("smtp://host")
+        );
     }
 
     #[test]
@@ -287,5 +331,16 @@ mod tests {
     fn an_smtp_address_is_checked() {
         assert!(Mailer::smtp("smtps://user:pass@mail.example.com:465", "a@example.com").is_ok());
         assert!(Mailer::smtp("not a url", "a@example.com").is_err());
+    }
+
+    #[tokio::test]
+    async fn the_destination_names_the_host_and_never_the_credentials() {
+        let smtp = Mailer::smtp("smtps://user:pass@mail.example.com:465", "a@example.com").unwrap();
+        assert_eq!(
+            smtp.destination(),
+            Destination::Smtp("mail.example.com".into())
+        );
+        assert_eq!(Mailer::log("a@example.com").destination(), Destination::Log);
+        assert_eq!(Mailer::memory().0.destination(), Destination::Memory);
     }
 }

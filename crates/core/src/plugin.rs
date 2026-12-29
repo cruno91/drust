@@ -60,7 +60,7 @@ mod tests {
         fn validate(&self, value: &FieldValue) -> Result<()> {
             match value {
                 FieldValue::Text(_) => Ok(()),
-                _ => Err(Error::InvalidField("expected text".into())),
+                _ => Err(Error::InvalidField("Enter text.".into())),
             }
         }
         fn widget(&self) -> &str {

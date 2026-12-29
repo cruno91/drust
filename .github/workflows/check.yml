@@ -1,0 +1,82 @@
+name: Check
+
+# Runs scripts/check.sh (format, migrations, clippy, tests, query data, the
+# frontend) and the browser test, on pull requests and on pushes to main.
+on:
+  # A branch with a pull request would run twice, so pushes only count on main.
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: rustpal
+          POSTGRES_PASSWORD: rustpal
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U rustpal"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      DATABASE_URL: postgres://rustpal:rustpal@localhost:5432/rustpal
+      # The browser's container has to reach the site from outside.
+      E2E_BIND: 0.0.0.0
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # The action's branch 1.101 installs Rust 1.101, the version the Dockerfile builds with.
+      # To update both, use the commit of a newer branch.
+      - uses: dtolnay/rust-toolchain@4c1076c8ca0c844a9e464ff36e47574445b0b40a # 1.101
+        with:
+          components: clippy, rustfmt
+
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+
+      - name: Check
+        run: scripts/check.sh
+
+      # check.sh formats the code and saves the query data in .sqlx. If that
+      # changed anything, the commit was missing it.
+      # Untracked files count: a query whose .sqlx file was never added shows up as one.
+      - name: Nothing was left uncommitted
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            git status
+            git diff
+            exit 1
+          fi
+
+      - name: Browser test
+        run: scripts/e2e.sh
+
+      - name: Keep the screenshots
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: browser-test
+          path: |
+            e2e/screenshots
+            e2e/test-results
+          if-no-files-found: ignore

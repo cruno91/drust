@@ -13,6 +13,7 @@
     toColumnRow,
     toRow,
     type ColumnRow,
+    type ExposedFilter,
     type FilterRow,
     type Row,
     type View,
@@ -22,10 +23,11 @@
     view: View | null;
     types: ContentType[];
     terms: { id: number; name: string }[];
+    vocabularies: { id: string; label: string }[];
     permissions: { id: string; title: string }[];
     errors: Errors;
   }
-  let { view, types, terms, permissions, errors }: Props = $props();
+  let { view, types, terms, vocabularies, permissions, errors }: Props = $props();
 
   // Kept as it was when the form opened, so that the server can tell whether
   // someone else has changed it since.
@@ -46,6 +48,7 @@
   const savedColumns = original?.display && 'columns' in original.display ? original.display.columns : [];
   let columns = $state<ColumnRow[]>(savedColumns.map(toColumnRow));
   let rows = $state<FilterRow[]>((original?.filters ?? []).map(toRow));
+  let exposed = $state<ExposedFilter[]>(structuredClone(original?.exposed ?? []));
   let checked = $state(false);
 
   const type = $derived(types.find(({ id }) => id === form.content_type));
@@ -92,9 +95,10 @@
     sort: {
       by: form.sortBy.startsWith('field:')
         ? { field: form.sortBy.slice('field:'.length) }
-        : (form.sortBy as 'created' | 'title'),
+        : (form.sortBy as 'created' | 'title' | 'relevance'),
       descending: form.descending,
     },
+    exposed,
     filters: rows.flatMap((row) => {
       const kind = kinds.find(({ id }) => id === row.kind);
       return kind && isComplete(row) ? [kind.make(row.value)] : [];
@@ -107,6 +111,26 @@
     if (form.sortBy.startsWith('field:')) form.sortBy = 'created';
     columns = columns.filter(({ key }) => !key.startsWith('field:') && !key.startsWith('via:'));
     if (form.groupBy.startsWith('field:')) form.groupBy = '';
+  }
+
+  /** What visitors can choose by: fields that can be compared or matched. */
+  const equalsFields = $derived(
+    (type?.fields ?? []).filter(({ field_type }) =>
+      ['text', 'integer', 'boolean', 'list', 'email', 'date'].includes(field_type),
+    ),
+  );
+  const rangeFields = $derived(
+    (type?.fields ?? []).filter(({ field_type }) =>
+      ['date', 'date_time', 'integer', 'decimal'].includes(field_type),
+    ),
+  );
+
+  function addExposed(kind: ExposedFilter['kind']) {
+    const base = kind.type === 'keywords' ? 'q' : kind.type === 'term' ? 'term' : kind.type === 'equals' ? kind.field : `${kind.field}`;
+    let key = base;
+    for (let number = 2; exposed.some((other) => other.key === key); number++) key = `${base}${number}`;
+    const label = kind.type === 'keywords' ? 'Search' : '';
+    exposed.push({ key, label, kind });
   }
 
   const inputOf = (row: FilterRow) => kinds.find(({ id }) => id === row.kind)?.input;
@@ -230,10 +254,80 @@
     </button>
   </fieldset>
 
+  <fieldset class="card">
+    <legend>Filters that visitors choose</legend>
+    <p class="muted">
+      Visitors see a form above the results. What they choose is kept in the address of the page.
+    </p>
+    {#each exposed as filter, index (filter)}
+      {@const error = errors[`exposed.${index}`]}
+      <div class="filter">
+        <span>
+          {filter.kind.type === 'keywords'
+            ? 'Words'
+            : filter.kind.type === 'term'
+              ? 'A term'
+              : filter.kind.type === 'equals'
+                ? 'One value'
+                : 'From and to'}
+        </span>
+        {#if filter.kind.type === 'term'}
+          <select aria-label={`Vocabulary of filter ${index + 1}`} bind:value={filter.kind.vocabulary}>
+            {#each vocabularies as vocabulary (vocabulary.id)}
+              <option value={vocabulary.id}>{vocabulary.label}</option>
+            {/each}
+          </select>
+        {:else if filter.kind.type === 'equals'}
+          <select aria-label={`Field of filter ${index + 1}`} bind:value={filter.kind.field}>
+            {#each equalsFields as field (field.name)}<option value={field.name}>{field.label}</option>{/each}
+          </select>
+        {:else if filter.kind.type === 'range'}
+          <select aria-label={`Field of filter ${index + 1}`} bind:value={filter.kind.field}>
+            {#each rangeFields as field (field.name)}<option value={field.name}>{field.label}</option>{/each}
+          </select>
+        {/if}
+        <input type="text" aria-label={`Words visitors see for filter ${index + 1}`} bind:value={filter.label} />
+        <input type="text" aria-label={`Name in the address for filter ${index + 1}`} bind:value={filter.key} />
+        <button type="button" class="plain" onclick={() => exposed.splice(index, 1)}>Remove</button>
+      </div>
+      {#if error}<span class="error" role="alert">{error}</span>{/if}
+    {/each}
+    <div class="row">
+      <button type="button" class="secondary" onclick={() => addExposed({ type: 'keywords' })}>
+        Add words
+      </button>
+      <button
+        type="button"
+        class="secondary"
+        disabled={vocabularies.length === 0}
+        onclick={() => addExposed({ type: 'term', vocabulary: vocabularies[0].id })}
+      >
+        Add term
+      </button>
+      <button
+        type="button"
+        class="secondary"
+        disabled={equalsFields.length === 0}
+        onclick={() => addExposed({ type: 'equals', field: equalsFields[0].name })}
+      >
+        Add one value
+      </button>
+      <button
+        type="button"
+        class="secondary"
+        disabled={rangeFields.length === 0}
+        onclick={() => addExposed({ type: 'range', field: rangeFields[0].name })}
+      >
+        Add from and to
+      </button>
+    </div>
+  </fieldset>
+
   <Field label="Sort by" error={errors.sort}>
     <select bind:value={form.sortBy}>
       <option value="created">Date created</option>
       <option value="title">Title</option>
+      <option value="relevance">Best match for the words (needs a filter on words, also one that visitors fill in)</option>
       {#each sortable as field (field.name)}
         <option value={`field:${field.name}`}>{field.label}</option>
       {/each}

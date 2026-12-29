@@ -1,0 +1,6 @@
+# Caddy asks Let's Encrypt for a certificate for this name by itself. Point the
+# name's DNS at this server first, and keep ports 80 and 443 open.
+{$SITE_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy rustpal:3000
+}

@@ -109,6 +109,11 @@ pub trait FieldType: Plugin {
     fn widget(&self) -> &str;
     /// Svelte component that displays the value.
     fn formatter(&self) -> &str;
+    /// The text of the value that visitors can search for. Most types have
+    /// none.
+    fn search_text(&self, _value: &FieldValue) -> Option<String> {
+        None
+    }
 }
 
 #[cfg(test)]

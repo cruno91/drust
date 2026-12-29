@@ -88,6 +88,24 @@ impl Module for Auth {
     }
 }
 
+/// Whether the account can do anything with content besides reading what is
+/// published. For everyone else the list of content would be empty.
+fn works_with_content(permissions: &rustpal_auth::AccountPermissions) -> bool {
+    permissions.has_any(|permission| {
+        let id = permission.as_str();
+        let of_a_type = ["create ", "edit ", "delete "]
+            .iter()
+            .any(|start| id.starts_with(start))
+            && id.ends_with(" content");
+        of_a_type
+            || id.contains(" transition ")
+            || id.starts_with("view any unpublished")
+            || id.starts_with("view own unpublished")
+            || id == "view all revisions"
+            || id == "bypass node access"
+    })
+}
+
 struct Entity;
 
 impl Module for Entity {
@@ -107,7 +125,12 @@ impl Module for Entity {
     }
     fn admin_links(&self) -> Vec<AdminLink> {
         vec![
-            link("Content", "/admin/content", 10, Requires::Always),
+            link(
+                "Content",
+                "/admin/content",
+                10,
+                Requires::Check(works_with_content),
+            ),
             link(
                 "Content types",
                 "/admin/types",

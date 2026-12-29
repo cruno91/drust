@@ -39,11 +39,13 @@ async fn settings_are_saved_and_changes_to_old_versions_are_refused(db: PgPool) 
         fields: vec![field("bio", "long_text", false)],
     };
     content
-        .save_account_settings(&original, &changed)
+        .save_account_settings(&original, &changed, &[])
         .await
         .unwrap();
     assert_eq!(content.account_settings().await.unwrap(), changed);
-    let result = content.save_account_settings(&original, &changed).await;
+    let result = content
+        .save_account_settings(&original, &changed, &[])
+        .await;
     assert!(matches!(result, Err(Error::Conflict)));
 }
 
@@ -59,7 +61,9 @@ async fn only_simple_field_types_are_allowed_for_profiles(db: PgPool) {
             field("bio", "boolean", false),
         ],
     };
-    let Err(Error::Invalid(errors)) = content.save_account_settings(&original, &changed).await
+    let Err(Error::Invalid(errors)) = content
+        .save_account_settings(&original, &changed, &[])
+        .await
     else {
         panic!("saved");
     };
@@ -100,7 +104,7 @@ async fn profile_with(db: &PgPool, field: FieldDefinition) -> (Content, AccountS
         fields: vec![field],
     };
     content
-        .save_account_settings(&original, &changed)
+        .save_account_settings(&original, &changed, &[])
         .await
         .unwrap();
     let settings = content.account_settings().await.unwrap();
@@ -212,7 +216,9 @@ async fn a_list_in_a_profile_needs_options(db: PgPool) {
         registration: Registration::Visitors,
         fields: vec![field("colour", "list", false)],
     };
-    let Err(Error::Invalid(errors)) = content.save_account_settings(&original, &changed).await
+    let Err(Error::Invalid(errors)) = content
+        .save_account_settings(&original, &changed, &[])
+        .await
     else {
         panic!("saved");
     };
@@ -368,9 +374,213 @@ async fn a_profile_content_reference_can_only_name_content_types_that_exist(db: 
         registration: Registration::Visitors,
         fields: vec![mine],
     };
-    let Err(Error::Invalid(errors)) = content.save_account_settings(&original, &changed).await
+    let Err(Error::Invalid(errors)) = content
+        .save_account_settings(&original, &changed, &[])
+        .await
     else {
         panic!("saved");
     };
     assert!(errors.contains_key("fields.0.content_types"));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_saved_profile_field_cannot_change_its_type(db: PgPool) {
+    let content = Content::new(db).unwrap();
+    let original = content.account_settings().await.unwrap();
+    let with = |field_type: &str| AccountSettings {
+        registration: Registration::AdminsOnly,
+        fields: vec![field("bio", field_type, false)],
+    };
+    content
+        .save_account_settings(&original, &with("text"), &[])
+        .await
+        .unwrap();
+    let saved = content.account_settings().await.unwrap();
+    let Err(Error::Invalid(errors)) = content
+        .save_account_settings(&saved, &with("integer"), &[])
+        .await
+    else {
+        panic!("saved");
+    };
+    assert!(errors.contains_key("fields.0.field_type"));
+    // The label can change, and a field can be added.
+    let mut more = with("text");
+    more.fields[0].label = "About you".into();
+    more.fields.push(field("age", "integer", false));
+    content
+        .save_account_settings(&saved, &more, &[])
+        .await
+        .unwrap();
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn profile_reference_errors_do_not_tell_missing_hidden_and_other_types_apart(db: PgPool) {
+    let content = Content::new(db.clone()).unwrap();
+    content.create_type(&page()).await.unwrap();
+    let other = ContentType {
+        id: "news".into(),
+        label: "News".into(),
+        ..page()
+    };
+    content.create_type(&other).await.unwrap();
+    let mut mine = field("favourite", "content", false);
+    mine.content_types = vec!["news".into()];
+    let (content, settings) = profile_with(&db, mine).await;
+    let (account, permissions) = viewer();
+    let hidden_page = saved_page(&content, false).await;
+    let mut news = Node::new("news", None);
+    news.title = "Hidden news".into();
+    let hidden_news = content.save(news, None).await.unwrap();
+    let mut answers = Vec::new();
+    for id in [hidden_page, hidden_news, EntityId(999_999)] {
+        let fields = BTreeMap::from([("favourite".to_owned(), vec![FieldValue::Ref(id)])]);
+        let errors = content
+            .profile_errors(&settings, &fields, &BTreeMap::new(), &account, &permissions)
+            .await
+            .unwrap();
+        answers.push(errors["fields.favourite"].clone());
+    }
+    assert!(
+        answers.iter().all(|answer| answer == &answers[0]),
+        "{answers:?}"
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_viewable_reference_of_the_wrong_type_still_says_so(db: PgPool) {
+    let content = Content::new(db.clone()).unwrap();
+    content.create_type(&page()).await.unwrap();
+    let news = ContentType {
+        id: "news".into(),
+        label: "News".into(),
+        ..page()
+    };
+    content.create_type(&news).await.unwrap();
+    let mut mine = field("favourite", "content", false);
+    mine.content_types = vec!["news".into()];
+    let (content, settings) = profile_with(&db, mine).await;
+    let (account, permissions) = viewer();
+    let public = saved_page(&content, true).await;
+    let fields = BTreeMap::from([("favourite".to_owned(), vec![FieldValue::Ref(public)])]);
+    let errors = content
+        .profile_errors(&settings, &fields, &BTreeMap::new(), &account, &permissions)
+        .await
+        .unwrap();
+    assert_eq!(
+        errors["fields.favourite"],
+        "Choose content of an allowed type."
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn deleting_the_content_of_a_person_leaves_the_content_of_others(db: PgPool) {
+    let owner = rustpal_auth::User::create(&db, "ann", "correct horse", &[])
+        .await
+        .unwrap();
+    let content = Content::new(db.clone()).unwrap();
+    content.create_type(&page()).await.unwrap();
+    let mut node = Node::new("page", Some(owner));
+    node.title = "Mine".into();
+    let mine = content.save(node, Some(owner)).await.unwrap();
+    let theirs = saved_page(&content, true).await;
+    assert_eq!(content.owned_content(owner).await.unwrap(), 1);
+    let mut tx = db.begin().await.unwrap();
+    content.delete_owned_content(&mut tx, owner).await.unwrap();
+    tx.commit().await.unwrap();
+    assert!(content.load(mine).await.unwrap().is_none());
+    assert!(content.load(theirs).await.unwrap().is_some());
+}
+
+async fn answered(db: &PgPool, content: &Content) -> AccountSettings {
+    let original = content.account_settings().await.unwrap();
+    let with_bio = AccountSettings {
+        registration: Registration::AdminsOnly,
+        fields: vec![field("bio", "text", false), field("city", "text", false)],
+    };
+    content
+        .save_account_settings(&original, &with_bio, &[])
+        .await
+        .unwrap();
+    let ann = rustpal_auth::User::create(db, "ann", "correct horse", &[])
+        .await
+        .unwrap();
+    let values = serde_json::json!({ "bio": [{ "type": "text", "value": "Hello" }] });
+    rustpal_auth::User::set_fields(db, ann, &values)
+        .await
+        .unwrap();
+    with_bio
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn removing_a_field_that_people_answered_needs_a_confirmation(db: PgPool) {
+    let content = Content::new(db.clone()).unwrap();
+    let with_bio = answered(&db, &content).await;
+    let without = AccountSettings {
+        fields: vec![field("city", "text", false)],
+        ..with_bio.clone()
+    };
+    let Err(Error::Invalid(errors)) = content
+        .save_account_settings(&with_bio, &without, &[])
+        .await
+    else {
+        panic!("saved");
+    };
+    assert!(errors["form"].contains("bio"), "{errors:?}");
+    assert_eq!(content.profile_answers().await.unwrap()["bio"], 1);
+    // A field that nobody answered goes without a question.
+    let without_city = AccountSettings {
+        fields: vec![field("bio", "text", false)],
+        ..with_bio.clone()
+    };
+    content
+        .save_account_settings(&with_bio, &without_city, &[])
+        .await
+        .unwrap();
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_removed_field_added_again_with_another_type_starts_empty(db: PgPool) {
+    let content = Content::new(db.clone()).unwrap();
+    let with_bio = answered(&db, &content).await;
+    let without = AccountSettings {
+        fields: vec![field("city", "text", false)],
+        ..with_bio.clone()
+    };
+    content
+        .save_account_settings(&with_bio, &without, &["bio".into()])
+        .await
+        .unwrap();
+    let as_number = AccountSettings {
+        fields: vec![field("city", "text", false), field("bio", "integer", false)],
+        ..with_bio
+    };
+    content
+        .save_account_settings(&without, &as_number, &[])
+        .await
+        .unwrap();
+    assert!(content.profile_answers().await.unwrap().is_empty());
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn answers_left_by_an_earlier_removal_do_not_come_back_under_a_new_field(db: PgPool) {
+    let content = Content::new(db.clone()).unwrap();
+    let original = content.account_settings().await.unwrap();
+    let ann = rustpal_auth::User::create(&db, "ann", "correct horse", &[])
+        .await
+        .unwrap();
+    // As an older version left it: an answer that no field has.
+    let orphan = serde_json::json!({ "bio": [{ "type": "text", "value": "Hello" }] });
+    rustpal_auth::User::set_fields(&db, ann, &orphan)
+        .await
+        .unwrap();
+    let changed = AccountSettings {
+        fields: vec![field("bio", "integer", false)],
+        ..original.clone()
+    };
+    content
+        .save_account_settings(&original, &changed, &[])
+        .await
+        .unwrap();
+    let (_, stored) = rustpal_auth::User::profile(&db, ann).await.unwrap();
+    assert_eq!(stored, serde_json::json!({}));
 }

@@ -4,7 +4,7 @@ use axum::{
     response::{IntoResponse, Redirect, Response},
 };
 use object_store::{ObjectStore, ObjectStoreExt, path};
-use rustpal_system::{CheckResult, Severity, StatusCheck, VIEW_SITE_REPORTS};
+use rustpal_system::{CheckResult, JobDescription, Severity, StatusCheck, VIEW_SITE_REPORTS};
 use serde_json::json;
 
 use crate::{App, Error, Result, visitor::Visitor};
@@ -21,13 +21,18 @@ impl StatusCheck for Uploads {
         let location = path::Path::from(format!(".status-check-{nonce}"));
         let written = self.0.put(&location, "ok".into()).await;
         let removed = self.0.delete(&location).await;
-        vec![if written.is_ok() && removed.is_ok() {
-            CheckResult::new("Uploads", Severity::Fine, "The uploads folder is writable.")
+        // The reason goes to the log, which only administrators read.
+        let fine = written.is_ok() && removed.is_ok();
+        for error in [written.err(), removed.err()].into_iter().flatten() {
+            tracing::warn!("The file storage did not accept a test file: {error}");
+        }
+        vec![if fine {
+            CheckResult::new("Uploads", Severity::Fine, "The file storage is writable.")
         } else {
             CheckResult::new(
                 "Uploads",
                 Severity::Problem,
-                "The site cannot write to the uploads folder.",
+                "The site cannot write to its file storage. The log says why.",
             )
         }]
     }
@@ -97,10 +102,39 @@ impl StatusCheck for Settings {
     }
 }
 
+/// How a job is shown. Jobs of a kind that no handler knows are shown by kind.
+fn describe_job(app: &App, job: &rustpal_system::JobSummary) -> JobDescription {
+    app.modules
+        .job_handlers()
+        .iter()
+        .find(|handler| handler.id() == job.kind)
+        .and_then(|handler| handler.summarize(&job.payload))
+        .unwrap_or_else(|| JobDescription {
+            label: job.kind.clone(),
+            details: Vec::new(),
+            retryable: true,
+        })
+}
+
 async fn status_props(app: &App) -> Result<serde_json::Value> {
+    let jobs: Vec<_> = rustpal_system::failed_jobs(&app.db)
+        .await?
+        .iter()
+        .map(|job| {
+            let description = describe_job(app, job);
+            json!({
+                "id": job.id,
+                "attempts": job.attempts,
+                "last_error": job.last_error,
+                "label": description.label,
+                "details": description.details,
+                "retryable": description.retryable,
+            })
+        })
+        .collect();
     Ok(json!({
         "checks": app.modules.status_checks().run().await,
-        "failedJobs": rustpal_system::failed_jobs(&app.db).await?,
+        "failedJobs": jobs,
     }))
 }
 
@@ -118,6 +152,12 @@ pub(crate) async fn retry_job(
     Path(id): Path<i64>,
 ) -> Result<Response> {
     visitor.require(&VIEW_SITE_REPORTS)?;
+    let job = rustpal_system::failed_job(&app.db, id)
+        .await?
+        .ok_or(Error::NotFound)?;
+    if !describe_job(&app, &job).retryable {
+        return Err(Error::NotRetryable);
+    }
     if !rustpal_system::retry(&app.db, id).await? {
         return Err(Error::NotFound);
     }

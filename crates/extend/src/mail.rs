@@ -10,8 +10,10 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use rustpal_core::Plugin;
-use rustpal_mail::{Mailer, Message};
-use rustpal_system::{JobError, JobHandler, describe, enqueue};
+use rustpal_mail::{Destination, Mailer, Message};
+use rustpal_system::{
+    CheckResult, JobDescription, JobError, JobHandler, Severity, StatusCheck, describe, enqueue,
+};
 use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
 
@@ -83,6 +85,38 @@ impl JobHandler for SendEmail {
         payload.error = Some(error.to_owned());
         serde_json::to_value(payload).ok()
     }
+
+    fn summarize(&self, payload: &serde_json::Value) -> Option<JobDescription> {
+        let payload: Payload = serde_json::from_value(payload.clone()).ok()?;
+        Some(JobDescription {
+            label: "Email".to_owned(),
+            details: vec![
+                format!("To: {}", payload.to),
+                format!("Subject: {}", payload.subject),
+            ],
+            // The text is gone, and the message has a one-time link in it.
+            retryable: !payload.text.is_empty(),
+        })
+    }
+}
+
+/// Says where email goes.
+struct MailCheck(Destination);
+
+#[async_trait]
+impl StatusCheck for MailCheck {
+    async fn check(&self) -> Vec<CheckResult> {
+        let (severity, message) = match &self.0 {
+            Destination::Smtp(host) => (Severity::Fine, format!("Email is sent through {host}.")),
+            Destination::Log => (
+                Severity::Warning,
+                "Email is only written to the log, so nobody receives it. Set SMTP_URL to send it."
+                    .to_owned(),
+            ),
+            Destination::Memory => (Severity::Fine, "Email is kept in memory.".to_owned()),
+        };
+        vec![CheckResult::new("Email", severity, message)]
+    }
 }
 
 /// The module that sends email. The site replaces it with `Mailer` it has set
@@ -100,5 +134,9 @@ impl Module for MailModule {
 
     fn job_handlers(&self) -> Vec<Arc<dyn JobHandler>> {
         vec![Arc::new(SendEmail(self.0.clone()))]
+    }
+
+    fn status_checks(&self) -> Vec<Arc<dyn StatusCheck>> {
+        vec![Arc::new(MailCheck(self.0.destination()))]
     }
 }

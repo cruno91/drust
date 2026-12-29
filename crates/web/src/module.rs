@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use object_store::ObjectStore;
 use rustpal_entity::Content;
-use rustpal_extend::{Module, Modules, built_in_modules};
+use rustpal_extend::{Module, Modules, Route, built_in_modules};
 use rustpal_system::{JobHandler, ScheduledTask, StatusCheck};
 use sqlx::PgPool;
 
@@ -14,6 +14,7 @@ use crate::{
     account_tasks::DeleteStale,
     path_job::RegeneratePaths,
     reports::{Rendering, Settings, Uploads},
+    search::{self, QueueReindex, SearchIndex},
 };
 
 /// Every module of the site: those of the other crates, and this crate's.
@@ -69,6 +70,7 @@ impl Module for WebModule {
             Arc::new(Uploads(self.files.clone())),
             Arc::new(Rendering(self.renderer.clone())),
             Arc::new(self.settings),
+            Arc::new(SearchIndex(self.db.clone())),
         ]
     }
 
@@ -84,7 +86,14 @@ impl Module for WebModule {
             .collect()
     }
 
+    fn routes(&self) -> Vec<Route> {
+        search::routes()
+    }
+
     fn scheduled_tasks(&self) -> Vec<Arc<dyn ScheduledTask>> {
-        vec![Arc::new(DeleteStale(self.db.clone()))]
+        vec![
+            Arc::new(DeleteStale(self.db.clone())),
+            Arc::new(QueueReindex(self.db.clone())),
+        ]
     }
 }
