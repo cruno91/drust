@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT revision.id, title, state AS \"state: State\", published, alias, note,\n                revision_translation.fields AS \"fields: Json<Fields>\",\n                users.name AS \"author?\",\n                extract(epoch FROM revision.created_at)::bigint AS \"created!\"\n            FROM revision\n            JOIN revision_translation ON revision_id = revision.id AND langcode = $1\n            LEFT JOIN users ON users.id = author_id\n            WHERE entity_id = $2 AND ($3::bigint IS NULL OR revision.id = $3)\n            ORDER BY revision.id DESC LIMIT 100",
+  "query": "SELECT revision.id, title, state AS \"state: State\", published, alias, note,\n                revision_translation.fields AS \"fields: Json<Fields>\",\n                users.name AS \"author?\",\n                extract(epoch FROM revision.created_at)::bigint AS \"created!\"\n            FROM revision\n            JOIN revision_translation ON revision_id = revision.id AND langcode = $1\n            LEFT JOIN users ON users.id = author_id\n            WHERE entity_id = $2 AND ($3::bigint IS NULL OR revision.id = $3)\n                AND (published OR $4 OR state = ANY($5))\n            ORDER BY revision.id DESC LIMIT $6 OFFSET $7",
   "describe": {
     "columns": [
       {
@@ -102,6 +102,10 @@
       "Left": [
         "Text",
         "Int8",
+        "Int8",
+        "Bool",
+        "TextArray",
+        "Int8",
         "Int8"
       ]
     },
@@ -117,5 +121,5 @@
       null
     ]
   },
-  "hash": "a28ba433d2557e6cb94f971ad499f89d22d3ff269bea2d1429b60fd2675e5b90"
+  "hash": "10e4dd10c75a54d9b3bd031eb53a3935e01bd3a78233a45847c66f61654bc410"
 }

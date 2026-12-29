@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE config SET data = '{\"fields\": [{\"name\": \"p\", \"content_types\": [\"person\"]}]}' WHERE name = 'accounts'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "583320a9a9b6383d871b20588ab2b8a05b3dc04234dfc96e74a1f7a152f0c7fc"
+}

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO config (name, data) VALUES ('blocks', $1) ON CONFLICT (name) DO UPDATE SET data = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "54de39f12acc1af1b282da96a531d210938347b567f0405599e1a352a1375cf0"
+}

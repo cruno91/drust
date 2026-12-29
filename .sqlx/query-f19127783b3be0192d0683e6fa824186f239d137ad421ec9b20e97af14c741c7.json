@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO role_permissions (role_id, permission) VALUES ('authenticated', 'manage terms in spare')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "f19127783b3be0192d0683e6fa824186f239d137ad421ec9b20e97af14c741c7"
+}
