@@ -3,7 +3,7 @@
 use rustpal_core::FieldValue;
 use rustpal_entity::{
     Content, ContentType, FieldDefinition, ListOption, Node, SearchQuery, State, Vocabulary,
-    config, enqueue_reindex, enqueue_reindex_if_idle, search_counts,
+    config, enqueue_reindex, enqueue_reindex_if_idle, is_current_pass, search_counts,
 };
 use serde_json::json;
 use sqlx::PgPool;
@@ -351,7 +351,7 @@ async fn only_one_pass_waits_or_runs_and_a_request_during_one_restarts_it(db: Pg
         .execute(&db)
         .await
         .unwrap();
-    rustpal_entity::finish_reindex(&db).await.unwrap();
+    rustpal_entity::finish_reindex(&db, None).await.unwrap();
     let after: serde_json::Value =
         sqlx::query_scalar("SELECT payload FROM jobs WHERE kind = 'search.reindex'")
             .fetch_one(&db)
@@ -363,7 +363,7 @@ async fn only_one_pass_waits_or_runs_and_a_request_during_one_restarts_it(db: Pg
         .execute(&db)
         .await
         .unwrap();
-    rustpal_entity::finish_reindex(&db).await.unwrap();
+    rustpal_entity::finish_reindex(&db, None).await.unwrap();
     assert_eq!(passes(&db).await, 0);
     ask(true).await;
     assert_eq!(passes(&db).await, 1);
@@ -436,4 +436,88 @@ async fn snippets_come_from_the_text_and_do_not_repeat_the_title(db: PgPool) {
     let page = content.search_published(&query).await.unwrap();
     assert_eq!(page.hits.len(), 1);
     assert!(!page.hits[0].snippet.contains("Zebra"));
+}
+
+fn pass_of(payload: &serde_json::Value) -> i64 {
+    payload["pass"].as_i64().unwrap()
+}
+
+async fn payloads(db: &PgPool) -> Vec<serde_json::Value> {
+    sqlx::query_scalar("SELECT payload FROM jobs WHERE kind = 'search.reindex' ORDER BY id")
+        .fetch_all(db)
+        .await
+        .unwrap()
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn requests_on_plain_connections_at_the_same_moment_start_one_pass(db: PgPool) {
+    let asks: Vec<_> = (0..8)
+        .map(|_| {
+            let db = db.clone();
+            tokio::spawn(async move {
+                let mut conn = db.acquire().await.unwrap();
+                enqueue_reindex_if_idle(&mut conn).await.unwrap();
+            })
+        })
+        .collect();
+    for ask in asks {
+        ask.await.unwrap();
+    }
+    assert_eq!(passes(&db).await, 1);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_batch_of_an_old_pass_cannot_end_or_continue_the_current_one(db: PgPool) {
+    let mut conn = db.acquire().await.unwrap();
+    enqueue_reindex(&mut conn).await.unwrap();
+    let first = pass_of(&payloads(&db).await[0]);
+    assert!(is_current_pass(&db, Some(first)).await.unwrap());
+    // A request during the pass, and the pass ends: a new one starts.
+    enqueue_reindex(&mut conn).await.unwrap();
+    sqlx::query("DELETE FROM jobs").execute(&db).await.unwrap();
+    rustpal_entity::finish_reindex(&db, Some(first))
+        .await
+        .unwrap();
+    let second = pass_of(&payloads(&db).await[0]);
+    assert_eq!(second, first + 1);
+    // The first pass's last batch runs again, after a crash. It changes nothing.
+    assert!(!is_current_pass(&db, Some(first)).await.unwrap());
+    rustpal_entity::finish_reindex(&db, Some(first))
+        .await
+        .unwrap();
+    assert_eq!(payloads(&db).await.len(), 1);
+    // So a request does not start a third pass beside the second.
+    enqueue_reindex_if_idle(&mut conn).await.unwrap();
+    assert_eq!(passes(&db).await, 1);
+    // A batch without a number, from before passes were numbered, counts as current.
+    assert!(is_current_pass(&db, None).await.unwrap());
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_save_waits_for_a_term_that_is_being_renamed(db: PgPool) {
+    let content = std::sync::Arc::new(content(&db, "simple", false).await);
+    let vocabulary = content.vocabulary("tags").await.unwrap();
+    let term = content.add_term(&vocabulary, "Volcano").await.unwrap();
+    // The rename has changed the name, and has not committed.
+    let mut rename = db.begin().await.unwrap();
+    sqlx::query("UPDATE revision_translation SET title = 'Glacier' WHERE revision_id = (SELECT current_revision FROM entity WHERE id = $1)")
+        .bind(term.0)
+        .execute(&mut *rename)
+        .await
+        .unwrap();
+    let mut tagged = node("Trip", "nothing here");
+    tagged
+        .fields
+        .insert("tags".into(), vec![FieldValue::Ref(term)]);
+    let saving = tokio::spawn({
+        let content = content.clone();
+        async move { content.save(tagged, None).await.unwrap() }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!saving.is_finished(), "the save did not wait");
+    rename.commit().await.unwrap();
+    saving.await.unwrap();
+    // It took the new name, so the rename has nothing more to do for it.
+    assert_eq!(find(&content, "glacier").await, ["Trip"]);
+    assert!(find(&content, "volcano").await.is_empty());
 }
