@@ -355,6 +355,15 @@ pub fn preview_url_error(url: &str) -> Option<&'static str> {
     if url.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Some("Do not use spaces.");
     }
+    // Nothing between braces may touch the host: `https://example.com{path}`
+    // could become `example.com.evil.com`.
+    if rest
+        .split(['/', '?', '#'])
+        .next()
+        .is_some_and(|authority| authority.contains(['{', '}']))
+    {
+        return Some("Put a / after the host, before {token} and {path}.");
+    }
     let mut left = url;
     let mut token = false;
     while let Some(start) = left.find(['{', '}']) {
@@ -467,6 +476,10 @@ mod preview_url_tests {
             "https://site.example/a b/{token}",
             "//site.example/{token}",
             "http://localhost.evil.example/{token}",
+            "https://example.com{path}?t={token}",
+            "https://example.com{token}/x",
+            "https://example.com:{token}/x",
+            "http://localhost{path}/{token}",
         ] {
             assert!(preview_url_error(bad).is_some(), "{bad}");
         }

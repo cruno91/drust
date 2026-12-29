@@ -916,3 +916,36 @@ async fn a_content_type_refuses_a_preview_address_that_is_not_safe(db: PgPool) {
     kind.preview_url = Some("https://site.example/preview/{token}".into());
     content.create_type(&kind).await.unwrap();
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_scheduled_new_draft_never_replaces_a_newer_draft_with_the_live_page(db: PgPool) {
+    let content = site(&db).await;
+    let (_, _, account, perms) = person(&db, "ada", &ALL).await;
+    let (id, node, revision) = published(&content, "V1").await;
+    content
+        .schedule(
+            &node,
+            revision,
+            "create_draft",
+            tomorrow(),
+            &account,
+            &perms,
+        )
+        .await
+        .unwrap();
+    // V2 goes live, and then someone saves a draft.
+    save(&content, Some(id), "V2", "draft").await;
+    save(&content, Some(id), "V2", "legal_review").await;
+    save(&content, Some(id), "V2", "published").await;
+    save(&content, Some(id), "Newer draft", "draft").await;
+    due(&db).await;
+    let runs = content.run_due_schedules(50).await.unwrap();
+    assert_eq!(
+        runs[0].result,
+        Err("A newer version was published, so this schedule did not run.".to_owned())
+    );
+    let live = content.load(id).await.unwrap().unwrap();
+    assert_eq!(live.title, "V2");
+    assert!(live.is_published());
+    assert_eq!(content.latest(live).await.unwrap().title, "Newer draft");
+}

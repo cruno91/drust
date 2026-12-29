@@ -424,7 +424,10 @@ impl Content {
         // publishes does not run. A takedown does: it is for the page that is
         // live when the time comes, whichever version that is.
         if stored.current_revision > Some(revision) {
-            if publishes {
+            // Only a state that is live and not published takes the page
+            // offline. One that is neither, such as a new draft, would copy the
+            // live page over a newer draft, so it is refused like a publish.
+            if publishes || !goes_live {
                 return Err(Error::invalid(
                     "revision",
                     if live.is_published() {

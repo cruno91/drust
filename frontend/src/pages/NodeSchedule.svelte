@@ -125,7 +125,7 @@
     <p class="muted">
       Shows the newest version on your website. The link works for one hour.
     </p>
-    <form method="post" action={`/node/${node.id}/open-preview`} target="_blank">
+    <form method="post" action={`/node/${node.id}/open-preview`} target="_blank" rel="noopener noreferrer">
       <button>Open preview</button>
     </form>
   </section>
