@@ -45,7 +45,7 @@ CREATE INDEX ON redirect (target_path);
   stored types read unchanged (`StoredContentType` must copy them across). `check()` parses the pattern
   and refuses unknown tokens and unknown or wrong-kind fields.
 - `PathPattern` is parsed once into `Vec<PatternPart>`, never evaluated as a template. Tokens:
-  `[title] [type] [id-free: not available before first save] [year] [month] [day]` (from created time)
+  `[title] [type] [year] [month] [day]` (from created time)
   and `[field:<name>]` for text, list and date fields. **Differs**: no `[term]` token this round
   (needs a term lookup per node and an order for several terms); say so in the report. Slugs: new
   dependency `deunicode`, lower case, hyphens, 100 characters per part, `Content::unique_alias`
