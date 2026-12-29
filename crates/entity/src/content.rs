@@ -419,7 +419,7 @@ impl Content {
     /// content starts again from the first state of its workflow.
     pub async fn restore_as(
         &self,
-        mut node: Node,
+        node: Node,
         revision_id: i64,
         account: &Account,
         permissions: &AccountPermissions,
@@ -430,6 +430,16 @@ impl Content {
         {
             return Err(Error::Denied);
         }
+        let (node, kept) = self.restored(node, revision_id).await?;
+        self.save_as_keeping(node, account, permissions, "", Some(&kept))
+            .await
+    }
+
+    /// `node` with the title and fields of one of its earlier versions, as
+    /// restoring would save it, and the raw fields of that version, which
+    /// count as kept. Moderated content starts from its first state again.
+    /// The revision must be one of this node: otherwise `NotFound`.
+    pub async fn restored(&self, mut node: Node, revision_id: i64) -> Result<(Node, Fields)> {
         let revision = self
             .revision(&node, revision_id)
             .await?
@@ -441,8 +451,7 @@ impl Content {
         node.title = revision.node.title;
         node.fields = revision.node.fields.clone();
         self.fit(&content_type, &mut node.fields).await?;
-        self.save_as_keeping(node, account, permissions, "", Some(&revision.node.fields))
-            .await
+        Ok((node, revision.node.fields))
     }
 
     async fn save_as_keeping(

@@ -245,6 +245,17 @@ fn changes(
     changes
 }
 
+/// Whether the visitor can publish from this state.
+fn publishes(workflow: &Workflow, from: &ContentState, visitor: &Visitor) -> bool {
+    workflow
+        .usable(std::slice::from_ref(from), &visitor.permissions)
+        .any(|transition| {
+            workflow
+                .state(&transition.to)
+                .is_some_and(|state| state.published)
+        })
+}
+
 /// What to show about moderation with a version of a node.
 async fn moderation_props(
     app: &App,
@@ -254,17 +265,17 @@ async fn moderation_props(
     can_edit: bool,
 ) -> Result<Value> {
     let mut changes = changes(visitor, workflow, std::slice::from_ref(&node.state), true);
-    // Without the right to edit, only reviewers move content (see
-    // `change_state`).
-    let reviews = workflow
-        .usable(std::slice::from_ref(&node.state), &visitor.permissions)
-        .any(|transition| {
-            workflow
-                .state(&transition.to)
-                .is_some_and(|state| state.published || state.live)
-        });
-    if !can_edit && !reviews {
-        changes.clear();
+    // Without the right to edit, only those who can publish from here use
+    // their other transitions, and the rest can only change what visitors
+    // see (see `change_state`).
+    if !can_edit && !publishes(workflow, &node.state, visitor) {
+        let goes_live = |change: &Value| {
+            change["state"]
+                .as_str()
+                .and_then(|state| workflow.state(state))
+                .is_some_and(|state| state.live)
+        };
+        changes.retain(goes_live);
     }
     // Notes are for the people who work on the content.
     let revision = match node.revision {
@@ -425,17 +436,13 @@ pub(crate) async fn change_state(
     // content moderation. Reviewers are the exception: whoever can publish
     // from a state, without editing, can also use their other transitions
     // from it, such as sending content back. Only the state changes then.
-    // Taking content offline counts too, as before workflows: states that
-    // are published or that are live decide what visitors see.
+    // A change into a live state, such as taking content offline, needs only
+    // its own transition: it decides what visitors see, as before workflows.
     let from = if on_live { &live } else { &node };
-    let reviews = workflow
-        .usable(std::slice::from_ref(&from.state), &visitor.permissions)
-        .any(|transition| {
-            workflow
-                .state(&transition.to)
-                .is_some_and(|state| state.published || state.live)
-        });
-    if !can_edit && !reviews {
+    let goes_live = workflow
+        .state(change.state.as_str())
+        .is_some_and(|state| state.live);
+    if !can_edit && !goes_live && !publishes(&workflow, &from.state, &visitor) {
         return Err(Error::Denied);
     }
     // When acting on the live page, that is what was looked at.
@@ -872,10 +879,12 @@ pub(crate) async fn restore(
     Extension(visitor): Extension<Visitor>,
     Path((id, revision)): Path<(i64, i64)>,
 ) -> Result<Response> {
-    let (content_type, mut node) = load_version(&app, &visitor, id, Operation::Restore).await?;
+    let (content_type, node) = load_version(&app, &visitor, id, Operation::Restore).await?;
     let revision = load_revision(&app, &visitor, &node, revision).await?;
+    // What is being restored, which is also what the form shows if the
+    // restored version is not valid any more.
+    let (node, _) = app.content.restored(node, revision.id).await?;
     if let Some(workflow) = app.content.workflow_of(&content_type).await? {
-        node.state = workflow.initial_state();
         let from = app.content.states_to_leave(&node, &workflow).await?;
         let possible = workflow
             .usable(&from, &visitor.permissions)

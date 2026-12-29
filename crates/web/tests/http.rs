@@ -1410,6 +1410,15 @@ async fn a_role_that_may_only_archive_can_archive_but_not_edit(db: PgPool) {
         "granted": true
     });
     admin.post("/admin/permissions", grant).await;
+    // Everyone who creates content has this one, but they cannot use it on
+    // content that they cannot edit, unlike archiving, which changes what
+    // visitors see.
+    let grant = json!({
+        "role": "archivist",
+        "permission": "use editorial transition create_draft",
+        "granted": true
+    });
+    admin.post("/admin/permissions", grant).await;
     let role = rustpal_auth::RoleId::new("archivist").unwrap();
     User::create(&db, "ola", PASSWORD, &[role]).await.unwrap();
     let ola = visitor.log_in("ola").await;
@@ -1417,6 +1426,10 @@ async fn a_role_that_may_only_archive_can_archive_but_not_edit(db: PgPool) {
     let page = ola.get("/hello").await.props();
     let id = &page["node"]["id"];
     let revision = page["moderation"]["revision"].as_i64();
+    assert_eq!(
+        page["moderation"]["changes"],
+        json!([{ "state": "archived", "label": "Archive", "published": false }])
+    );
     // No edit access: not the form, not a change of fields, not a restore.
     let edit = format!("/node/{id}/edit");
     assert_eq!(ola.get(&edit).await.status, StatusCode::FORBIDDEN);
@@ -1432,11 +1445,14 @@ async fn a_role_that_may_only_archive_can_archive_but_not_edit(db: PgPool) {
     );
     // Moving it to another state they have no transition for is refused too.
     let state = format!("/node/{id}/state");
-    let publish = json!({ "state": "review", "revision": revision });
-    assert_eq!(
-        ola.post(&state, publish).await.status,
-        StatusCode::FORBIDDEN
-    );
+    for other in ["review", "draft"] {
+        let change = json!({ "state": other, "revision": revision, "note": "Mine now" });
+        assert_eq!(
+            ola.post(&state, change).await.status,
+            StatusCode::FORBIDDEN,
+            "{other}"
+        );
+    }
 
     let archive = json!({ "state": "archived", "revision": revision, "note": "Outdated" });
     let reply = ola.post(&state, archive).await;
@@ -3315,6 +3331,49 @@ async fn reviewers_can_send_content_back_but_not_edit_it(db: PgPool) {
     assert_eq!(page["node"]["state"], "draft");
     assert_eq!(page["node"]["title"], "Draft");
     assert_eq!(page["node"]["fields"], fields);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_restore_that_is_not_valid_shows_the_version_being_restored(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    let mut first = article("First", None);
+    first["fields"] = json!({});
+    admin.post("/node/add/article", first).await;
+    let id = admin.get("/hello").await.props()["node"]["id"].to_string();
+    let edit = format!("/node/{id}/edit");
+    let revision = admin.get(&edit).await.props()["node"]["revision"].as_i64();
+    admin.post(&edit, article("Second", revision)).await;
+    let history = format!("/node/{id}/history");
+    let first = admin.get(&history).await.props()["revisions"][1]["id"].clone();
+
+    // Later, the body becomes required.
+    let url = "/admin/types/article";
+    let original = admin.get(url).await.props()["type"].take();
+    let mut changed = original.clone();
+    for field in changed["fields"].as_array_mut().unwrap() {
+        if field["name"] == "body" {
+            field["required"] = json!(true);
+        }
+    }
+    let reply = admin
+        .post(url, json!({ "original": original, "changed": changed }))
+        .await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+
+    let reply = admin
+        .post(&format!("{history}/{first}/restore"), json!({}))
+        .await;
+    assert_eq!(
+        reply.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{}",
+        reply.body
+    );
+    let props = reply.props();
+    assert_eq!(props["node"]["title"], "First");
+    assert_eq!(props["node"]["fields"], json!({}));
+    assert!(props["errors"]["fields.body"].is_string(), "{props}");
 }
 
 #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
