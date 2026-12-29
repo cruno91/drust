@@ -28,6 +28,7 @@ Set these in `.env`:
 | Variable | Meaning |
 |---|---|
 | `SITE_URL` | The address of the site, such as `https://example.com`. Links in email start with it. Set it in production: without it, links only work on the computer that runs the site. |
+| `WEBHOOKS_ALLOW_PRIVATE` | `1` lets webhooks use `http` and addresses inside your network. For development only. |
 | `SMTP_URL` | The mail server, such as `smtps://user:password@mail.example.com:465`, or `smtp://user:password@mail.example.com:587?tls=required`. A password is refused unless the connection is encrypted (or the host is `localhost`). Without it, email is written to the log instead of being sent. |
 | `MAIL_FROM` | The address that email comes from. |
 
@@ -81,6 +82,23 @@ docker rm -f rustpal-mailpit-tls   # then start it again with MP_SMTP_REQUIRE_TL
 Under People, then Account settings, choose whether visitors can register (and whether an
 administrator approves them first) and which profile fields people can fill in.
 
+## Manage content
+
+Under Content, the list has paging (50 items a page), a title search, and filters for type and state.
+It shows what you may edit, and what you may see because you hold a workflow transition out of its
+state: a role with the "restore" transition sees archived content, and nothing more. Choose items
+and publish, change their state or delete them in one go. Each item is checked as a single change
+would be; the page then says what was done and what was refused, and why. At most 100 items at a
+time.
+
+The transition rule applies to content pages, the content list, history and the API. Views, menus and the
+editor's link search still use the plain access check, so a role that only holds such a transition does
+not find that content there.
+
+A content type or vocabulary can be deleted from its own page, but only when nothing uses it: no
+content or terms, no field of another type, profile field or view that refers to it. The page says
+what uses it. Its permissions are removed from the roles. A page of history has 50 versions.
+
 A profile field that has been saved keeps its ID and type, because people's answers depend on them.
 Removing one deletes everybody's answers to it, which the form asks you to confirm, and an import
 says how many answers it would delete.
@@ -112,7 +130,7 @@ curl http://127.0.0.1:3000/api/v1/content/article \
   it is then. Under Redirects (`/admin/config/redirects`, permission "Manage redirects") administrators also add
   redirects by hand. A redirect cannot loop or lead to another redirect, cannot take the path of a page of the site,
   a view or content, and only leaves the site when an administrator enters an `https://` address. Redirects are
-  looked up last, after content, views and the pages of modules, and are not part of an export. A redirect to content is only followed by visitors who may view that content; for everyone else the old path is a 404. Editors cannot give content a path that a redirect uses; only people who manage redirects can, and that replaces the redirect and is logged.
+  looked up last, after content, views and the pages of modules, and are not part of an export. A redirect to content is only followed by visitors who may view that content; for everyone else the old path is a 404. Editors cannot give content a path that a redirect uses; only people who manage redirects can, and that replaces the redirect and is logged. The API follows the same rules: `/api/v1/route` answers an old path with `{"kind": "redirect", "url", "status"}`, and every content item has a `meta` object (title, description, canonical, image, noindex) with what the page head has.
 - **Path patterns.** A content type can have a pattern such as `/blog/[year]/[title]`. Tokens: `[title]`, `[type]`,
   `[year]`, `[month]`, `[day]` (from the date the content was made) and `[field:field_id]` (the first value of a
   text, list, number or date field). Parts are made lower case with hyphens, accents removed (`Ærø café!` becomes
@@ -127,6 +145,34 @@ curl http://127.0.0.1:3000/api/v1/content/article \
   Twitter card tags into the head of every content page, with or without server-side rendering. A content type picks
   a text field for the description and an image field for the shared image, and can have a field of the type
   "Search and sharing" for a title, a description and "leave out of search engines" on each page.
+
+Lists take `filter[field][op]=value` (`eq`, `gte`, `lte`, `contains`), `sort=-created,title`, `q=words` (the same
+search as the search page, best matches first), `page[offset]=`, `fields=title,body` and `include=tags,related.author`
+(two levels, at most 50 items, only what the caller may see; the rest stays an ID). Other routes: `/api/v1/route?path=/about`
+(content or a view at a path), `/menus/{id}`, `/site` and `/views/{id}`. Answers without a token carry an `ETag`
+(`If-None-Match` gives 304) and a `Cache-Tag`. `/views/{id}` takes the filters that the view exposes, by their keys
+in the query. An answer over 16 MB is a 413 that says so: ask for fewer items with `limit`, `include` or `fields`.
+`/api/v1/openapi.json` describes all of it, caching headers included.
+
+```sh
+curl 'http://127.0.0.1:3000/api/v1/content/article?filter[seats][gte]=10&sort=-created&include=tags'
+```
+
+## React to content changes
+
+Every save or delete of content writes an event (`content.created`, `updated`, `published`,
+`unpublished`, `deleted`) to the job queue in the same transaction, so a change that is rolled back
+sends nothing. A save always queues one small job; it ends at once when no subscriber wants the event. There are two ways to use them:
+
+- **Webhooks:** at `/admin/config/webhooks` (permission `administer webhooks`) add an address and choose
+  events and content types. Each request is signed as the [Standard Webhooks](https://www.standardwebhooks.com)
+  specification says (`webhook-id`, `webhook-timestamp`, `webhook-signature`) and holds no field values:
+  fetch the content through the API. Addresses must be `https` and on the public internet (any port is allowed); redirects are not
+  followed. A retry of an event keeps its `webhook-id`, so receivers can drop repeats. Failed requests are tried again, and the last 100 of each webhook are shown. Secrets are shown
+  once, and are stored encrypted with `SECRET_KEY`. Webhooks are not part of an export.
+  Changes to webhooks are not written to an audit log yet.
+- **In Rust:** return a `ContentSubscriber` from `Module::content_subscribers`. Each subscriber gets its own
+  job, so one that fails never holds up another. Events are not batched.
 
 ## Search
 
@@ -218,7 +264,7 @@ What each setting does:
 |---|---|
 | `SITE_URL` | The compose file builds it from `SITE_DOMAIN` (`https://example.com`). Links in email and redirects start with it, so it must be the address people really use. |
 | `BEHIND_PROXY` | Set it (the compose file does) only when every request comes through a proxy that sets `X-Forwarded-For`, as Caddy does. It makes login limits count the visitor's address, not the proxy's. If the program is reachable directly as well, anyone can fake their address: do not set it then. |
-| `SECRET_KEY` | A long random value (`openssl rand -hex 32`) that never changes. It is for what the site must be able to read back, such as the secrets of webhooks, which the headless API work adds; until then it is not used, but set it now and keep it with your backups. Losing it makes what it encrypted unreadable. |
+| `SECRET_KEY` | 32 random bytes in base64 (`openssl rand -base64 32`) that never change. It encrypts what the site must be able to read back, such as the signing secrets of webhooks. Without it, webhooks are off and the status page says so. Keep it with your backups: losing it makes what it encrypted unreadable, and webhooks then need new secrets. |
 | Secure cookies | On by default: the session cookie is marked `Secure`, so it only works over HTTPS. Never set `INSECURE_COOKIES` in production. |
 | `SMTP_URL`, `MAIL_FROM` | Your mail server; see "Email and accounts". Without them email is only written to the log, and nobody can reset a password. |
 | Storage | The `media` volume, or S3 with `STORAGE_URL`; see "File storage". |
@@ -391,6 +437,7 @@ is in `crates/web/src/module.rs`.
 | `transfer` | Export and import of a site's setup |
 | `views` | Lists of content, built from filters and sorting |
 | `layout` | Menus, blocks and site settings |
+| `webhooks` | Signed requests to other websites when content changes |
 | `system` | Background jobs, scheduled tasks, the log and the status report |
 | `extend` | The module API, and the modules of the crates above it |
 | `web` | HTTP routes, and the `rustpal` command |

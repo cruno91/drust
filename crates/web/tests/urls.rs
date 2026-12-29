@@ -680,6 +680,10 @@ async fn a_batch_that_runs_twice_does_not_start_a_second_chain(db: PgPool) {
         .post(&format!("{url}/paths"), json!({ "only_missing": false }))
         .await;
     // The same batch is queued twice, as when a crash left it behind.
+    sqlx::query("DELETE FROM jobs WHERE kind <> 'regenerate_paths'")
+        .execute(&db)
+        .await
+        .unwrap();
     sqlx::query("INSERT INTO jobs (kind, payload) SELECT kind, payload FROM jobs")
         .execute(&db)
         .await

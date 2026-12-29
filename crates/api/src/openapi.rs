@@ -41,8 +41,84 @@ fn list_of(schema: &Value) -> Value {
                 "type": ["string", "null"],
                 "description": "Send this as `cursor` to get the rest. Null at the end.",
             },
+            "next_offset": {
+                "type": ["integer", "null"],
+                "description": "Send this as `page[offset]` to get the rest. Only there when the list is sorted or read by `page[offset]`. Null at the end.",
+            },
+            "included": included_property(),
         },
     })
+}
+
+fn included_property() -> Value {
+    json!({
+        "type": "array",
+        "description": "What `include` asked for, each once, and not what is already in `data`. Only there when `include` is sent.",
+        "items": reference("Included"),
+    })
+}
+
+/// Filters, order, words and offset of lists of content.
+fn searching_parameters() -> Vec<Value> {
+    vec![
+        json!({
+            "name": "filter",
+            "in": "query",
+            "style": "deepObject",
+            "explode": true,
+            "description": "Only content that passes every filter, written `filter[field][op]=value`. \
+                `op` is `eq` (any value of the field is it; a reference by ID), `gte` and `lte` \
+                (numbers, dates and text), or `contains` (words in text). `eq` is the default. \
+                The title only takes `contains`. Only for published content.",
+            "schema": {
+                "type": "object",
+                "additionalProperties": {
+                    "type": "object",
+                    "properties": {
+                        "eq": { "type": "string" },
+                        "gte": { "type": "string" },
+                        "lte": { "type": "string" },
+                        "contains": { "type": "string" },
+                    },
+                },
+            },
+        }),
+        json!({
+            "name": "sort",
+            "in": "query",
+            "description": "Keys separated by commas, each `created`, `title`, `relevance` (needs `q`; best first) \
+                or the name of a field that has numbers, dates or text. A `-` in front puts the \
+                biggest first: `-created,title`. Without it, content is newest first by ID. \
+                With `q`, best matches come first.",
+            "schema": { "type": "string" },
+        }),
+        json!({
+            "name": "q",
+            "in": "query",
+            "description": "Words to search for in published content, as on the search page of the site. \
+                It combines with the filters.",
+            "schema": { "type": "string" },
+        }),
+        json!({
+            "name": "page",
+            "in": "query",
+            "style": "deepObject",
+            "explode": true,
+            "description": "`page[offset]` skips that many items, up to 10,000. Use it with `sort`, or \
+                filters; without them, `cursor` is faster and does not move when content is added.",
+            "schema": {
+                "type": "object",
+                "properties": { "offset": { "type": "integer", "minimum": 0, "maximum": 10000 } },
+            },
+        }),
+    ]
+}
+
+fn reading_parameters() -> Vec<Value> {
+    vec![
+        json!({ "$ref": "#/components/parameters/fields" }),
+        json!({ "$ref": "#/components/parameters/include" }),
+    ]
 }
 
 /// An operation that returns part of a list.
@@ -198,7 +274,7 @@ fn content_schema(content_type: &ContentType) -> Value {
     json!({
         "type": "object",
         "required": [
-            "id", "type", "title", "state", "path", "url", "created_at", "updated_at", "fields"
+            "id", "type", "title", "state", "path", "url", "created_at", "updated_at", "fields", "meta"
         ],
         "properties": {
             "id": { "type": "string", "format": "uuid" },
@@ -213,8 +289,64 @@ fn content_schema(content_type: &ContentType) -> Value {
             "created_at": { "type": "string", "format": "date-time" },
             "updated_at": { "type": "string", "format": "date-time" },
             "fields": { "type": "object", "required": names, "properties": fields },
+            "meta": {
+                "type": "object",
+                "description": "What search engines and sharing sites are told about it, as the server puts in the page head.",
+                "required": ["title", "description", "canonical", "image", "noindex"],
+                "properties": {
+                    "title": { "type": "string" },
+                    "description": { "type": ["string", "null"] },
+                    "canonical": { "type": "string", "description": "An absolute address, from the address of the site." },
+                    "image": { "type": ["string", "null"] },
+                    "noindex": { "type": "boolean" },
+                },
+            },
+            "included": included_property(),
         },
     })
+}
+
+/// Content of any type.
+fn content_items(types: &[ContentType]) -> Value {
+    let any: Vec<_> = types
+        .iter()
+        .map(|kind| reference(&format!("content.{}", kind.id)))
+        .collect();
+    if any.is_empty() {
+        json!({ "type": "object" })
+    } else {
+        json!({ "anyOf": any })
+    }
+}
+
+/// What every read says about caches. Answers without a token can be kept
+/// and checked again with `If-None-Match`; answers with a token are not kept.
+fn add_caching(operation: &mut Value) {
+    if let Some(parameters) = operation["parameters"].as_array_mut() {
+        parameters.push(json!({ "$ref": "#/components/parameters/ifNoneMatch" }));
+    } else {
+        operation["parameters"] = json!([{ "$ref": "#/components/parameters/ifNoneMatch" }]);
+    }
+    let headers = json!({
+        "ETag": { "$ref": "#/components/headers/ETag" },
+        "Cache-Control": { "$ref": "#/components/headers/CacheControl" },
+        "Cache-Tag": { "$ref": "#/components/headers/CacheTag" },
+        "Vary": { "$ref": "#/components/headers/Vary" },
+    });
+    operation["responses"]["200"]["headers"] = headers;
+    operation["responses"]["304"] = json!({
+        "description": "Not changed since the `ETag` that `If-None-Match` named. There is no body.",
+        "headers": {
+            "ETag": { "$ref": "#/components/headers/ETag" },
+            "Cache-Control": { "$ref": "#/components/headers/CacheControl" },
+            "Cache-Tag": { "$ref": "#/components/headers/CacheTag" },
+        },
+    });
+    operation["responses"]["413"] = json!({
+        "description": "The answer is larger than 16 MB. Ask for fewer items with `limit`, \
+            `include` or `fields`.",
+        "content": { "application/problem+json": { "schema": reference("Problem") } },
+    });
 }
 
 fn build(types: &[ContentType], vocabularies: &[Vocabulary], workflows: &[Workflow]) -> Value {
@@ -229,6 +361,8 @@ fn build(types: &[ContentType], vocabularies: &[Vocabulary], workflows: &[Workfl
             &reference(&name),
         );
         if let Some(parameters) = list["parameters"].as_array_mut() {
+            parameters.extend(reading_parameters());
+            parameters.extend(searching_parameters());
             parameters.push(json!({
                 "name": "state",
                 "in": "query",
@@ -240,12 +374,16 @@ fn build(types: &[ContentType], vocabularies: &[Vocabulary], workflows: &[Workfl
         let get = json!({
             "operationId": format!("get_{id}"),
             "summary": format!("Read: {label}"),
-            "parameters": [{
-                "name": "version",
-                "in": "query",
-                "description": "`latest` can be a draft that is not live yet.",
-                "schema": { "type": "string", "enum": ["live", "latest"], "default": "live" },
-            }],
+            "parameters": [
+                {
+                    "name": "version",
+                    "in": "query",
+                    "description": "`latest` can be a draft that is not live yet.",
+                    "schema": { "type": "string", "enum": ["live", "latest"], "default": "live" },
+                },
+                { "$ref": "#/components/parameters/fields" },
+                { "$ref": "#/components/parameters/include" },
+            ],
             "responses": responses(label, &reference(&name)),
         });
         let mut item = json!({ "parameters": [id_parameter()], "get": get });
@@ -288,6 +426,142 @@ fn build(types: &[ContentType], vocabularies: &[Vocabulary], workflows: &[Workfl
         json!({ "parameters": [id_parameter()], "get": get }),
     );
 
+    let views = json!({
+        "operationId": "get_view",
+        "summary": "Read the results of a view",
+        "description": "The results are content, as in the lists. The view's own permission applies.",
+        "parameters": [
+            { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } },
+            { "name": "page", "in": "query", "schema": { "type": "integer", "minimum": 1, "default": 1 } },
+            { "$ref": "#/components/parameters/fields" },
+            { "$ref": "#/components/parameters/include" },
+        ],
+        "responses": responses("The results", &reference("ViewResults")),
+    });
+    paths.insert("/views/{id}".into(), json!({ "get": views }));
+    let menus = json!({
+        "operationId": "get_menu",
+        "summary": "Read a menu",
+        "description": "Without the links to content that the caller may not see.",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": responses("The menu", &reference("Menu")),
+    });
+    paths.insert("/menus/{id}".into(), json!({ "get": menus }));
+    let site = json!({
+        "operationId": "get_site",
+        "summary": "Read the settings of the site",
+        "responses": responses("The site", &reference("Site")),
+    });
+    paths.insert("/site".into(), json!({ "get": site }));
+    let route = json!({
+        "operationId": "get_route",
+        "summary": "Find what is at a path",
+        "description": "Content, a view, or a redirect from an old path. Content that is not published, that the caller may \
+            not see, and paths where nothing is, all give the same 404.",
+        "parameters": [{
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "description": "A path of the site, such as `/about`.",
+            "schema": { "type": "string" },
+        }],
+        "responses": responses("What is there", &reference("Route")),
+    });
+    paths.insert("/route".into(), json!({ "get": route }));
+
+    let link = json!({
+        "type": "object",
+        "required": ["label", "url", "children"],
+        "properties": {
+            "label": { "type": "string" },
+            "url": { "type": "string" },
+            "children": { "type": "array", "items": { "type": "object" } },
+        },
+    });
+    schemas.insert(
+        "Menu".into(),
+        json!({
+            "type": "object",
+            "required": ["id", "label", "links"],
+            "properties": {
+                "id": { "type": "string" },
+                "label": { "type": "string" },
+                "links": { "type": "array", "items": link },
+            },
+        }),
+    );
+    let target = json!({
+        "type": ["object", "null"],
+        "description": "Content or a view, as `/route` gives. Null if there is none, or the caller may not see it.",
+        "required": ["kind", "id", "url"],
+        "properties": {
+            "kind": { "type": "string", "enum": ["content", "view"] },
+            "type": { "type": "string", "description": "The content type, for content." },
+            "id": { "type": "string" },
+            "url": { "type": "string" },
+        },
+    });
+    schemas.insert(
+        "Site".into(),
+        json!({
+            "type": "object",
+            "required": ["name", "front_page"],
+            "properties": { "name": { "type": "string" }, "front_page": target },
+        }),
+    );
+    schemas.insert(
+        "Route".into(),
+        json!({
+            "type": "object",
+            "required": ["kind", "url"],
+            "properties": {
+                "kind": { "type": "string", "enum": ["content", "view", "redirect"] },
+                "type": { "type": "string", "description": "The content type, for content." },
+                "id": { "type": "string", "description": "For content and views." },
+                "url": {
+                    "type": "string",
+                    "description": "Where it is. For a redirect, where to go: a path of the site, or an address on another site.",
+                },
+                "status": {
+                    "type": "integer",
+                    "enum": [301, 302, 307, 308],
+                    "description": "For a redirect, how the redirect works.",
+                },
+            },
+        }),
+    );
+    schemas.insert(
+        "ViewResults".into(),
+        json!({
+            "type": "object",
+            "required": ["id", "label", "page", "pages", "total", "data"],
+            "properties": {
+                "id": { "type": "string" },
+                "label": { "type": "string" },
+                "page": { "type": "integer" },
+                "pages": { "type": "integer" },
+                "total": { "type": "integer" },
+                "data": {
+                    "type": "array",
+                    "items": content_items(types),
+                },
+                "included": included_property(),
+            },
+        }),
+    );
+    schemas.insert(
+        "Included".into(),
+        json!({
+            "type": "object",
+            "description": "A content item, term or file that something refers to. It is as it is \
+                when read by itself, with `entity` added.",
+            "required": ["entity", "id"],
+            "properties": {
+                "entity": { "type": "string", "enum": ["content", "term", "media"] },
+                "id": { "type": "string", "format": "uuid" },
+            },
+        }),
+    );
     schemas.insert(
         "State".into(),
         json!({
@@ -353,6 +627,11 @@ fn build(types: &[ContentType], vocabularies: &[Vocabulary], workflows: &[Workfl
             },
         }),
     );
+    for item in paths.values_mut() {
+        if let Some(get) = item.get_mut("get") {
+            add_caching(get);
+        }
+    }
     json!({
         "openapi": "3.1.0",
         "info": { "title": "Rustpal", "version": "1" },
@@ -369,7 +648,47 @@ fn build(types: &[ContentType], vocabularies: &[Vocabulary], workflows: &[Workfl
                 },
             },
             "schemas": schemas,
+            "headers": {
+                "ETag": {
+                    "description": "Names this version of the answer. Not sent with an access token.",
+                    "schema": { "type": "string" },
+                },
+                "CacheControl": {
+                    "description": "`public` for answers without a token, `private, no-cache` with one.",
+                    "schema": { "type": "string" },
+                },
+                "CacheTag": {
+                    "description": "The cache tags of what the answer shows, separated by commas, for a CDN that purges by tag.",
+                    "schema": { "type": "string" },
+                },
+                "Vary": {
+                    "description": "Always `Authorization`.",
+                    "schema": { "type": "string" },
+                },
+            },
             "parameters": {
+                "ifNoneMatch": {
+                    "name": "If-None-Match",
+                    "in": "header",
+                    "description": "The `ETag` that you have. If it is still the current one, the answer is 304 without a body.",
+                    "schema": { "type": "string" },
+                },
+                "fields": {
+                    "name": "fields",
+                    "in": "query",
+                    "description": "Only these, separated by commas: `title`, `state`, `path`, \
+                        `created_at`, `updated_at`, `meta` and the names of fields. `id`, `type` and `url` \
+                        are always sent, and the items then have only what was asked for.",
+                    "schema": { "type": "string" },
+                },
+                "include": {
+                    "name": "include",
+                    "in": "query",
+                    "description": "Sends what these fields refer to in `included`, each once, if the \
+                        caller may see it. A path of up to two fields follows references of references: \
+                        `tags,related.author`. At most 50 items are included.",
+                    "schema": { "type": "string" },
+                },
                 "limit": {
                     "name": "limit",
                     "in": "query",

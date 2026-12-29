@@ -1,16 +1,16 @@
 {
   "db_name": "PostgreSQL",
-  "query": "DELETE FROM entity WHERE entity_type = 'node' AND owner_id = $1 RETURNING id",
+  "query": "SELECT secret FROM webhook WHERE id = $1",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "id",
-        "type_info": "Int8",
+        "name": "secret",
+        "type_info": "Bytea",
         "origin": {
           "Table": {
-            "table": "entity",
-            "name": "id"
+            "table": "webhook",
+            "name": "secret"
           }
         }
       }
@@ -24,5 +24,5 @@
       false
     ]
   },
-  "hash": "919ea9332f506a8c302d98fcb7229c1fb20302047130a9712b4417a13c6a6aeb"
+  "hash": "58daf09fc2c806398c9cc4f058a6fc970b587dcd614d91c0b165dc68be698d51"
 }

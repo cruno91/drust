@@ -1,4 +1,5 @@
 use rustpal_auth::UserId;
+use rustpal_cache::invalidate;
 use rustpal_core::{EntityId, is_safe_url};
 use sqlx::PgConnection;
 
@@ -26,6 +27,9 @@ pub struct Resolved {
     /// allowed to see it.
     pub content: Option<EntityId>,
 }
+
+/// The cache tag of answers that depend on the redirects.
+pub const REDIRECT_TAG: &str = "redirects";
 
 const STATUSES: [u16; 4] = [301, 302, 307, 308];
 
@@ -199,6 +203,7 @@ impl Content {
         )
         .execute(&mut *tx)
         .await?;
+        invalidate(&mut tx, &[REDIRECT_TAG.to_owned()]).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -229,9 +234,12 @@ impl Content {
     }
 
     pub async fn delete_redirect(&self, source: &str) -> Result<()> {
+        let mut tx = self.db.begin().await?;
         sqlx::query!("DELETE FROM redirect WHERE source = $1", source)
-            .execute(&self.db)
+            .execute(&mut *tx)
             .await?;
+        invalidate(&mut tx, &[REDIRECT_TAG.to_owned()]).await?;
+        tx.commit().await?;
         Ok(())
     }
 }

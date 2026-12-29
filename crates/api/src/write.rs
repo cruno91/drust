@@ -14,12 +14,13 @@ use crate::{
     Api, BASE_PATH,
     caller::Caller,
     content::{load, local_id, respond},
+    include::Options,
     problem::{Problem, Result},
 };
 
 /// Parts of content that the API returns but that cannot be changed. Clients
 /// may send them back.
-const READ_ONLY: [&str; 5] = ["id", "type", "url", "created_at", "updated_at"];
+const READ_ONLY: [&str; 6] = ["id", "type", "url", "created_at", "updated_at", "meta"];
 
 const IMAGE_ID: &str = "data-media=\"";
 
@@ -96,7 +97,7 @@ pub(crate) async fn delete(
         let (_, latest) = api.content.version_to_edit(node.clone()).await?;
         check_version(&latest, expected)?;
     }
-    api.content.delete(&node).await?;
+    api.content.delete_as(&node, caller.account.id()).await?;
     tracing::info!(
         target: "audit",
         user = caller.account.id().map(|id| id.0),
@@ -158,7 +159,7 @@ async fn allowed_states(api: &Api, caller: &Caller, node: &Node) -> Result<Vec<S
 async fn saved(api: &Api, content_type: &ContentType, id: EntityId) -> Result<Response> {
     let node = api.content.load(id).await?.ok_or_else(Problem::not_found)?;
     let node = api.content.latest(node).await?;
-    respond(api, content_type, node).await
+    respond(api, content_type, node, &Options::default(), vec![]).await
 }
 
 async fn apply(
@@ -252,7 +253,11 @@ async fn apply_fields(
     Ok(())
 }
 
-async fn parse(api: &Api, field: &FieldDefinition, value: Value) -> Result<Option<FieldValue>> {
+pub(crate) async fn parse(
+    api: &Api,
+    field: &FieldDefinition,
+    value: Value,
+) -> Result<Option<FieldValue>> {
     Ok(match (field.field_type.as_str(), value) {
         ("term" | "media" | "content", Value::String(uuid)) => {
             find(api, &uuid).await?.map(FieldValue::Ref)

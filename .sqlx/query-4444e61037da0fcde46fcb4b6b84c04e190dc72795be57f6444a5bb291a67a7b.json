@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT substr(name, 6) AS \"id!\" FROM config\n            WHERE starts_with(name, 'view.') AND data ->> 'content_type' = $1\n            ORDER BY name FOR SHARE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "4444e61037da0fcde46fcb4b6b84c04e190dc72795be57f6444a5bb291a67a7b"
+}

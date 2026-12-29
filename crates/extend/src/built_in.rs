@@ -21,7 +21,15 @@ use crate::{
 
 /// Every module of the crates below this one.
 pub fn all(db: &PgPool) -> Vec<Arc<dyn Module>> {
-    vec![auth(), entity(), views(), media(), layout(), system(db)]
+    vec![
+        auth(),
+        entity(),
+        views(),
+        media(),
+        layout(),
+        system(db),
+        crate::webhooks(db),
+    ]
 }
 
 /// Accounts, roles and permissions.

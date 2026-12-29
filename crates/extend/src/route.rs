@@ -72,6 +72,10 @@ pub struct Request {
 pub enum Reply {
     /// A page that is only for this visitor, and is not cached.
     Page { component: String, props: Value },
+    /// Like `Page`, for something that is shown once, such as a secret: the
+    /// browser is told not to store it, and keeps it in its history only in a
+    /// form that the page makes unreadable.
+    Sensitive { component: String, props: Value },
     /// A form again, with what is wrong with it (status 422).
     Invalid {
         component: String,
@@ -93,6 +97,13 @@ pub enum Reply {
 impl Reply {
     pub fn page(component: &str, props: Value) -> Self {
         Self::Page {
+            component: component.to_owned(),
+            props,
+        }
+    }
+
+    pub fn sensitive(component: &str, props: Value) -> Self {
+        Self::Sensitive {
             component: component.to_owned(),
             props,
         }

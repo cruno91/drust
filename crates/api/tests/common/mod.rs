@@ -110,6 +110,38 @@ impl Site {
         (status, serde_json::from_slice(&body).unwrap())
     }
 
+    /// Reads with everything the test needs to see of the answer.
+    pub async fn fetch(&self, url: &str, token: Option<&str>, headers: &[(&str, &str)]) -> Reply {
+        let mut request = Request::get(url);
+        if let Some(token) = token {
+            request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+        }
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let response = self
+            .router
+            .clone()
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let (status, headers) = (response.status(), response.headers().clone());
+        let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let text = |name| {
+            headers
+                .get(name)
+                .map(|value| value.to_str().unwrap().to_owned())
+        };
+        Reply {
+            status,
+            etag: text(header::ETAG),
+            location: text(header::LOCATION),
+            body: serde_json::from_slice(&bytes).unwrap_or_default(),
+            raw: bytes.to_vec(),
+            headers,
+        }
+    }
+
     /// Checks that a response is what the OpenAPI document promises.
     pub async fn check(&self, path: &str, response: &Value) {
         let (_, document) = self.get("/openapi.json").await;
@@ -123,6 +155,42 @@ impl Site {
             .map(|e| e.to_string())
             .collect();
         assert!(errors.is_empty(), "{path}: {errors:?}");
+    }
+
+    /// Like `check`, for a response that was trimmed with `fields`: whatever is
+    /// there must be as the document says, but not all of it has to be there.
+    pub async fn check_partial(&self, path: &str, response: &Value) {
+        let (_, mut document) = self.get("/openapi.json").await;
+        fn strip(value: &mut Value) {
+            match value {
+                Value::Object(map) => {
+                    map.remove("required");
+                    map.values_mut().for_each(strip);
+                }
+                Value::Array(items) => items.iter_mut().for_each(strip),
+                _ => {}
+            }
+        }
+        let operation = &document["paths"][path]["get"]["responses"]["200"];
+        let mut schema = operation["content"]["application/json"]["schema"].clone();
+        assert!(schema.is_object(), "{path} is not in the document");
+        schema["components"] = document["components"].take();
+        strip(&mut schema);
+        let validator = jsonschema::validator_for(&schema).unwrap();
+        let errors: Vec<_> = validator
+            .iter_errors(response)
+            .map(|e| e.to_string())
+            .collect();
+        assert!(errors.is_empty(), "{path}: {errors:?}");
+    }
+
+    /// The UUID of a node.
+    pub async fn uuid(&self, id: rustpal_core::EntityId) -> String {
+        sqlx::query_scalar("SELECT uuid::text FROM entity WHERE id = $1")
+            .bind(id.0)
+            .fetch_one(&self.db)
+            .await
+            .unwrap()
     }
 
     /// Adds an image and returns its UUID.
@@ -152,6 +220,7 @@ impl Site {
         for permission in permissions(&types, &[])
             .into_iter()
             .chain(workflow_permissions(&workflows))
+            .chain(rustpal_views::permissions())
         {
             defined.register(permission).unwrap();
         }
@@ -200,10 +269,12 @@ impl Site {
             status: response.status(),
             etag: text(header::ETAG),
             location: text(header::LOCATION),
+            headers: response.headers().clone(),
             body: serde_json::from_slice(
                 &to_bytes(response.into_body(), usize::MAX).await.unwrap(),
             )
             .unwrap_or_default(),
+            raw: vec![],
         }
     }
 }
@@ -213,4 +284,6 @@ pub struct Reply {
     pub etag: Option<String>,
     pub location: Option<String>,
     pub body: Value,
+    pub headers: axum::http::HeaderMap,
+    pub raw: Vec<u8>,
 }

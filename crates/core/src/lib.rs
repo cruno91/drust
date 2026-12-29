@@ -2,6 +2,7 @@
 
 mod access;
 mod cache;
+mod content_event;
 mod entity;
 mod error;
 mod event;
@@ -14,6 +15,7 @@ mod secret;
 
 pub use access::{Access, AccessResult};
 pub use cache::CacheMetadata;
+pub use content_event::{ContentEvent, ContentEventKind, ContentSubscriber, SubscriberError};
 pub use entity::{Entity, EntityId};
 pub use error::{Error, Result};
 pub use event::{Dispatcher, EventListener};

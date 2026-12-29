@@ -8,10 +8,12 @@ mod content;
 mod content_type;
 mod error;
 mod field_types;
+mod listing;
 mod node;
 mod path_pattern;
 mod redirect;
 mod references;
+mod removal;
 mod search;
 mod seo;
 mod sitemap;
@@ -30,16 +32,19 @@ pub use accounts::{
 };
 pub use aliases::{REGENERATE_BATCH, Regenerated};
 pub use config::IMAGE_STYLE_PREFIX;
-pub use content::{Content, LANGCODE, NodePresave, Revision};
+pub use content::{CONTENT_EVENT_JOB, Content, LANGCODE, NodePresave, Revision};
 pub use content_type::{
     ContentType, FieldDefinition, ListOption, SeoSettings, TypeContext, id_error, is_own_path,
     path_error,
 };
 pub use error::{Error, Result};
 pub use field_types::{built_in as built_in_field_types, is_email};
+pub use listing::{
+    Clause, ContentPage, ContentQuery, PAGE_SIZE, Visible, push_title_match, visible_filter,
+};
 pub use node::{Fields, NODE_LIST_TAG, Node, WaitingDraft};
 pub use path_pattern::{PathPattern, slug};
-pub use redirect::{Redirect, Resolved, normalize_path};
+pub use redirect::{REDIRECT_TAG, Redirect, Resolved, normalize_path};
 pub use references::{References, index_references, referenced_ids};
 pub use search::{
     REINDEX_JOB, REINDEX_NODES_JOB, SEARCH_PAGE_SIZE, SearchHit, SearchLanguage, SearchPage,
