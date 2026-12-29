@@ -4,7 +4,7 @@ use rustpal_auth::{Account, AccountPermissions, Roles, User, UserId};
 use rustpal_core::EntityId;
 use sqlx::Row;
 
-use crate::{Content, Error, Node, Operation, Result, State, Workflow};
+use crate::{Content, Error, Node, Operation, Result, State, Workflow, content::Scheduled};
 
 /// How far ahead a change can be scheduled, in seconds.
 const MAX_AHEAD: i64 = 2 * 365 * 24 * 60 * 60;
@@ -80,9 +80,21 @@ fn target(workflow: Option<&Workflow>, transition: &str) -> Option<(String, Stat
     }
 }
 
+/// Whether the database is away, rather than refusing this one change.
+fn is_transient(error: &sqlx::Error) -> bool {
+    matches!(
+        error,
+        sqlx::Error::Io(_)
+            | sqlx::Error::PoolTimedOut
+            | sqlx::Error::PoolClosed
+            | sqlx::Error::WorkerCrashed
+    )
+}
+
 fn message(error: &Error) -> String {
     match error {
-        Error::Database(_) | Error::Core(_) => "Something went wrong. Try again.".to_owned(),
+        Error::Database(_) => "The database could not make this change.".to_owned(),
+        Error::Core(_) => "A module refused this change.".to_owned(),
         Error::Denied => "The person who scheduled this may not make this change any more.".into(),
         Error::Conflict => "The content was changed while this ran.".into(),
         other => other.to_string(),
@@ -236,18 +248,20 @@ impl Content {
         .await?)
     }
 
-    /// Runs the changes that are due, at most `limit`. Each one is claimed
-    /// alone, so that servers that run this together never run one twice.
+    /// Runs the changes that are due, at most `limit`. A change that cannot
+    /// be made is marked failed with its reason, and the next one goes on.
+    /// The change and its mark as done are saved together, so that a crash
+    /// never makes one run twice and servers that run this together never
+    /// both make the same change.
     pub async fn run_due_schedules(&self, limit: i64) -> Result<Vec<ScheduleRun>> {
         let mut runs = Vec::new();
         for _ in 0..limit {
-            let mut tx = self.db.begin().await?;
             let Some(row) = sqlx::query(
                 "SELECT id, entity_id, revision_id, transition, scheduled_by FROM scheduled_transition
                 WHERE state = 'waiting' AND run_at <= now()
-                ORDER BY run_at LIMIT 1 FOR UPDATE SKIP LOCKED",
+                ORDER BY run_at, id LIMIT 1",
             )
-            .fetch_optional(&mut *tx)
+            .fetch_optional(&self.db)
             .await?
             else {
                 break;
@@ -260,30 +274,38 @@ impl Content {
             let by_name = match by {
                 Some(user) => {
                     sqlx::query_scalar!("SELECT name FROM users WHERE id = $1", user)
-                        .fetch_optional(&mut *tx)
+                        .fetch_optional(&self.db)
                         .await?
                 }
                 None => None,
             };
             let result = match self
-                .perform(node, revision, &transition, by.map(UserId))
+                .perform(id, node, revision, &transition, by.map(UserId))
                 .await
             {
                 Ok(()) => Ok(()),
-                // The database failing is not the schedule's fault: leave it.
-                Err(error @ (Error::Database(_) | Error::Core(_))) => return Err(error),
+                // The database being away is not the schedule's fault: stop
+                // and try again at the next run.
+                Err(Error::Database(error)) if is_transient(&error) => {
+                    return Err(Error::Database(error));
+                }
                 Err(error) => Err(message(&error)),
             };
-            sqlx::query!(
-                "UPDATE scheduled_transition
-                SET state = $2, outcome = $3, finished_at = now() WHERE id = $1",
-                id,
-                if result.is_ok() { "done" } else { "failed" },
-                result.as_ref().err()
-            )
-            .execute(&mut *tx)
-            .await?;
-            tx.commit().await?;
+            if let Err(reason) = &result {
+                let marked = sqlx::query!(
+                    "UPDATE scheduled_transition
+                    SET state = 'failed', outcome = $2, finished_at = now()
+                    WHERE id = $1 AND state = 'waiting'",
+                    id,
+                    reason
+                )
+                .execute(&self.db)
+                .await?;
+                // Another server got there first.
+                if marked.rows_affected() == 0 {
+                    continue;
+                }
+            }
             runs.push(ScheduleRun {
                 id,
                 node,
@@ -311,6 +333,7 @@ impl Content {
     /// now, not when they scheduled it.
     async fn perform(
         &self,
+        schedule: i64,
         node: i64,
         revision: i64,
         transition: &str,
@@ -372,6 +395,14 @@ impl Content {
         )
         .fetch_one(&self.db)
         .await?;
+        // A version that was published after this one was approved is the live
+        // page now. Putting the older one back would lose that work.
+        if stored.current_revision > Some(revision) {
+            return Err(Error::invalid(
+                "revision",
+                "A newer version was published, so this schedule did not run.",
+            ));
+        }
         // A newer draft keeps waiting when the approved version goes live
         // beside it. Otherwise the new version comes after the latest one.
         let newer_draft = workflow.is_some() && stored.latest_revision != Some(revision);
@@ -398,6 +429,8 @@ impl Content {
             ..live
         };
         self.fit(&content_type, &mut next.fields).await?;
+        self.check_new_references(&content_type, &next, &account, &permissions, None)
+            .await?;
         let start = [pinned.node.state.clone()];
         self.store_from(
             next,
@@ -405,7 +438,10 @@ impl Content {
             &format!("{label} (scheduled)"),
             on_live,
             Some(&permissions),
-            workflow.is_some().then_some(start.as_slice()),
+            Some(Scheduled {
+                id: schedule,
+                start: workflow.is_some().then_some(start.as_slice()),
+            }),
         )
         .await?;
         Ok(())

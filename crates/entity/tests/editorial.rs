@@ -1,13 +1,15 @@
 #![allow(clippy::unwrap_used)]
 
+use async_trait::async_trait;
 use rustpal_auth::{
     Account, AccountPermissions, PermissionId, PermissionRegistry, Role, RoleId, Roles, User,
     UserId,
 };
-use rustpal_core::{EntityId, FieldValue};
+use rustpal_core::{EntityId, EventListener, FieldValue};
 use rustpal_entity::{
-    Content, ContentType, DiffKind, Error, FieldDefinition, Node, PreviewKind, ScheduleState,
-    State, Transition, Workflow, WorkflowState, compare, permissions, workflow_permissions,
+    Content, ContentType, DiffKind, Error, FieldDefinition, Node, NodePresave, PreviewKind,
+    ScheduleState, State, Transition, Workflow, WorkflowState, compare, permissions,
+    workflow_permissions,
 };
 use sqlx::PgPool;
 
@@ -70,10 +72,35 @@ async fn site(db: &PgPool) -> Content {
     let content = Content::new(db.clone()).unwrap();
     content.create_workflow(&legal()).await.unwrap();
     content.create_type(&page()).await.unwrap();
+    content.create_type(&note()).await.unwrap();
     content
 }
 
-const ALL: [&str; 7] = [
+/// Pages that are not moderated: every save is live.
+fn note() -> ContentType {
+    ContentType {
+        id: "note".into(),
+        label: "Note".into(),
+        workflow: None,
+        fields: vec![],
+    }
+}
+
+/// Refuses to save a published page titled "Bad", the way a module can.
+struct Refuse;
+
+#[async_trait]
+impl EventListener<NodePresave> for Refuse {
+    async fn handle(&self, event: &mut NodePresave) -> rustpal_core::Result<()> {
+        if event.0.title == "Bad" && event.0.state == State::new("published") {
+            return Err(rustpal_core::Error::Listener("no".into()));
+        }
+        Ok(())
+    }
+}
+
+const ALL: [&str; 8] = [
+    "edit any note content",
     "access content",
     "edit any page content",
     "view all revisions",
@@ -91,7 +118,7 @@ async fn person(
 ) -> (UserId, RoleId, Account, AccountPermissions) {
     let role = RoleId::new(format!("role_{name}")).unwrap();
     let mut defined = PermissionRegistry::default();
-    for permission in permissions(&[page()], &[])
+    for permission in permissions(&[page(), note()], &[])
         .into_iter()
         .chain(workflow_permissions(&[legal()]))
     {
@@ -511,4 +538,161 @@ async fn compare_marks_what_changed_between_versions(db: PgPool) {
             .unwrap()
             .changed
     );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn an_older_approval_never_replaces_a_newer_version_that_was_published(db: PgPool) {
+    let content = site(&db).await;
+    let (_, _, account, perms) = person(&db, "ada", &ALL).await;
+    let (id, node, revision) = in_review(&content).await;
+    content
+        .schedule(&node, revision, "approve", tomorrow(), &account, &perms)
+        .await
+        .unwrap();
+    // Before then, someone fixes a typo and publishes it by hand.
+    save(&content, Some(id), "Terms, fixed", "draft").await;
+    save(&content, Some(id), "Terms, fixed", "legal_review").await;
+    save(&content, Some(id), "Terms, fixed", "published").await;
+    due(&db).await;
+    let runs = content.run_due_schedules(50).await.unwrap();
+    assert_eq!(
+        runs[0].result,
+        Err("A newer version was published, so this schedule did not run.".to_owned())
+    );
+    let live = content.load(id).await.unwrap().unwrap();
+    assert_eq!(live.title, "Terms, fixed");
+    assert_eq!(
+        content.schedules(&live).await.unwrap()[0].state,
+        ScheduleState::Failed
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn without_a_workflow_a_save_after_scheduling_is_not_overwritten(db: PgPool) {
+    let content = site(&db).await;
+    let (_, _, account, perms) = person(&db, "ada", &ALL).await;
+    let mut node = Node::new("note", None);
+    node.title = "Monday".into();
+    node.state = State::new("draft");
+    let id = content.save(node, None).await.unwrap();
+    let node = content.load(id).await.unwrap().unwrap();
+    let revision = node.revision.unwrap();
+    content
+        .schedule(&node, revision, "published", tomorrow(), &account, &perms)
+        .await
+        .unwrap();
+    // On Friday the writer fixes it.
+    let mut fixed = content.load(id).await.unwrap().unwrap();
+    fixed.title = "Monday, fixed".into();
+    content.save(fixed, None).await.unwrap();
+    due(&db).await;
+    let runs = content.run_due_schedules(50).await.unwrap();
+    assert!(runs[0].result.is_err());
+    assert_eq!(
+        content.load(id).await.unwrap().unwrap().title,
+        "Monday, fixed"
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_schedule_that_a_module_refuses_does_not_block_the_ones_after_it(db: PgPool) {
+    let mut content = site(&db).await;
+    content.presave.listen(0, std::sync::Arc::new(Refuse));
+    let (_, _, account, perms) = person(&db, "ada", &ALL).await;
+    let bad = save(&content, None, "Bad", "draft").await;
+    save(&content, Some(bad), "Bad", "legal_review").await;
+    let bad = content.load(bad).await.unwrap().unwrap();
+    let bad_revision = content.latest(bad.clone()).await.unwrap().revision.unwrap();
+    let (good, good_node, good_revision) = in_review(&content).await;
+    for (node, revision) in [(&bad, bad_revision), (&good_node, good_revision)] {
+        content
+            .schedule(node, revision, "approve", tomorrow(), &account, &perms)
+            .await
+            .unwrap();
+    }
+    due(&db).await;
+    // The refused one is due first.
+    sqlx::query(
+        "UPDATE scheduled_transition SET run_at = now() - interval '1 hour' WHERE entity_id = $1",
+    )
+    .bind(bad.id.unwrap().0)
+    .execute(&db)
+    .await
+    .unwrap();
+    let first = content.run_due_schedules(50).await.unwrap();
+    assert_eq!(first.len(), 2);
+    assert_eq!(
+        first[0].result,
+        Err("A module refused this change.".to_owned())
+    );
+    assert_eq!(first[1].result, Ok(()));
+    assert!(content.load(good).await.unwrap().unwrap().is_published());
+    // Later runs have nothing left to try.
+    for _ in 0..3 {
+        assert!(content.run_due_schedules(50).await.unwrap().is_empty());
+    }
+    let left = content.schedules(&bad).await.unwrap();
+    assert_eq!(left[0].state, ScheduleState::Failed);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_scheduled_publish_is_put_in_the_search_index_like_any_save(db: PgPool) {
+    let content = site(&db).await;
+    let (_, _, account, perms) = person(&db, "ada", &ALL).await;
+    let (id, node, revision) = in_review(&content).await;
+    let indexed = |db: PgPool| async move {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM search_index WHERE entity_id = $1")
+            .bind(id.0)
+            .fetch_one(&db)
+            .await
+            .unwrap()
+    };
+    assert_eq!(indexed(db.clone()).await, 0);
+    content
+        .schedule(&node, revision, "approve", tomorrow(), &account, &perms)
+        .await
+        .unwrap();
+    due(&db).await;
+    assert_eq!(
+        content.run_due_schedules(50).await.unwrap()[0].result,
+        Ok(())
+    );
+    assert_eq!(indexed(db.clone()).await, 1);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_preview_link_stops_when_its_maker_can_no_longer_edit(db: PgPool) {
+    let content = site(&db).await;
+    let (user, role, account, perms) = person(&db, "ada", &ALL).await;
+    let (_, node, _) = in_review(&content).await;
+    let token = content
+        .create_preview_link(&node, 24, PreviewKind::Share, &account, &perms)
+        .await
+        .unwrap();
+    assert!(content.preview(&token).await.unwrap().is_some());
+    Roles::update(&db, |roles| {
+        roles.revoke(&role, &PermissionId::new("edit any page content"))?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert!(content.preview(&token).await.unwrap().is_none());
+    // Blocked accounts lose their links too.
+    Roles::update(&db, |roles| {
+        let mut defined = PermissionRegistry::default();
+        for permission in permissions(&[page(), note()], &[]) {
+            defined.register(permission).unwrap();
+        }
+        roles.grant(&role, &PermissionId::new("edit any page content"), &defined)?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert!(content.preview(&token).await.unwrap().is_some());
+    sqlx::query("UPDATE users SET active = false WHERE id = $1")
+        .bind(user.0)
+        .execute(&db)
+        .await
+        .unwrap();
+    assert!(content.preview(&token).await.unwrap().is_none());
 }

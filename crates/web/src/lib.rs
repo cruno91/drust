@@ -359,7 +359,17 @@ impl App {
             .route("/files/{name}", get(media::file))
             .route("/files/styles/{style}/{name}", get(media::styled_file))
             .nest_service("/assets", ServeDir::new(dist.join("assets")))
-            .layer(TraceLayer::new_for_http())
+            .layer(
+                TraceLayer::new_for_http().make_span_with(|request: &axum::http::Request<_>| {
+                    // Preview links work for whoever has them: keep them out of logs.
+                    let path = request.uri().path();
+                    let path = match path.strip_prefix("/preview/") {
+                        Some(_) => "/preview/[token]",
+                        None => path,
+                    };
+                    tracing::debug_span!("request", method = %request.method(), path = %path)
+                }),
+            )
             .with_state(self);
         Ok(router)
     }
