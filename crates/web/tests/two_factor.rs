@@ -160,8 +160,11 @@ async fn a_right_code_logs_in_once_and_a_wrong_one_does_not(db: PgPool) {
     assert_eq!(wrong.props()["errors"]["code"], "The code is incorrect.");
     assert!(wrong.cookie("session").is_none());
 
+    // Made once: a second call could fall in the next 30-second step and give
+    // a new code, which would rightly be accepted.
+    let code = now_code(&secret, 0);
     let right = waiting
-        .post("/user/login/code", json!({ "code": now_code(&secret, 0) }))
+        .post("/user/login/code", json!({ "code": code }))
         .await;
     assert_eq!(right.status, StatusCode::SEE_OTHER);
     let session = right.cookie("session").unwrap();
@@ -171,7 +174,7 @@ async fn a_right_code_logs_in_once_and_a_wrong_one_does_not(db: PgPool) {
     // The same code does not log in again, and the challenge is used up.
     let again = login().await;
     let reused = again
-        .post("/user/login/code", json!({ "code": now_code(&secret, 0) }))
+        .post("/user/login/code", json!({ "code": code }))
         .await;
     assert_eq!(reused.status, StatusCode::UNPROCESSABLE_ENTITY);
     let used = waiting

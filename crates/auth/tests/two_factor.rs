@@ -304,9 +304,19 @@ async fn a_code_cannot_be_used_twice(db: PgPool) {
 
 #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
 async fn the_code_used_to_set_up_cannot_be_used_to_log_in(db: PgPool) {
-    let (id, secret, _) = set_up(&db, "ada").await;
+    let id = User::create(&db, "ada", PASSWORD, &[]).await.unwrap();
+    let secret = User::start_two_factor(&db, &key(), id, PASSWORD, HOME)
+        .await
+        .unwrap();
+    // The very code that was used, not one made again: that could fall in the
+    // next 30-second step, and be a new code.
+    let code = now_code(&secret, 0);
+    User::confirm_two_factor(&db, &key(), id, &code, HOME)
+        .await
+        .unwrap()
+        .unwrap();
     assert!(
-        !User::check_second_step(&db, Some(&key()), id, &now_code(&secret, 0), HOME)
+        !User::check_second_step(&db, Some(&key()), id, &code, HOME)
             .await
             .unwrap()
     );
