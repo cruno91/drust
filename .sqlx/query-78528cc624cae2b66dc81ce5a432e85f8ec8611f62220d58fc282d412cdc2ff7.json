@@ -1,0 +1,27 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT substr(name, length($1) + 1) AS \"id!\" FROM config\n        WHERE starts_with(name, $1) AND name <> $2 AND EXISTS (\n            SELECT FROM jsonb_array_elements(data -> 'fields') AS field\n            WHERE ($3::text IS NULL OR field ->> 'field_type' = $3)\n                AND CASE WHEN $4 = 'vocabulary' THEN field ->> 'vocabulary' = $5\n                    ELSE jsonb_exists(field -> 'content_types', $5) END\n        ) ORDER BY name FOR SHARE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "78528cc624cae2b66dc81ce5a432e85f8ec8611f62220d58fc282d412cdc2ff7"
+}

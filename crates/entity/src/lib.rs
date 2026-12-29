@@ -7,8 +7,10 @@ mod content;
 mod content_type;
 mod error;
 mod field_types;
+mod listing;
 mod node;
 mod references;
+mod removal;
 mod search;
 mod state;
 mod store;
@@ -29,6 +31,9 @@ pub use content_type::{
 };
 pub use error::{Error, Result};
 pub use field_types::{built_in as built_in_field_types, is_email};
+pub use listing::{
+    Clause, ContentPage, ContentQuery, PAGE_SIZE, Visible, push_title_match, visible_filter,
+};
 pub use node::{Fields, NODE_LIST_TAG, Node, WaitingDraft};
 pub use references::{References, index_references, referenced_ids};
 pub use search::{

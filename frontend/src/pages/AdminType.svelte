@@ -23,6 +23,16 @@
   function save(changed: ContentType) {
     router.post(`/admin/types/${original.id}`, { original, changed } as any);
   }
+
+  function remove() {
+    if (
+      confirm(
+        `Delete the content type “${original.label}”? What people may do with it is removed from their roles.`
+      )
+    ) {
+      router.post(`/admin/types/${original.id}/delete`);
+    }
+  }
 </script>
 
 <Title text={`Edit ${type.label}`} />
@@ -38,3 +48,10 @@
   {errors}
   onsave={save}
 />
+
+<h2>Delete this content type</h2>
+<p class="muted">
+  A content type can only be deleted when it has no content, and no field or view uses it.
+</p>
+{#if errors.delete}<p class="error" role="alert">{errors.delete}</p>{/if}
+<button class="danger" onclick={remove}>Delete content type</button>

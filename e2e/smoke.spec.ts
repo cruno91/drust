@@ -338,6 +338,84 @@ for (const theme of themes) {
     expect(own).toEqual([]);
     await page.close();
     await second.close();
+  });
+}
+
+/** Sends a change as the browser would, with the administrator's login. */
+async function change(page: Page, path: string, body: object) {
+  const response = await page.request.post(path, {
+    data: body,
+    headers: { 'x-inertia': 'true', 'x-inertia-version': '' },
+    maxRedirects: 0,
+  });
+  expect(response.status(), path).toBeLessThan(400);
+}
+
+for (const theme of themes) {
+  test(`content administration works with the ${theme} theme`, async ({ browser }, info) => {
+    expect(password, 'set ADMIN_PASSWORD').not.toBe('');
+    const dir = `screenshots/${info.project.name}/${theme}`;
+    // The site is shared by all tests, so this one finds its own content by this word.
+    const tag = `zz${info.project.name.replace(/\W/g, '')}${theme}`;
+    const admin = await browser.newPage();
+    const problems = watch(admin);
+    await logIn(admin);
+    await chooseTheme(admin, theme);
+    problems.length = 0;
+
+    // More than a page of content, so there is a page 2.
+    for (let index = 1; index <= 53; index++) {
+      const title = `${index % 2 ? 'Apple' : 'Pear'} story ${String(index).padStart(2, '0')} ${tag}`;
+      await change(admin, '/node/add/article', { title, state: 'published', alias: '', fields: {} });
+    }
+
+    await visit(admin, problems, '/admin/content', theme, `${dir}/content-list.png`);
+    await expect(admin.getByText(/^\d+ items$/)).toBeVisible();
+    await visit(admin, problems, '/admin/content?page=2', theme, `${dir}/content-page-2.png`);
+    await expect(admin.getByText(/Page 2 of \d+/)).toBeVisible();
+
+    // Search and the type filter.
+    await admin.goto('/admin/content');
+    await admin.getByLabel('Title').fill(tag);
+    await admin.getByLabel('Type').selectOption('article');
+    await admin.getByRole('button', { name: 'Search' }).click();
+    await expect(admin.getByText('53 items')).toBeVisible();
+    await admin.screenshot({ path: `${dir}/content-search.png`, fullPage: true });
+
+    // The bulk bar, and what it reports.
+    await admin.getByLabel(new RegExp(`^Choose Apple story 53 ${tag}`)).check();
+    await admin.getByLabel(new RegExp(`^Choose Apple story 51 ${tag}`)).check();
+    await expect(admin.getByText('2 chosen')).toBeVisible();
+    await admin.screenshot({ path: `${dir}/content-bulk-bar.png`, fullPage: true });
+    admin.once('dialog', (dialog) => dialog.accept());
+    await admin.getByRole('button', { name: 'Delete', exact: true }).click();
+    await expect(admin.getByText('2 items were deleted.')).toBeVisible();
+    await admin.screenshot({ path: `${dir}/content-bulk-report.png`, fullPage: true });
+
+    // A content type and a vocabulary that nothing uses can be deleted; ones in use say why.
+    await change(admin, '/admin/types', { id: tag, label: 'Spare', workflow: null, fields: [] });
+    await change(admin, '/admin/taxonomy', { id: tag, label: 'Spare' });
+    await change(admin, `/admin/taxonomy/${tag}`, { name: 'One' });
+
+    await admin.goto('/admin/types/article');
+    await admin.getByRole('button', { name: 'Delete content type' }).scrollIntoViewIfNeeded();
+    admin.once('dialog', (dialog) => dialog.accept());
+    await admin.getByRole('button', { name: 'Delete content type' }).click();
+    await expect(admin.getByRole('alert').filter({ hasText: 'in use' }).first()).toBeVisible();
+    await admin.screenshot({ path: `${dir}/type-delete-refused.png`, fullPage: true });
+
+    await admin.goto(`/admin/taxonomy/${tag}`);
+    admin.once('dialog', (dialog) => dialog.accept());
+    await admin.getByRole('button', { name: 'Delete vocabulary' }).click();
+    await expect(admin.getByRole('alert').filter({ hasText: '1 term' }).first()).toBeVisible();
+    await admin.screenshot({ path: `${dir}/vocabulary-delete-refused.png`, fullPage: true });
+
+    await admin.goto(`/admin/types/${tag}`);
+    await admin.screenshot({ path: `${dir}/type-delete-button.png`, fullPage: true });
+    admin.once('dialog', (dialog) => dialog.accept());
+    await admin.getByRole('button', { name: 'Delete content type' }).click();
+    await expect(admin).toHaveURL(/\/admin\/types$/);
+    await admin.screenshot({ path: `${dir}/types-after-delete.png`, fullPage: true });
     await admin.close();
   });
 }

@@ -9,8 +9,12 @@
     name: string;
     url: string;
   }
-  let { vocabulary, terms, errors }: { vocabulary: Vocabulary; terms: Term[]; errors: Errors } =
-    $props();
+  let {
+    vocabulary,
+    terms,
+    canDelete = false,
+    errors
+  }: { vocabulary: Vocabulary; terms: Term[]; canDelete?: boolean; errors: Errors } = $props();
   const form = useForm({ name: '' });
 
   function add(event: SubmitEvent) {
@@ -21,6 +25,12 @@
   function rename(term: Term) {
     const name = prompt('New name', term.name);
     if (name !== null) router.post(`/admin/terms/${term.id}`, { name });
+  }
+
+  function removeVocabulary() {
+    if (confirm(`Delete the vocabulary “${vocabulary.label}”? Who may manage its terms is removed too.`)) {
+      router.post(`/admin/taxonomy/${vocabulary.id}/delete`);
+    }
   }
 
   function remove(term: Term) {
@@ -57,4 +67,12 @@
       </tbody>
     </table>
   </div>
+{/if}
+{#if canDelete}
+  <h2>Delete this vocabulary</h2>
+  <p class="muted">
+    A vocabulary can only be deleted when it has no terms and no field uses it.
+  </p>
+  {#if errors.form}<p class="error" role="alert">{errors.form}</p>{/if}
+  <button class="danger" onclick={removeVocabulary}>Delete vocabulary</button>
 {/if}

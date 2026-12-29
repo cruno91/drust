@@ -111,6 +111,23 @@ the client ID and the client secret. Register the redirect address that the page
 - People who sign in through a provider are not asked for a code or to set one up: the
   provider's own second step applies. Providers are not part of an export.
 
+## Manage content
+
+Under Content, the list has paging (50 items a page), a title search, and filters for type and state.
+It shows what you may edit, and what you may see because you hold a workflow transition out of its
+state: a role with the "restore" transition sees archived content, and nothing more. Choose items
+and publish, change their state or delete them in one go. Each item is checked as a single change
+would be; the page then says what was done and what was refused, and why. At most 100 items at a
+time.
+
+The transition rule applies to content pages, the content list, history and the API. Views, menus and the
+editor's link search still use the plain access check, so a role that only holds such a transition does
+not find that content there.
+
+A content type or vocabulary can be deleted from its own page, but only when nothing uses it: no
+content or terms, no field of another type, profile field or view that refers to it. The page says
+what uses it. Its permissions are removed from the roles. A page of history has 50 versions.
+
 A profile field that has been saved keeps its ID and type, because people's answers depend on them.
 Removing one deletes everybody's answers to it, which the form asks you to confirm, and an import
 says how many answers it would delete.

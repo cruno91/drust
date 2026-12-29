@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"count!\" FROM revision\n            JOIN revision_translation ON revision_id = revision.id AND langcode = $1\n            WHERE entity_id = $2 AND (published OR $3 OR state = ANY($4))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8",
+        "Bool",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "957fc68016b4ffb65e7d3671a4e859de19ca82bf9a5c6341261204615002d950"
+}

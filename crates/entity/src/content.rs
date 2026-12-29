@@ -18,6 +18,8 @@ use crate::{
 /// Content is stored per language, but only this one can be edited so far.
 pub const LANGCODE: &str = "en";
 
+/// Versions on a page of the history.
+pub const HISTORY_PAGE: i64 = 50;
 const TYPE_PREFIX: &str = "content_type.";
 
 /// Sent before a node is validated and saved. Listeners may change the node.
@@ -179,6 +181,9 @@ impl Content {
     async fn validate_type(&self, tx: &mut PgConnection, content_type: &ContentType) -> Result<()> {
         let image_styles = config::names_locked(tx, config::IMAGE_STYLE_PREFIX).await?;
         let workflows = config::names_locked(tx, WORKFLOW_PREFIX).await?;
+        // Locked, so that a vocabulary that a field uses is not deleted
+        // before the type is saved; the list is read after the lock.
+        config::names_locked(tx, crate::taxonomy::VOCABULARY_PREFIX).await?;
         let types = self.types().await?;
         content_type.check(&TypeContext {
             field_types: &self.field_types,
@@ -335,14 +340,58 @@ impl Content {
 
     /// The node's latest versions, newest first.
     pub async fn history(&self, node: &Node) -> Result<Vec<Revision>> {
-        self.revisions(node, None).await
+        self.revisions(node, None, (true, &[], 100, 0)).await
+    }
+
+    /// One page of the node's versions, newest first, and the number of pages.
+    /// Versions that visitors cannot see are left out unless `unpublished`,
+    /// or the version is in one of `states`: who may see them is the same for
+    /// all versions of a node, so this can be decided in the query.
+    pub async fn history_page(
+        &self,
+        node: &Node,
+        page: i64,
+        unpublished: bool,
+        states: &[String],
+    ) -> Result<(Vec<Revision>, i64, i64)> {
+        let total = sqlx::query_scalar!(
+            r#"SELECT count(*) AS "count!" FROM revision
+            JOIN revision_translation ON revision_id = revision.id AND langcode = $1
+            WHERE entity_id = $2 AND (published OR $3 OR state = ANY($4))"#,
+            LANGCODE,
+            node.id.map(|id| id.0),
+            unpublished,
+            states
+        )
+        .fetch_one(&self.db)
+        .await?;
+        let pages = ((total + HISTORY_PAGE - 1) / HISTORY_PAGE).max(1);
+        let page = page.clamp(1, pages);
+        let revisions = self
+            .revisions(
+                node,
+                None,
+                (unpublished, states, HISTORY_PAGE, (page - 1) * HISTORY_PAGE),
+            )
+            .await?;
+        Ok((revisions, page, pages))
     }
 
     pub async fn revision(&self, node: &Node, id: i64) -> Result<Option<Revision>> {
-        Ok(self.revisions(node, Some(id)).await?.pop())
+        Ok(self
+            .revisions(node, Some(id), (true, &[], 1, 0))
+            .await?
+            .pop())
     }
 
-    async fn revisions(&self, node: &Node, id: Option<i64>) -> Result<Vec<Revision>> {
+    /// `window` is whether to include versions that visitors cannot see, the
+    /// states that are seen anyway, the limit and the offset.
+    async fn revisions(
+        &self,
+        node: &Node,
+        id: Option<i64>,
+        window: (bool, &[String], i64, i64),
+    ) -> Result<Vec<Revision>> {
         let rows = sqlx::query!(
             r#"SELECT revision.id, title, state AS "state: State", published, alias, note,
                 revision_translation.fields AS "fields: Json<Fields>",
@@ -352,10 +401,15 @@ impl Content {
             JOIN revision_translation ON revision_id = revision.id AND langcode = $1
             LEFT JOIN users ON users.id = author_id
             WHERE entity_id = $2 AND ($3::bigint IS NULL OR revision.id = $3)
-            ORDER BY revision.id DESC LIMIT 100"#,
+                AND (published OR $4 OR state = ANY($5))
+            ORDER BY revision.id DESC LIMIT $6 OFFSET $7"#,
             LANGCODE,
             node.id.map(|id| id.0),
-            id
+            id,
+            window.0,
+            window.1,
+            window.2,
+            window.3
         )
         .fetch_all(&self.db)
         .await?;
@@ -662,6 +716,15 @@ impl Content {
         }
 
         let mut tx = self.db.begin().await?;
+        // Locked, so that the content type cannot be deleted before this is
+        // saved: deleting waits for the lock, then counts the content.
+        sqlx::query_scalar!(
+            "SELECT name FROM config WHERE name = $1 FOR SHARE",
+            format!("{TYPE_PREFIX}{}", content_type.id)
+        )
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| Error::UnknownType(content_type.id.clone()))?;
         // Locked, so that the workflow cannot change before this is saved.
         let workflow = match &content_type.workflow {
             Some(id) => Some(
