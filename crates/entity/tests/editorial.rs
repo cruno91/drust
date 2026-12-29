@@ -40,6 +40,8 @@ fn legal() -> Workflow {
             state("draft", false, false),
             state("legal_review", false, false),
             state("published", true, true),
+            // Live, so that it replaces the page, but not shown to visitors.
+            state("archived", false, true),
         ],
         transitions: vec![
             transition(
@@ -49,6 +51,7 @@ fn legal() -> Workflow {
             ),
             transition("check", &["draft"], "legal_review"),
             transition("approve", &["legal_review"], "published"),
+            transition("archive", &["published"], "archived"),
         ],
     }
 }
@@ -99,7 +102,7 @@ impl EventListener<NodePresave> for Refuse {
     }
 }
 
-const ALL: [&str; 8] = [
+const ALL: [&str; 9] = [
     "edit any note content",
     "access content",
     "edit any page content",
@@ -108,6 +111,7 @@ const ALL: [&str; 8] = [
     "use legal transition create_draft",
     "use legal transition check",
     "use legal transition approve",
+    "use legal transition archive",
 ];
 
 /// A user whose role is stored, so that it can be looked up again later.
@@ -695,4 +699,160 @@ async fn a_preview_link_stops_when_its_maker_can_no_longer_edit(db: PgPool) {
         .await
         .unwrap();
     assert!(content.preview(&token).await.unwrap().is_none());
+}
+
+/// A published page, with its live revision.
+async fn published(content: &Content, title: &str) -> (EntityId, Node, i64) {
+    let id = save(content, None, title, "draft").await;
+    save(content, Some(id), title, "legal_review").await;
+    save(content, Some(id), title, "published").await;
+    let node = content.load(id).await.unwrap().unwrap();
+    let revision = node.revision.unwrap();
+    (id, node, revision)
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_scheduled_takedown_happens_even_after_a_fix_was_published(db: PgPool) {
+    let content = site(&db).await;
+    let (_, _, account, perms) = person(&db, "ada", &ALL).await;
+    let (id, node, revision) = published(&content, "Sale").await;
+    content
+        .schedule(&node, revision, "archive", tomorrow(), &account, &perms)
+        .await
+        .unwrap();
+    // Before the end of the sale, an editor publishes a fix.
+    save(&content, Some(id), "Sale, fixed", "draft").await;
+    save(&content, Some(id), "Sale, fixed", "legal_review").await;
+    save(&content, Some(id), "Sale, fixed", "published").await;
+    due(&db).await;
+    let runs = content.run_due_schedules(50).await.unwrap();
+    assert_eq!(runs[0].result, Ok(()));
+    let live = content.load(id).await.unwrap().unwrap();
+    assert!(!live.is_published());
+    assert_eq!(live.state, State::new("archived"));
+    // It is the version that was live, not the old one that was approved.
+    assert_eq!(live.title, "Sale, fixed");
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_takedown_that_the_scheduler_may_not_make_from_the_live_state_fails(db: PgPool) {
+    let content = site(&db).await;
+    let (_, role, account, perms) = person(&db, "ada", &ALL).await;
+    let (id, node, revision) = published(&content, "Sale").await;
+    content
+        .schedule(&node, revision, "archive", tomorrow(), &account, &perms)
+        .await
+        .unwrap();
+    save(&content, Some(id), "Sale, fixed", "draft").await;
+    save(&content, Some(id), "Sale, fixed", "legal_review").await;
+    save(&content, Some(id), "Sale, fixed", "published").await;
+    Roles::update(&db, |roles| {
+        roles.revoke(&role, &PermissionId::new("use legal transition archive"))?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    due(&db).await;
+    let runs = content.run_due_schedules(50).await.unwrap();
+    assert!(runs[0].result.is_err());
+    assert!(content.load(id).await.unwrap().unwrap().is_published());
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn without_a_workflow_a_takedown_also_applies_to_what_is_live_now(db: PgPool) {
+    let content = site(&db).await;
+    let (_, _, account, perms) = person(&db, "ada", &ALL).await;
+    let mut node = Node::new("note", None);
+    node.title = "Offer".into();
+    node.state = State::new("published");
+    let id = content.save(node, None).await.unwrap();
+    let node = content.load(id).await.unwrap().unwrap();
+    let revision = node.revision.unwrap();
+    content
+        .schedule(&node, revision, "draft", tomorrow(), &account, &perms)
+        .await
+        .unwrap();
+    let mut fixed = content.load(id).await.unwrap().unwrap();
+    fixed.title = "Offer, fixed".into();
+    content.save(fixed, None).await.unwrap();
+    due(&db).await;
+    assert_eq!(
+        content.run_due_schedules(50).await.unwrap()[0].result,
+        Ok(())
+    );
+    let live = content.load(id).await.unwrap().unwrap();
+    assert!(!live.is_published());
+    assert_eq!(live.title, "Offer, fixed");
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn the_reason_names_what_stopped_the_schedule(db: PgPool) {
+    let content = site(&db).await;
+    let (_, _, account, perms) = person(&db, "ada", &ALL).await;
+    let changed = "The content was changed after this version was approved. Schedule it again.";
+    // Never live: newer saves are not "published".
+    let (id, node, revision) = in_review(&content).await;
+    content
+        .schedule(&node, revision, "approve", tomorrow(), &account, &perms)
+        .await
+        .unwrap();
+    save(&content, Some(id), "Terms, newer", "draft").await;
+    due(&db).await;
+    let runs = content.run_due_schedules(50).await.unwrap();
+    assert_eq!(runs[0].result, Err(changed.to_owned()));
+    // A live page that was archived by hand after the approval.
+    let (id, _, _) = published(&content, "Sale").await;
+    save(&content, Some(id), "Sale 2", "draft").await;
+    save(&content, Some(id), "Sale 2", "legal_review").await;
+    let node = content.load(id).await.unwrap().unwrap();
+    let revision = content
+        .latest(node.clone())
+        .await
+        .unwrap()
+        .revision
+        .unwrap();
+    content
+        .schedule(&node, revision, "approve", tomorrow(), &account, &perms)
+        .await
+        .unwrap();
+    let mut offline = content.load(id).await.unwrap().unwrap();
+    offline.state = State::new("archived");
+    content
+        .save_live_as(offline, &account, &perms, "")
+        .await
+        .unwrap();
+    due(&db).await;
+    let runs = content.run_due_schedules(50).await.unwrap();
+    assert_eq!(runs[0].result, Err(changed.to_owned()));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn deleting_the_node_while_its_schedule_runs_does_not_deadlock(db: PgPool) {
+    let content = site(&db).await;
+    let (_, _, account, perms) = person(&db, "ada", &ALL).await;
+    let (id, node, revision) = in_review(&content).await;
+    content
+        .schedule(&node, revision, "approve", tomorrow(), &account, &perms)
+        .await
+        .unwrap();
+    due(&db).await;
+    // The deletion holds the entity row first, as deleting a node does.
+    let mut deleting = db.begin().await.unwrap();
+    sqlx::query("SELECT id FROM entity WHERE id = $1 FOR UPDATE")
+        .bind(id.0)
+        .fetch_one(&mut *deleting)
+        .await
+        .unwrap();
+    let delete = async {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        sqlx::query("DELETE FROM scheduled_transition WHERE entity_id = $1")
+            .bind(id.0)
+            .execute(&mut *deleting)
+            .await
+            .unwrap();
+        deleting.commit().await.unwrap();
+    };
+    let (runs, ()) = tokio::join!(content.run_due_schedules(50), delete);
+    // The run waited for the deletion, then found nothing left to do.
+    assert!(runs.unwrap().iter().all(|run| run.result.is_err()));
 }

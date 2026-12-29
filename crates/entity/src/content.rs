@@ -745,18 +745,6 @@ impl Content {
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| Error::UnknownType(content_type.id.clone()))?;
-        if let Some(schedule) = schedule {
-            let marked = sqlx::query!(
-                "UPDATE scheduled_transition SET state = 'done', finished_at = now()
-                WHERE id = $1 AND state = 'waiting'",
-                schedule
-            )
-            .execute(&mut *tx)
-            .await?;
-            if marked.rows_affected() != 1 {
-                return Err(Error::Conflict);
-            }
-        }
         // Locked, so that the workflow cannot change before this is saved.
         let workflow = match &content_type.workflow {
             Some(id) => Some(
@@ -799,6 +787,19 @@ impl Content {
                 .fetch_optional(&mut *tx)
                 .await?
                 .ok_or(Error::NotFound)?;
+                // After the entity row, which deleting the node locks first.
+                if let Some(schedule) = schedule {
+                    let marked = sqlx::query!(
+                        "UPDATE scheduled_transition SET state = 'done', finished_at = now()
+                        WHERE id = $1 AND state = 'waiting'",
+                        schedule
+                    )
+                    .execute(&mut *tx)
+                    .await?;
+                    if marked.rows_affected() != 1 {
+                        return Err(Error::Conflict);
+                    }
+                }
                 // Without a workflow, a draft that was waiting no longer counts.
                 let expected = if workflow.is_some() && !on_live {
                     saved.latest_revision

@@ -82,13 +82,17 @@ fn target(workflow: Option<&Workflow>, transition: &str) -> Option<(String, Stat
 
 /// Whether the database is away, rather than refusing this one change.
 fn is_transient(error: &sqlx::Error) -> bool {
-    matches!(
-        error,
+    match error {
         sqlx::Error::Io(_)
-            | sqlx::Error::PoolTimedOut
-            | sqlx::Error::PoolClosed
-            | sqlx::Error::WorkerCrashed
-    )
+        | sqlx::Error::PoolTimedOut
+        | sqlx::Error::PoolClosed
+        | sqlx::Error::WorkerCrashed => true,
+        // A deadlock or a serialization failure goes away when tried again.
+        sqlx::Error::Database(found) => {
+            matches!(found.code().as_deref(), Some("40P01" | "40001"))
+        }
+        _ => false,
+    }
 }
 
 fn message(error: &Error) -> String {
@@ -395,7 +399,82 @@ impl Content {
                 "This change is not in the workflow any more.",
             ));
         };
-        let mut goes_live = true;
+        // Whether the change makes the content visible. A state can be live,
+        // so that it replaces the live version, without being published.
+        let publishes = match &workflow {
+            Some(workflow) => workflow
+                .state(state.as_str())
+                .is_some_and(|found| found.published),
+            None => state == State::published(),
+        };
+        let goes_live = match &workflow {
+            Some(workflow) => workflow
+                .state(state.as_str())
+                .is_some_and(|found| found.live),
+            None => true,
+        };
+        let stored = sqlx::query!(
+            "SELECT current_revision, latest_revision FROM entity WHERE id = $1",
+            node
+        )
+        .fetch_one(&self.db)
+        .await?;
+        // A version that came after the approved one is what is live now.
+        // Putting the approved one back would lose that work, so a change that
+        // publishes does not run. A takedown does: it is for the page that is
+        // live when the time comes, whichever version that is.
+        if stored.current_revision > Some(revision) {
+            if publishes {
+                return Err(Error::invalid(
+                    "revision",
+                    if live.is_published() {
+                        "A newer version was published, so this schedule did not run."
+                    } else {
+                        "The content was changed after this version was approved. Schedule it again."
+                    },
+                ));
+            }
+            let from = self.live_states(&live).await?;
+            if let Some(workflow) = &workflow {
+                let usable = workflow
+                    .usable(&from, &permissions)
+                    .any(|found| found.id == transition);
+                if !usable {
+                    return Err(Error::invalid(
+                        "transition",
+                        "This change is not possible from the state the page is in now.",
+                    ));
+                }
+            }
+            // A newer draft keeps waiting beside a takedown that stays live.
+            let on_live = workflow.is_some()
+                && stored.latest_revision != stored.current_revision
+                && goes_live;
+            let expected = if workflow.is_some() && !on_live {
+                stored.latest_revision
+            } else {
+                stored.current_revision
+            };
+            let mut next = Node {
+                revision: expected,
+                state,
+                ..live
+            };
+            self.fit(&content_type, &mut next.fields).await?;
+            self.store_from(
+                next,
+                by,
+                &format!("{label} (scheduled)"),
+                on_live,
+                Some(&permissions),
+                Some(Scheduled {
+                    id: schedule,
+                    start: workflow.is_some().then_some(from.as_slice()),
+                }),
+            )
+            .await?;
+            return Ok(());
+        }
         if let Some(workflow) = &workflow {
             let usable = workflow
                 .usable(std::slice::from_ref(&pinned.node.state), &permissions)
@@ -403,23 +482,6 @@ impl Content {
             if !usable {
                 return Err(Error::Denied);
             }
-            goes_live = workflow
-                .state(state.as_str())
-                .is_some_and(|found| found.live);
-        }
-        let stored = sqlx::query!(
-            "SELECT current_revision, latest_revision FROM entity WHERE id = $1",
-            node
-        )
-        .fetch_one(&self.db)
-        .await?;
-        // A version that was published after this one was approved is the live
-        // page now. Putting the older one back would lose that work.
-        if stored.current_revision > Some(revision) {
-            return Err(Error::invalid(
-                "revision",
-                "A newer version was published, so this schedule did not run.",
-            ));
         }
         // A newer draft keeps waiting when the approved version goes live
         // beside it. Otherwise the new version comes after the latest one.

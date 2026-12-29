@@ -5652,3 +5652,47 @@ async fn the_history_of_an_anonymous_visitor_does_not_count_versions_a_transitio
     let all = admin.get(&format!("{node}/history?page=2")).await.props();
     assert_eq!(all["revisions"].as_array().unwrap().len(), 1);
 }
+
+/// Collects what tracing writes.
+#[derive(Clone, Default)]
+struct Captured(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Captured {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Captured {
+    type Writer = Captured;
+    fn make_writer(&'a self) -> Captured {
+        self.clone()
+    }
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_preview_request_logs_no_token_at_any_level(db: PgPool) {
+    let (visitor, _, ada, id) = live_with_draft(&db).await;
+    let url = preview_link(&ada, &id, 7).await;
+    let token = url.rsplit('/').next().unwrap().to_owned();
+    let captured = Captured::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .with_writer(captured.clone())
+        .finish();
+    let guard = tracing::subscriber::set_default(subscriber);
+    assert_eq!(visitor.get(&url).await.status, StatusCode::OK);
+    assert_eq!(
+        visitor.get("/preview/not-a-real-token").await.status,
+        StatusCode::NOT_FOUND
+    );
+    drop(guard);
+    let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+    assert!(log.contains("/preview/[token]"), "{log}");
+    assert!(!log.contains(&token), "{log}");
+    assert!(!log.contains("not-a-real-token"), "{log}");
+}

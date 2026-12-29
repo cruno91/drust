@@ -188,7 +188,7 @@
 
 {#if nodes.length}
   <div class="scroll">
-    <table>
+    <table class="stacked">
       <thead>
         <tr>
           <th>
@@ -217,12 +217,12 @@
               <Link href={node.draft ? `/node/${node.id}/draft` : node.url}>{node.title}</Link>
               <br /><span class="muted">{node.type}</span>
             </td>
-            <td>
+            <td data-label="Status">
               {label(node.state)}{node.draft
                 ? `, newer version: ${label(node.draft).toLowerCase()}`
                 : ''}
             </td>
-            <td>
+            <td data-label="Scheduled" class:none={!node.scheduled}>
               {#if node.scheduled}
                 <Link href={`/node/${node.id}/schedule`}>
                   {new Date(node.scheduled * 1000).toLocaleString()}
