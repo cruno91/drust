@@ -27,3 +27,35 @@ CREATE TABLE login_challenge (
 
 -- Sessions from single sign-on do not need the local second step.
 ALTER TABLE sessions ADD COLUMN via_sso boolean NOT NULL DEFAULT false;
+
+-- Single sign-on with OpenID Connect. Providers are set up by administrators.
+-- They are not part of an export, because of the secret.
+CREATE TABLE oidc_provider (
+    id text PRIMARY KEY,
+    label text NOT NULL,
+    issuer text NOT NULL,
+    client_id text NOT NULL,
+    -- Sealed with SECRET_KEY. Missing for a client without a secret.
+    client_secret bytea,
+    enabled boolean NOT NULL DEFAULT true
+);
+
+-- One row for each sign-in in progress, found by the hash of its state. The
+-- nonce and the PKCE verifier have to be read again, so they are sealed.
+CREATE TABLE oidc_login (
+    state_hash bytea PRIMARY KEY,
+    provider text NOT NULL REFERENCES oidc_provider ON DELETE CASCADE,
+    secret bytea NOT NULL,
+    -- Set when a person who is logged in links the account to the provider.
+    link_user_id bigint REFERENCES users ON DELETE CASCADE,
+    expires_at timestamptz NOT NULL
+);
+
+-- Which account belongs to whom at which provider.
+CREATE TABLE user_identity (
+    provider text NOT NULL REFERENCES oidc_provider ON DELETE CASCADE,
+    subject text NOT NULL,
+    user_id bigint NOT NULL REFERENCES users ON DELETE CASCADE,
+    PRIMARY KEY (provider, subject)
+);
+CREATE INDEX user_identity_user ON user_identity (user_id);

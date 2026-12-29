@@ -40,6 +40,13 @@ pub enum Error {
     TooManyAttempts,
     #[error("Two-factor login is already set up.")]
     TwoFactorSet,
+    /// Every way that signing in through a provider can fail looks the same
+    /// to the person, so that it does not tell who has an account. The text
+    /// is for the log.
+    #[error("Sign-in did not work. Try again, or log in another way.")]
+    SignIn(&'static str),
+    #[error("{0}")]
+    InvalidProvider(&'static str),
     #[error("The code is incorrect.")]
     WrongCode,
     #[error("Two-factor login needs SECRET_KEY to be set.")]

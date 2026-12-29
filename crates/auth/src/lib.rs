@@ -5,6 +5,7 @@ mod account_link;
 mod api_token;
 mod error;
 mod login_limit;
+pub mod oidc;
 mod permission;
 mod role;
 mod role_store;
