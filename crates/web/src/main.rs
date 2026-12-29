@@ -169,7 +169,7 @@ async fn serve(db: sqlx::PgPool) -> anyhow::Result<()> {
     }
     let modules = app.modules().clone();
     let router = app
-        .router(&dist)
+        .router(&dist)?
         .into_make_service_with_connect_info::<SocketAddr>();
 
     let listener = TcpListener::bind(&address)

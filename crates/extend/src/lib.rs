@@ -16,10 +16,15 @@ mod built_in;
 mod link;
 mod module;
 mod modules;
+mod route;
 mod site;
 
 pub use built_in::{all as built_in_modules, auth, entity, layout, media, system, views};
 pub use link::{AdminLink, Requires, ShownLink};
 pub use module::Module;
 pub use modules::{Error, Modules, Result};
+pub use route::{
+    Access, Handler, Method, RESERVED_PREFIXES, Reply, Request, Route, RouteError,
+    is_same_site_path, normalize_path,
+};
 pub use site::SiteDefinition;

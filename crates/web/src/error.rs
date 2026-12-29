@@ -23,6 +23,10 @@ pub enum Error {
     Module(#[from] rustpal_extend::Error),
     #[error(transparent)]
     Core(#[from] rustpal_core::Error),
+    #[error("the path of a module page is already used by the site: {0}")]
+    RouteTaken(String),
+    #[error("a module page tried to send the visitor to another site: {0}")]
+    BadRedirect(String),
     #[error("database query failed")]
     Database(#[from] sqlx::Error),
     #[error("could not process JSON")]
@@ -72,6 +76,20 @@ impl IntoResponse for Error {
         let mut response = (status, message.clone()).into_response();
         response.extensions_mut().insert(Failure(message));
         response
+    }
+}
+
+impl From<rustpal_extend::RouteError> for Error {
+    fn from(error: rustpal_extend::RouteError) -> Self {
+        use rustpal_extend::RouteError as Route;
+        match error {
+            Route::Denied => Self::Denied,
+            Route::NotFound => Self::NotFound,
+            Route::Entity(error) => Self::Entity(error),
+            Route::Auth(error) => Self::Auth(error),
+            Route::System(error) => Self::System(error),
+            Route::Database(error) => Self::Database(error),
+        }
     }
 }
 

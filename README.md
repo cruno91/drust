@@ -129,10 +129,47 @@ A module can add:
 | `admin_links` | Links in the administration bar, each shown only to people who have its permission. Links with a lower `weight` come first |
 | `status_checks` | Lines on the status page |
 | `scheduled_tasks` | Work that repeats, such as deleting old rows. Only one server runs a task per interval |
+| `routes` | Pages, each with the access it needs (see below) |
 
-To add the module to the site, list it in `added_modules` in `crates/web/src/main.rs`. Routes and Svelte pages
-for the module's own pages are added to `crates/web/src/lib.rs` and `frontend/src/pages` as for any page.
-A site can also pass modules to `rustpal_web::modules_with` and `App::with_modules` itself, as the tests do.
+To add the module to the site, list it in `added_modules` in `crates/web/src/main.rs`. A site can also pass modules
+to `rustpal_web::modules_with` and `App::with_modules` itself, as the tests do.
+
+### Pages
+
+A module adds pages with `routes`, and does not edit `crates/web/src/lib.rs`. Each route has a method (`Route::get`
+or `Route::post`), a path, the access it needs, and a handler: an `async fn(Request) -> Result<Reply, RouteError>`.
+
+```rust
+fn routes(&self) -> Vec<Route> {
+    vec![
+        Route::get("/weather/{city}", Access::Permission(VIEW_WEATHER), show),
+        Route::post("/weather/{city}", Access::Permission(EDIT_WEATHER), save),
+    ]
+}
+
+async fn show(request: Request) -> Result<Reply, RouteError> {
+    let city = &request.params["city"];     // also: request.query, request.body (JSON)
+    Ok(Reply::page("Weather", json!({ "city": city })))
+}
+```
+
+- **Access is required.** There is no way to make a route without it, and the server checks it before the handler
+  runs (403 otherwise, shown as the usual error page). A page for everybody needs a permission that anonymous visitors
+  have, such as `ACCESS_CONTENT`. The handler gets the account, its permissions and the database in the `Request`, for
+  checks that depend on the data (such as the owner of an item).
+- **Replies:** `Reply::page` (only for this visitor), `Reply::invalid` (a form again, status 422),
+  `Reply::redirect` (status 303, only to a path of this site: `//host` and addresses with a scheme are refused with
+  an error) and `Reply::cached` (the same page for every visitor without an account; give it the cache tags of the
+  data it shows, and invalidate them with `rustpal_cache::invalidate` when that data changes).
+- **Same middleware as every page.** Cross-site `POST` requests are refused, outdated frontends are reloaded, the
+  security headers, theme, administration bar and error pages are the same. Pages below `/admin/` have no blocks.
+- **Paths are checked at start-up.** The program does not start if two pages have the same method and path (`{id}` and
+  `{slug}` count as the same), if a path is one of the site's own (`/admin/site`), or if it is below `/api`,
+  `/assets` or `/files`.
+- **Frontend:** the component named in the reply is a Svelte file in `frontend/src/pages`, as for any page. A module
+  crate cannot bring its own frontend files, and a name with no file shows a blank page.
+- Only `GET` and `POST`, JSON bodies and no file uploads are supported. For those, add a route to `lib.rs` as before.
+  `GET /admin/reports/logs` is an example: it is served by the `system` module in `crates/extend/src/built_in.rs`.
 
 The modules of the crates that come with Rustpal are in `crates/extend/src/built_in.rs`, and the web crate's
 is in `crates/web/src/module.rs`.

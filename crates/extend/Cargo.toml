@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+async-trait.workspace = true
 rustpal-auth.workspace = true
 rustpal-core.workspace = true
 rustpal-entity.workspace = true
@@ -14,14 +15,13 @@ rustpal-media.workspace = true
 rustpal-system.workspace = true
 rustpal-views.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
-async-trait.workspace = true
 object_store.workspace = true
 rustpal-db.workspace = true
-serde_json.workspace = true
 tokio.workspace = true
 
 [lints]

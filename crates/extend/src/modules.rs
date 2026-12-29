@@ -5,7 +5,7 @@ use rustpal_core::{FieldType, PluginRegistry};
 use rustpal_layout::BlockType;
 use rustpal_system::{ScheduledTask, StatusCheck, StatusChecks};
 
-use crate::{AdminLink, Module, SiteDefinition, link::ShownLink};
+use crate::{AdminLink, Method, Module, Route, SiteDefinition, link::ShownLink, normalize_path};
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
@@ -13,6 +13,10 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 pub enum Error {
     #[error("module `{0}` is added twice")]
     DuplicateModule(String),
+    #[error("two pages have the same path: {0} {1}")]
+    DuplicateRoute(Method, String),
+    #[error("`{0}` cannot be the path of a page")]
+    InvalidRoute(String),
     /// Two modules define the same permission.
     #[error(transparent)]
     Permission(#[from] rustpal_auth::Error),
@@ -94,6 +98,24 @@ impl Modules {
                 url: link.url,
             })
             .collect()
+    }
+
+    /// The pages of every module. Fails when a path cannot be used, or when two
+    /// pages have the same method and path.
+    pub fn routes(&self) -> Result<Vec<Route>> {
+        let routes: Vec<Route> = self.0.iter().flat_map(|module| module.routes()).collect();
+        let mut seen: Vec<(Method, String)> = vec![];
+        for route in &routes {
+            if !route.is_valid() {
+                return Err(Error::InvalidRoute(route.path.clone()));
+            }
+            let key = (route.method, normalize_path(&route.path));
+            if seen.contains(&key) {
+                return Err(Error::DuplicateRoute(route.method, route.path.clone()));
+            }
+            seen.push(key);
+        }
+        Ok(routes)
     }
 
     pub fn status_checks(&self) -> StatusChecks {

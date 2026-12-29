@@ -25,6 +25,7 @@ pub(crate) struct Visitor {
     pub user: Option<User>,
     pub account: Account,
     pub permissions: AccountPermissions,
+    pub db: sqlx::PgPool,
     pub assets: Arc<Assets>,
     /// Where the links in the administration bar come from.
     pub modules: Arc<Modules>,
@@ -63,13 +64,18 @@ impl Visitor {
 
     /// Shows a page that can be cached.
     pub fn show(&self, page: &impl Renderable) -> Result<Response> {
-        let mut response = self.page(page.component(), page.props()?);
-        let mut cache = page.cache_metadata().with_tag(Site::CACHE_TAG);
+        Ok(self.show_cached(page.component(), page.props()?, page.cache_metadata()))
+    }
+
+    /// Like `show`, for a page that is not a `Renderable`.
+    pub fn show_cached(&self, component: &str, props: Value, cache: CacheMetadata) -> Response {
+        let mut response = self.page(component, props);
+        let mut cache = cache.with_tag(Site::CACHE_TAG);
         if let Some(blocks) = &self.blocks {
             cache = cache.merge(blocks.1.clone());
         }
         response.extensions_mut().insert(cache);
-        Ok(response)
+        response
     }
 
     pub fn respond(

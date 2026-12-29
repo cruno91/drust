@@ -1,6 +1,6 @@
 # Plan: modules add their own pages
 
-Status: **waiting for approval**. No code is written yet.
+Status: **approved** by the owner, with `router()` returning `Result<Router>`. Extra rules: a `Redirect` must be a same-site path (no `//host`, no scheme), and POST routes go through `guard`'s cross-site check.
 
 ## The idea
 

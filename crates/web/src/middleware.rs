@@ -173,6 +173,7 @@ pub(crate) async fn identify(
         content_type: None,
         user,
         account,
+        db: app.db.clone(),
         assets: app.assets.clone(),
         modules: app.modules.clone(),
         url: request.uri().to_string(),
