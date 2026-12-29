@@ -411,17 +411,47 @@ impl Content {
             .await
     }
 
-    /// Like `save_as`, for bringing back an earlier version of the same node:
-    /// the references in `kept` count as already there.
+    /// Brings back the title and fields of an earlier version of `node`, as a
+    /// new version. `node` is the version being edited. The revision is loaded
+    /// here and must belong to that node, so a caller cannot restore the
+    /// content of another one: that is `NotFound`, as for a missing revision.
+    /// References in the earlier version count as already there. Moderated
+    /// content starts again from the first state of its workflow.
     pub async fn restore_as(
         &self,
         node: Node,
+        revision_id: i64,
         account: &Account,
         permissions: &AccountPermissions,
-        kept: &Fields,
     ) -> Result<EntityId> {
-        self.save_as_keeping(node, account, permissions, "", Some(kept))
+        if !node
+            .access(Operation::Restore, account, permissions)
+            .is_allowed()
+        {
+            return Err(Error::Denied);
+        }
+        let (node, kept) = self.restored(node, revision_id).await?;
+        self.save_as_keeping(node, account, permissions, "", Some(&kept))
             .await
+    }
+
+    /// `node` with the title and fields of one of its earlier versions, as
+    /// restoring would save it, and the raw fields of that version, which
+    /// count as kept. Moderated content starts from its first state again.
+    /// The revision must be one of this node: otherwise `NotFound`.
+    pub async fn restored(&self, mut node: Node, revision_id: i64) -> Result<(Node, Fields)> {
+        let revision = self
+            .revision(&node, revision_id)
+            .await?
+            .ok_or(Error::NotFound)?;
+        let content_type = self.content_type(&node.content_type).await?;
+        if let Some(workflow) = self.workflow_of(&content_type).await? {
+            node.state = workflow.initial_state();
+        }
+        node.title = revision.node.title;
+        node.fields = revision.node.fields.clone();
+        self.fit(&content_type, &mut node.fields).await?;
+        Ok((node, revision.node.fields))
     }
 
     async fn save_as_keeping(

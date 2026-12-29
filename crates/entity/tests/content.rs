@@ -366,3 +366,86 @@ async fn media_fields_choose_among_the_image_styles(db: PgPool) {
     };
     assert!(errors.contains_key("fields.2.image_style"));
 }
+
+async fn editor(
+    db: &PgPool,
+    name: &str,
+    granted: &[&'static str],
+) -> (Account, AccountPermissions) {
+    let user = User::create(db, name, "correct horse", &[]).await.unwrap();
+    let mut defined = PermissionRegistry::default();
+    for permission in permissions(&[article()], &[]) {
+        defined.register(permission).unwrap();
+    }
+    let mut roles = Roles::default();
+    let id = RoleId::new("tester").unwrap();
+    roles.add(Role::new(id.clone(), "Tester")).unwrap();
+    for permission in granted {
+        roles
+            .grant(&id, &PermissionId::new(permission), &defined)
+            .unwrap();
+    }
+    let account = Account::user(user, [id]);
+    let permissions = roles.permissions_for(&account);
+    (account, permissions)
+}
+
+const RESTORING: [&str; 4] = [
+    "access content",
+    "edit any article content",
+    "view all revisions",
+    "revert all revisions",
+];
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_version_of_another_node_cannot_be_restored(db: PgPool) {
+    let content = content(&db).await;
+    let (account, permissions) = editor(&db, "ada", &RESTORING).await;
+    let mut mine = draft("Mine");
+    mine.alias = Some("/mine".into());
+    let mine = content.save(mine, None).await.unwrap();
+    let mut other = draft("Other");
+    other
+        .fields
+        .insert("body".into(), vec![FieldValue::Text("Private".into())]);
+    other.alias = Some("/other".into());
+    let other = content.save(other, None).await.unwrap();
+    let foreign = content
+        .history(&content.load(other).await.unwrap().unwrap())
+        .await
+        .unwrap()[0]
+        .id;
+
+    let node = content.load(mine).await.unwrap().unwrap();
+    let result = content
+        .restore_as(node, foreign, &account, &permissions)
+        .await;
+    assert!(matches!(result, Err(Error::NotFound)), "{result:?}");
+    let node = content.load(mine).await.unwrap().unwrap();
+    assert_eq!(node.title, "Mine");
+    assert_eq!(node.fields["body"], vec![FieldValue::Text("Hello".into())]);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn an_earlier_version_of_the_same_node_is_restored(db: PgPool) {
+    let content = content(&db).await;
+    let (account, permissions) = editor(&db, "ada", &RESTORING).await;
+    let id = content.save(draft("First"), None).await.unwrap();
+    let mut node = content.load(id).await.unwrap().unwrap();
+    let first = node.revision.unwrap();
+    node.title = "Second".into();
+    content.save(node, None).await.unwrap();
+
+    let node = content.load(id).await.unwrap().unwrap();
+    content
+        .restore_as(node.clone(), first, &account, &permissions)
+        .await
+        .unwrap();
+    assert_eq!(content.load(id).await.unwrap().unwrap().title, "First");
+
+    // Without the permission to restore, nothing happens.
+    let (account, editing) = editor(&db, "bob", &RESTORING[..2]).await;
+    let node = content.load(id).await.unwrap().unwrap();
+    let result = content.restore_as(node, first, &account, &editing).await;
+    assert!(matches!(result, Err(Error::Denied)), "{result:?}");
+}
