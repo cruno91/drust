@@ -559,3 +559,27 @@ async fn a_removed_field_added_again_with_another_type_starts_empty(db: PgPool) 
         .unwrap();
     assert!(content.profile_answers().await.unwrap().is_empty());
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn answers_left_by_an_earlier_removal_do_not_come_back_under_a_new_field(db: PgPool) {
+    let content = Content::new(db.clone()).unwrap();
+    let original = content.account_settings().await.unwrap();
+    let ann = rustpal_auth::User::create(&db, "ann", "correct horse", &[])
+        .await
+        .unwrap();
+    // As an older version left it: an answer that no field has.
+    let orphan = serde_json::json!({ "bio": [{ "type": "text", "value": "Hello" }] });
+    rustpal_auth::User::set_fields(&db, ann, &orphan)
+        .await
+        .unwrap();
+    let changed = AccountSettings {
+        fields: vec![field("bio", "integer", false)],
+        ..original.clone()
+    };
+    content
+        .save_account_settings(&original, &changed, &[])
+        .await
+        .unwrap();
+    let (_, stored) = rustpal_auth::User::profile(&db, ann).await.unwrap();
+    assert_eq!(stored, serde_json::json!({}));
+}

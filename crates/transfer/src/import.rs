@@ -583,6 +583,8 @@ async fn apply(
         let old = content.account_settings().await?;
         forgotten = rustpal_entity::removed_fields(&old, accounts);
         let answers = rustpal_entity::answers_to(db, &forgotten).await?;
+        // Answers that an older removal left behind, under an ID that is new.
+        forgotten.extend(rustpal_entity::added_fields(&old, accounts));
         for field in old
             .fields
             .iter()

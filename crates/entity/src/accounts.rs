@@ -193,7 +193,10 @@ impl Content {
                 ));
             }
         }
-        delete_answers(&mut tx, &gone).await?;
+        // Answers left by a field that was removed before answers were deleted
+        // with it must not come back under a new field with the same ID.
+        let fresh = added_fields(original, changed);
+        delete_answers(&mut tx, &[gone, fresh].concat()).await?;
         invalidate(&mut tx, &[AccountSettings::CACHE_TAG.to_owned()]).await?;
         tx.commit().await?;
         Ok(())
@@ -282,6 +285,11 @@ pub fn removed_fields(before: &AccountSettings, changed: &AccountSettings) -> Ve
         .filter(|field| !changed.fields.iter().any(|other| other.name == field.name))
         .map(|field| field.name.clone())
         .collect()
+}
+
+/// The IDs of the fields that `changed` has and `before` did not.
+pub fn added_fields(before: &AccountSettings, changed: &AccountSettings) -> Vec<String> {
+    removed_fields(changed, before)
 }
 
 /// How many people have answered each of the fields, leaving out those that

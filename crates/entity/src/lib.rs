@@ -18,7 +18,8 @@ pub use access::{
     ACCESS_CONTENT, ADMINISTER_CONTENT_TYPES, Operation, can_write_content, permissions,
 };
 pub use accounts::{
-    AccountSettings, PROFILE_FIELD_TYPES, Registration, answers_to, delete_answers, removed_fields,
+    AccountSettings, PROFILE_FIELD_TYPES, Registration, added_fields, answers_to, delete_answers,
+    removed_fields,
 };
 pub use config::IMAGE_STYLE_PREFIX;
 pub use content::{Content, LANGCODE, NodePresave, Revision};
