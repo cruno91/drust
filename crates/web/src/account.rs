@@ -7,7 +7,8 @@ use axum::{
     response::{IntoResponse, Redirect, Response},
 };
 use rustpal_auth::{
-    ApiToken, EmailChange as AuthEmailChange, Error as AuthError, TOKEN_DAYS, User, UserId,
+    ApiToken, CANCEL_OWN_ACCOUNT, EmailChange as AuthEmailChange, Error as AuthError, TOKEN_DAYS,
+    User, UserId,
 };
 use rustpal_entity::{Fields, referenced_ids};
 use serde::Deserialize;
@@ -82,6 +83,7 @@ async fn props(app: &App, visitor: &Visitor) -> Result<Value> {
         "tokens": tokens,
         "days": TOKEN_DAYS,
         "email": email,
+        "canClose": visitor.permissions.has(&CANCEL_OWN_ACCOUNT),
         "profile": { "fields": form_fields, "values": fields, "content": linked },
     }))
 }
@@ -260,4 +262,40 @@ pub(crate) async fn delete_token(
 ) -> Result<Redirect> {
     ApiToken::delete(&app.db, user_id(&visitor)?, id).await?;
     Ok(Redirect::to("/user/account"))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct CloseAccount {
+    password: String,
+}
+
+/// People close their own account only if a role allows it. What they wrote
+/// stays, with no owner: deleting content is for administrators.
+pub(crate) async fn close(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(form): Json<CloseAccount>,
+) -> Result<Response> {
+    visitor.require(&CANCEL_OWN_ACCOUNT)?;
+    let id = user_id(&visitor)?;
+    let address = client_address(&app, &headers, peer);
+    let closed = match User::limit(&app.db, &format!("close:{}", id.0), address).await {
+        Ok(()) => User::close(&app.db, id, &form.password).await,
+        Err(error) => Err(error),
+    };
+    let (field, error) = match closed {
+        Ok(()) => {
+            tracing::info!(target: "audit", affected = id.0, "account closed by its owner");
+            return Ok(Redirect::to("/").into_response());
+        }
+        Err(error @ AuthError::WrongPassword) => ("password", error),
+        Err(error @ (AuthError::TooManyAttempts | AuthError::LastAdministrator)) => {
+            ("password", error)
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let errors = BTreeMap::from([(field.to_owned(), error.to_string())]);
+    Ok(visitor.invalid("Account", props(&app, &visitor).await?, &errors))
 }

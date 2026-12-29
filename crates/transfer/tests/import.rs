@@ -1053,3 +1053,20 @@ async fn a_view_cannot_be_imported_at_the_path_of_a_page_of_a_module(db: PgPool)
     .unwrap();
     assert!(!saved);
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn importing_cannot_change_the_type_of_a_saved_profile_field(db: PgPool) {
+    let site = Site::new(db).await;
+    let mut items = site.items().await;
+    let with = |field_type: &str| {
+        json!({ "registration": "visitors", "fields": [
+            { "name": "age", "label": "Age", "field_type": field_type },
+        ] })
+    };
+    items.insert("accounts".into(), with("text"));
+    site.import(&items).await;
+    items.insert("accounts".into(), with("integer"));
+    let report = site.check(&items).await;
+    assert_eq!(report.problems.len(), 1, "{:?}", report.problems);
+    assert!(report.problems[0].starts_with("accounts:"));
+}

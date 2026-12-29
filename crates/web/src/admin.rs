@@ -7,11 +7,12 @@ use axum::{
 };
 use rustpal_auth::{
     ADMINISTER_PERMISSIONS, ADMINISTER_USERS, Error as AuthError, Grants, PermissionId,
-    PermissionRegistry, Role, RoleId, Roles, User, UserId,
+    PermissionRegistry, Role, RoleId, Roles, User, UserId, VIEW_PROFILES,
 };
+use rustpal_core::FieldValue;
 use rustpal_entity::{
-    ADMINISTER_CONTENT_TYPES, AccountSettings, ContentType, Error as EntityError, Node, Operation,
-    PROFILE_FIELD_TYPES, State as ContentState,
+    ADMINISTER_CONTENT_TYPES, AccountSettings, ContentType, Error as EntityError, Fields, Node,
+    Operation, PROFILE_FIELD_TYPES, State as ContentState, referenced_ids,
 };
 use rustpal_extend::SiteDefinition;
 use serde::Deserialize;
@@ -323,9 +324,27 @@ pub(crate) async fn delete_role(
     Ok(Redirect::to("/admin/permissions"))
 }
 
-async fn people_props(app: &App, visitor: &Visitor) -> Result<Value> {
-    let users: Vec<_> = User::list(&app.db)
-        .await?
+const PEOPLE_PER_PAGE: i64 = 50;
+
+#[derive(Deserialize, Default)]
+pub(crate) struct PeopleQuery {
+    /// Part of a name or an email address.
+    #[serde(default)]
+    q: String,
+    #[serde(default)]
+    page: Option<i64>,
+}
+
+async fn people_props(app: &App, visitor: &Visitor, query: &PeopleQuery) -> Result<Value> {
+    let page = query.page.unwrap_or(1).max(1);
+    let (found, total) = User::find(
+        &app.db,
+        &query.q,
+        (page - 1).saturating_mul(PEOPLE_PER_PAGE),
+        PEOPLE_PER_PAGE,
+    )
+    .await?;
+    let users: Vec<_> = found
         .into_iter()
         .map(|user| {
             json!({
@@ -342,6 +361,10 @@ async fn people_props(app: &App, visitor: &Visitor) -> Result<Value> {
         .collect();
     Ok(json!({
         "users": users,
+        "total": total,
+        "page": page,
+        "pages": (total + PEOPLE_PER_PAGE - 1) / PEOPLE_PER_PAGE,
+        "search": query.q,
         "roles": role_props(app).await?,
         "canAssignRoles": visitor.permissions.has(&ADMINISTER_PERMISSIONS),
     }))
@@ -350,9 +373,134 @@ async fn people_props(app: &App, visitor: &Visitor) -> Result<Value> {
 pub(crate) async fn people(
     State(app): State<App>,
     Extension(visitor): Extension<Visitor>,
+    Query(query): Query<PeopleQuery>,
 ) -> Result<Response> {
     visitor.require(&ADMINISTER_USERS)?;
-    Ok(visitor.page("AdminPeople", people_props(&app, &visitor).await?))
+    Ok(visitor.page("AdminPeople", people_props(&app, &visitor, &query).await?))
+}
+
+/// What one person's page shows: their profile fields, read only, for those
+/// who may see them, and what deleting the account would do.
+async fn person_props(app: &App, visitor: &Visitor, id: UserId) -> Result<Value> {
+    let user = User::summary(&app.db, id).await?.ok_or(Error::NotFound)?;
+    let mut props = json!({
+        "id": user.id.0,
+        "name": user.name,
+        "email": user.email,
+        "isSelf": visitor.account.id() == Some(user.id),
+        "owned": app.content.owned_content(id).await?,
+        "profile": null,
+    });
+    if visitor.permissions.has(&VIEW_PROFILES) {
+        let settings = app.content.account_settings().await?;
+        let (_, stored) = User::profile(&app.db, id).await?;
+        let values: Fields = serde_json::from_value(stored).unwrap_or_default();
+        let wanted: Vec<_> = referenced_ids(&values).iter().map(|id| id.0).collect();
+        let titles = app.content.load_many(&wanted).await?;
+        let shown = |value: &FieldValue| match value {
+            FieldValue::Text(text) | FieldValue::Date(text) | FieldValue::DateTime(text) => {
+                text.clone()
+            }
+            FieldValue::Html(html) => html.as_str().to_owned(),
+            FieldValue::Int(number) => number.to_string(),
+            FieldValue::Float(number) => number.to_string(),
+            FieldValue::Bool(true) => "Yes".into(),
+            FieldValue::Bool(false) => "No".into(),
+            FieldValue::Link(link) if link.title.is_empty() => link.url.clone(),
+            FieldValue::Link(link) => format!("{} ({})", link.title, link.url),
+            // Content that the administrator cannot view is not named.
+            FieldValue::Ref(reference) => titles
+                .iter()
+                .find(|node| node.id == Some(*reference) && can_view(visitor, node))
+                .map_or_else(
+                    || "Content you cannot view".to_owned(),
+                    |node| node.title.clone(),
+                ),
+        };
+        let fields: Vec<_> = settings
+            .fields
+            .iter()
+            .map(|field| {
+                let values: Vec<_> = values
+                    .get(&field.name)
+                    .into_iter()
+                    .flatten()
+                    .map(&shown)
+                    .collect();
+                json!({ "name": field.name, "label": field.label, "values": values })
+            })
+            .collect();
+        props["profile"] = json!({ "fields": fields });
+    }
+    Ok(props)
+}
+
+pub(crate) async fn person(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+    Path(id): Path<i64>,
+) -> Result<Response> {
+    visitor.require(&ADMINISTER_USERS)?;
+    Ok(visitor.page(
+        "AdminPerson",
+        person_props(&app, &visitor, UserId(id)).await?,
+    ))
+}
+
+/// What happens to what a person owns when their account is deleted. There is
+/// no default: the administrator chooses every time.
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ContentFate {
+    /// It stays, with no owner.
+    Keep,
+    /// The content goes with the account.
+    Delete,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct DeleteUser {
+    content: ContentFate,
+}
+
+pub(crate) async fn delete_user(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+    Path(id): Path<i64>,
+    Json(form): Json<DeleteUser>,
+) -> Result<Response> {
+    visitor.require(&ADMINISTER_USERS)?;
+    let id = UserId(id);
+    if visitor.account.id() == Some(id) {
+        // People close their own account on their account page, with a password.
+        return Err(Error::Denied);
+    }
+    User::summary(&app.db, id).await?.ok_or(Error::NotFound)?;
+    let mut tx = app.db.begin().await?;
+    if form.content == ContentFate::Delete {
+        app.content.delete_owned_content(&mut tx, id).await?;
+    }
+    match User::delete(&mut tx, id).await {
+        Ok(()) => {}
+        Err(error @ AuthError::LastAdministrator) => {
+            let errors = BTreeMap::from([("delete".to_owned(), error.to_string())]);
+            return Ok(visitor.invalid(
+                "AdminPerson",
+                person_props(&app, &visitor, id).await?,
+                &errors,
+            ));
+        }
+        Err(error) => return Err(error.into()),
+    }
+    tx.commit().await?;
+    // The ID, not the name: the log outlives the account.
+    let content = if form.content == ContentFate::Delete {
+        "deleted"
+    } else {
+        "kept"
+    };
+    tracing::info!(target: "audit", user = actor(&visitor), affected = id.0, content, "user deleted");
+    Ok(Redirect::to("/admin/people").into_response())
 }
 
 #[derive(Deserialize)]
@@ -390,7 +538,11 @@ pub(crate) async fn create_user(
         Err(error) => return Err(error.into()),
     };
     let errors = BTreeMap::from([(field.to_owned(), error.to_string())]);
-    Ok(visitor.invalid("AdminPeople", people_props(&app, &visitor).await?, &errors))
+    Ok(visitor.invalid(
+        "AdminPeople",
+        people_props(&app, &visitor, &PeopleQuery::default()).await?,
+        &errors,
+    ))
 }
 
 #[derive(Deserialize)]
@@ -431,7 +583,7 @@ pub(crate) async fn update_user(
                 let errors = BTreeMap::from([("email".to_owned(), error.to_string())]);
                 return Ok(visitor.invalid(
                     "AdminPeople",
-                    people_props(&app, &visitor).await?,
+                    people_props(&app, &visitor, &PeopleQuery::default()).await?,
                     &errors,
                 ));
             }

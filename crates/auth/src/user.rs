@@ -8,8 +8,8 @@ use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool};
 
 use crate::{
-    Account, AccountLink, Error, Purpose, Result, RoleId, UserId, account_link::Verified,
-    login_limit,
+    ADMINISTER_PERMISSIONS, Account, AccountLink, Error, Purpose, Result, RoleId, Roles, UserId,
+    account_link::Verified, login_limit,
 };
 
 const MIN_PASSWORD_LENGTH: usize = 8;
@@ -181,15 +181,47 @@ impl User {
 
     /// All users by name.
     pub async fn list(db: &PgPool) -> Result<Vec<UserSummary>> {
+        Ok(Self::find(db, "", 0, i64::MAX).await?.0)
+    }
+
+    /// One page of the users by name, and how many there are in all. `search`
+    /// matches part of a name or an email address, whatever its case.
+    pub async fn find(
+        db: &PgPool,
+        search: &str,
+        offset: i64,
+        limit: i64,
+    ) -> Result<(Vec<UserSummary>, i64)> {
+        // `%` and `_` in what people type are plain characters.
+        let pattern = format!(
+            "%{}%",
+            search
+                .trim()
+                .replace('\\', "\\\\")
+                .replace('%', "\\%")
+                .replace('_', "\\_")
+        );
+        let total = sqlx::query_scalar!(
+            r#"SELECT count(*) AS "count!" FROM users
+            WHERE name ILIKE $1 OR email ILIKE $1"#,
+            pattern
+        )
+        .fetch_one(db)
+        .await?;
         let rows = sqlx::query!(
             r#"SELECT id, name, email, active, coalesce(signup = 'pending', false) AS "awaiting_approval!",
                 coalesce(signup = 'unverified', false) AS "unverified!",
                 ARRAY(SELECT role_id FROM user_roles WHERE user_id = users.id) AS "roles!"
-            FROM users ORDER BY lower(name)"#
+            FROM users WHERE name ILIKE $1 OR email ILIKE $1
+            ORDER BY lower(name), id OFFSET $2 LIMIT $3"#,
+            pattern,
+            offset,
+            limit
         )
         .fetch_all(db)
         .await?;
-        rows.into_iter()
+        let users = rows
+            .into_iter()
             .map(|row| {
                 Ok(UserSummary {
                     id: UserId(row.id),
@@ -205,7 +237,112 @@ impl User {
                         .collect::<Result<_>>()?,
                 })
             })
-            .collect()
+            .collect::<Result<_>>()?;
+        Ok((users, total))
+    }
+
+    /// One user as administrators see them, or `None` if there is no such one.
+    pub async fn summary(db: &PgPool, id: UserId) -> Result<Option<UserSummary>> {
+        let row = sqlx::query!(
+            r#"SELECT name, email, active, coalesce(signup = 'pending', false) AS "awaiting_approval!",
+                coalesce(signup = 'unverified', false) AS "unverified!",
+                ARRAY(SELECT role_id FROM user_roles WHERE user_id = users.id) AS "roles!"
+            FROM users WHERE id = $1"#,
+            id.0
+        )
+        .fetch_optional(db)
+        .await?;
+        row.map(|row| {
+            Ok(UserSummary {
+                id,
+                name: row.name,
+                email: row.email,
+                active: row.active,
+                awaiting_approval: row.awaiting_approval,
+                unverified: row.unverified,
+                roles: row
+                    .roles
+                    .into_iter()
+                    .map(RoleId::new)
+                    .collect::<Result<_>>()?,
+            })
+        })
+        .transpose()
+    }
+
+    /// Lets people close their own account, once they prove with their
+    /// password that it is them. What they own stays, without an owner.
+    pub async fn close(db: &PgPool, id: UserId, password: &str) -> Result<()> {
+        let hash = sqlx::query_scalar!("SELECT password_hash FROM users WHERE id = $1", id.0)
+            .fetch_one(db)
+            .await?;
+        if !verify_password(password.to_owned(), hash).await? {
+            return Err(Error::WrongPassword);
+        }
+        let mut tx = db.begin().await?;
+        Self::delete(&mut tx, id).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Deletes the account. Its sessions, tokens, pending links and roles go
+    /// with it, and so do emails that are still waiting to be sent to its
+    /// address. Content it owns stays, with no owner, so whoever wants it gone
+    /// has to delete it first. Needs the connection of a transaction, so that
+    /// it can be part of a larger change.
+    pub async fn delete(db: &mut PgConnection, id: UserId) -> Result<()> {
+        // Two administrators deleting each other at once must not leave none.
+        sqlx::query!("LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE")
+            .execute(&mut *db)
+            .await?;
+        let roles = Roles::load(&mut *db).await?;
+        let admin_roles: Vec<String> = roles
+            .iter()
+            .filter(|role| role.grants().contains(&ADMINISTER_PERMISSIONS))
+            .map(|role| role.id().as_str().to_owned())
+            .collect();
+        // If everybody can administer, there is nothing to lock out.
+        if !roles
+            .get(&RoleId::authenticated())
+            .is_some_and(|role| role.grants().contains(&ADMINISTER_PERMISSIONS))
+        {
+            let others = sqlx::query_scalar!(
+                r#"SELECT count(DISTINCT users.id) AS "count!" FROM users
+                JOIN user_roles ON user_roles.user_id = users.id
+                WHERE users.active AND users.id <> $1 AND role_id = ANY($2)"#,
+                id.0,
+                &admin_roles
+            )
+            .fetch_one(&mut *db)
+            .await?;
+            let is_admin = sqlx::query_scalar!(
+                r#"SELECT EXISTS (SELECT FROM user_roles WHERE user_id = $1 AND role_id = ANY($2))
+                AS "is_admin!""#,
+                id.0,
+                &admin_roles
+            )
+            .fetch_one(&mut *db)
+            .await?;
+            if is_admin && others == 0 {
+                return Err(Error::LastAdministrator);
+            }
+        }
+        let email = sqlx::query_scalar!("SELECT email FROM users WHERE id = $1", id.0)
+            .fetch_optional(&mut *db)
+            .await?
+            .flatten();
+        if let Some(email) = email {
+            sqlx::query!(
+                "DELETE FROM jobs WHERE kind = 'send_email' AND lower(payload->>'to') = lower($1)",
+                email
+            )
+            .execute(&mut *db)
+            .await?;
+        }
+        sqlx::query!("DELETE FROM users WHERE id = $1", id.0)
+            .execute(&mut *db)
+            .await?;
+        Ok(())
     }
 
     /// Checks that a password is long enough.

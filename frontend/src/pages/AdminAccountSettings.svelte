@@ -2,22 +2,12 @@
   import Title from '../lib/Title.svelte';
   import { Link, router } from '@inertiajs/svelte';
   import { untrack } from 'svelte';
-  import Field from '../lib/Field.svelte';
-  import type { Errors, ListOption } from '../lib/types';
+  import FieldEditor, { blankField, editable, toDefinitions } from '../lib/FieldEditor.svelte';
+  import type { Errors, FieldDefinition } from '../lib/types';
 
-  interface ProfileField {
-    name: string;
-    label: string;
-    field_type: string;
-    required: boolean;
-    multiple: boolean;
-    vocabulary: string | null;
-    options: ListOption[];
-    content_types: string[];
-  }
   interface Settings {
     registration: 'admins_only' | 'visitors' | 'visitors_with_approval';
-    fields: ProfileField[];
+    fields: FieldDefinition[];
   }
   interface Props {
     settings: Settings;
@@ -32,16 +22,10 @@
   // someone else has changed it since.
   const original = untrack(() => $state.snapshot(settings));
   let form = $state(
-    untrack(() => {
-      const copy = $state.snapshot(settings);
-      // Settings that a field type does not use are not saved, so they are missing.
-      copy.fields = copy.fields.map((field) => ({
-        ...field,
-        options: field.options ?? [],
-        content_types: field.content_types ?? [],
-      }));
-      return copy;
-    }),
+    untrack(() => ({
+      registration: settings.registration,
+      fields: editable(settings.fields),
+    })),
   );
 
   const modes = [
@@ -51,16 +35,7 @@
   ] as const;
 
   function addField() {
-    form.fields.push({
-      name: '',
-      label: '',
-      field_type: 'text',
-      required: false,
-      multiple: false,
-      vocabulary: null,
-      options: [],
-      content_types: [],
-    });
+    form.fields.push(blankField());
   }
 
   function save(event: SubmitEvent) {
@@ -68,14 +43,7 @@
     const changed = $state.snapshot(form);
     router.post('/admin/people/settings', {
       original,
-      changed: {
-        ...changed,
-        fields: changed.fields.map(({ options, content_types, ...field }) => ({
-          ...field,
-          ...(field.field_type === 'list' ? { options } : {}),
-          ...(field.field_type === 'content' ? { content_types } : {}),
-        })),
-      },
+      changed: { ...changed, fields: toDefinitions(changed.fields) },
     } as any);
   }
 </script>
@@ -98,83 +66,14 @@
 
   <h2>Profile fields</h2>
   <p class="muted">What people can say about themselves on their account page.</p>
-  {#each form.fields as field, index (field)}
-    <fieldset class="card">
-      <legend>Field {index + 1}</legend>
-      <Field label="Label" error={errors[`fields.${index}.label`]}>
-        <input type="text" bind:value={field.label} />
-      </Field>
-      <Field label="Field ID" error={errors[`fields.${index}.name`]}>
-        <input type="text" placeholder="about_me" bind:value={field.name} />
-      </Field>
-      <Field label="Type" error={errors[`fields.${index}.field_type`]}>
-        <select bind:value={field.field_type}>
-          {#each fieldTypes as option (option.id)}
-            <option value={option.id}>{option.label}</option>
-          {/each}
-        </select>
-      </Field>
-      {#if field.field_type === 'list'}
-        <fieldset class="field">
-          <legend>Options</legend>
-          {#each field.options as option, optionIndex}
-            <div class="row">
-              <input
-                type="text"
-                aria-label={`Option ${optionIndex + 1} label`}
-                placeholder="Label"
-                bind:value={option.label}
-              />
-              <input
-                type="text"
-                aria-label={`Option ${optionIndex + 1} key`}
-                placeholder="key"
-                bind:value={option.key}
-              />
-              <button type="button" class="plain" onclick={() => field.options.splice(optionIndex, 1)}>
-                Remove
-              </button>
-            </div>
-          {/each}
-          <button
-            type="button"
-            class="secondary"
-            onclick={() => field.options.push({ key: '', label: '' })}
-          >
-            Add option
-          </button>
-          <span class="muted">Keys use lowercase letters, digits and underscores.</span>
-          {#if errors[`fields.${index}.options`]}
-            <span class="error" role="alert">{errors[`fields.${index}.options`]}</span>
-          {/if}
-        </fieldset>
-      {/if}
-      {#if field.field_type === 'content'}
-        <fieldset class="field">
-          <legend>Content types to choose from</legend>
-          {#each contentTypes as option (option.id)}
-            <label class="check">
-              <input type="checkbox" value={option.id} bind:group={field.content_types} />
-              {option.label}
-            </label>
-          {/each}
-          <span class="muted">Choose none to allow any content.</span>
-          {#if errors[`fields.${index}.content_types`]}
-            <span class="error" role="alert">{errors[`fields.${index}.content_types`]}</span>
-          {/if}
-        </fieldset>
-      {/if}
-      <div class="row">
-        <label class="check"><input type="checkbox" bind:checked={field.required} /> Required</label>
-        <label class="check">
-          <input type="checkbox" bind:checked={field.multiple} /> Several values
-        </label>
-        <button type="button" class="plain" onclick={() => form.fields.splice(index, 1)}>
-          Remove
-        </button>
-      </div>
-    </fieldset>
-  {/each}
+  <FieldEditor
+    bind:fields={form.fields}
+    {fieldTypes}
+    {contentTypes}
+    savedCount={original.fields.length}
+    removalWarning="People will lose what they entered in the fields you removed."
+    {errors}
+  />
   <div class="row">
     <button type="button" class="secondary" onclick={addField}>Add field</button>
     <button>Save</button>

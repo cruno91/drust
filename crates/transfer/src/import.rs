@@ -565,7 +565,16 @@ async fn apply(
         add_errors("site".into(), site.errors(&known));
     }
     if let Some(accounts) = &accounts {
-        add_errors("accounts".into(), accounts.errors(content, &types));
+        let errors = accounts.errors(content, &types);
+        let valid = errors.is_empty();
+        add_errors("accounts".into(), errors);
+        // People's saved values depend on the type of each profile field.
+        if valid
+            && let Err(EntityError::Invalid(errors)) =
+                content.account_settings().await?.check_change(accounts)
+        {
+            add_errors("accounts".into(), errors);
+        }
     }
     let roles = read_roles(&items, &permissions, problems)?;
     if !report.problems.is_empty() {

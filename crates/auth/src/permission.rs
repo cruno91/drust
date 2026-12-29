@@ -43,17 +43,22 @@ pub struct Permission {
 pub const ADMINISTER_PERMISSIONS: PermissionId = PermissionId::new("administer permissions");
 pub const ADMINISTER_USERS: PermissionId = PermissionId::new("administer users");
 
+pub const CANCEL_OWN_ACCOUNT: PermissionId = PermissionId::new("cancel own account");
+pub const VIEW_PROFILES: PermissionId = PermissionId::new("view people's profiles");
+
 /// Permissions for managing people and what they may do.
 pub fn permissions() -> Vec<Permission> {
     [
-        (ADMINISTER_PERMISSIONS, "Manage roles and permissions"),
-        (ADMINISTER_USERS, "Manage users"),
+        (ADMINISTER_PERMISSIONS, "Manage roles and permissions", true),
+        (ADMINISTER_USERS, "Manage users", true),
+        (CANCEL_OWN_ACCOUNT, "Close your own account", false),
+        (VIEW_PROFILES, "View the profile fields of people", true),
     ]
-    .map(|(id, title)| Permission {
+    .map(|(id, title, restricted)| Permission {
         id,
         title: title.into(),
         provider: "user".into(),
-        restricted: true,
+        restricted,
     })
     .into()
 }
