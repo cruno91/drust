@@ -90,6 +90,10 @@ impl Site {
     }
 
     async fn check(&self, items: &Items) -> Report {
+        self.check_with_key(items, true).await
+    }
+
+    async fn check_with_key(&self, items: &Items, secret_key_set: bool) -> Report {
         let result = import(
             &self.db,
             &self.content,
@@ -97,6 +101,7 @@ impl Site {
             &self.modules,
             items,
             None,
+            secret_key_set,
         )
         .await
         .unwrap();
@@ -114,6 +119,7 @@ impl Site {
             &self.modules,
             items,
             confirmed,
+            true,
         )
         .await
         .unwrap();
@@ -225,6 +231,7 @@ async fn nothing_is_saved_if_anything_is_wrong(db: PgPool) {
         &site.modules,
         &items,
         Some(&report),
+        true,
     )
     .await
     .unwrap();
@@ -282,6 +289,7 @@ async fn only_what_was_confirmed_is_saved(db: PgPool) {
         &site.modules,
         &items,
         Some(&confirmed),
+        true,
     )
     .await
     .unwrap();
@@ -338,6 +346,40 @@ async fn account_settings_are_moved_and_checked(db: PgPool) {
 }
 
 #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn roles_that_need_two_factor_are_moved_and_must_exist(db: PgPool) {
+    let site = Site::new(db).await;
+    let mut items = site.items().await;
+    items.insert(
+        "accounts".into(),
+        json!({ "registration": "admins_only", "two_factor_roles": ["authenticated"], "fields": [] }),
+    );
+    site.import(&items).await;
+    let settings = site.content.account_settings().await.unwrap();
+    assert_eq!(settings.two_factor_roles, ["authenticated"]);
+
+    // A site without SECRET_KEY cannot take on a rule that nobody could follow,
+    // but one that has it already keeps it.
+    let report = site.check_with_key(&items, false).await;
+    assert!(report.problems.is_empty(), "{:?}", report.problems);
+    items.insert(
+        "accounts".into(),
+        json!({ "registration": "admins_only", "two_factor_roles": ["authenticated", "administrator"], "fields": [] }),
+    );
+    let report = site.check_with_key(&items, false).await;
+    assert_eq!(report.problems.len(), 1, "{:?}", report.problems);
+    assert!(report.problems[0].contains("SECRET_KEY"));
+    assert!(site.check_with_key(&items, true).await.problems.is_empty());
+
+    items.insert(
+        "accounts".into(),
+        json!({ "registration": "admins_only", "two_factor_roles": ["ghost"], "fields": [] }),
+    );
+    let report = site.check(&items).await;
+    assert_eq!(report.problems.len(), 1, "{:?}", report.problems);
+    assert!(report.problems[0].contains("ghost"));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
 async fn profile_fields_of_every_allowed_type_survive_export_and_import(db: PgPool) {
     let site = Site::new(db).await;
     let mut items = site.items().await;
@@ -386,6 +428,7 @@ async fn files_without_account_settings_mean_the_defaults(db: PgPool) {
     let open = rustpal_entity::AccountSettings {
         registration: rustpal_entity::Registration::Visitors,
         fields: vec![],
+        ..Default::default()
     };
     site.content
         .save_account_settings(&current, &open, &[])
@@ -703,6 +746,7 @@ async fn importing_cannot_change_what_a_state_with_content_means(db: PgPool) {
         &site.modules,
         &items,
         confirmed,
+        true,
     )
     .await
     .unwrap();
@@ -941,6 +985,7 @@ async fn files_from_before_account_settings_and_themes_keep_the_sites(db: PgPool
     let open = rustpal_entity::AccountSettings {
         registration: rustpal_entity::Registration::Visitors,
         fields: vec![],
+        ..Default::default()
     };
     site.content
         .save_account_settings(&current, &open, &[])
@@ -1049,6 +1094,7 @@ async fn a_view_cannot_be_imported_at_the_path_of_a_page_of_a_module(db: PgPool)
         &site.modules,
         &items,
         Some(&report),
+        true,
     )
     .await
     .unwrap();

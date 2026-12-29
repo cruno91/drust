@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE oidc_provider SET enabled = false",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "4de7073a1d2b6a3e465826c132a914e0317026f660a9999d46cef58a7d24b9b4"
+}

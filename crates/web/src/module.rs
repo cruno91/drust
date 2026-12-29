@@ -33,6 +33,7 @@ pub fn modules_with(
         settings: Settings {
             secure_cookies: true,
             behind_proxy: false,
+            secret_key: false,
         },
     });
     // Through `new`, so that a module of the site cannot take the place of
@@ -65,6 +66,10 @@ impl Module for WebModule {
             Arc::new(Uploads(self.files.clone())),
             Arc::new(Rendering(self.renderer.clone())),
             Arc::new(self.settings),
+            Arc::new(crate::two_factor::KeyCheck {
+                db: self.db.clone(),
+                key_set: self.settings.secret_key,
+            }),
             Arc::new(SearchIndex(self.db.clone())),
         ]
     }

@@ -82,6 +82,36 @@ docker rm -f rustpal-mailpit-tls   # then start it again with MP_SMTP_REQUIRE_TL
 Under People, then Account settings, choose whether visitors can register (and whether an
 administrator approves them first) and which profile fields people can fill in.
 
+### Two-factor login and single sign-on
+
+Both need `SECRET_KEY` in `.env`: 32 random bytes in base64, made with `openssl rand -base64 32`.
+It encrypts the secrets that the site has to read again (the codes of authenticator apps and the
+client secrets of providers). Without it, the status page warns and these features stay off. If you
+lose the key, nobody's authenticator app works any more: remove the second step for each person
+with `rustpal reset-two-factor NAME`, or from People, and they set it up again.
+
+**Two-factor login.** People set up an authenticator app on their account page (Two-factor login).
+They get ten recovery codes, shown once and kept only as hashes; each works once. The password is
+checked first, then a code, and only then does a session start. Entering codes is limited like
+entering passwords. Under People, then Account settings, an administrator chooses roles that must
+use it: people with those roles are sent to set it up and cannot do anything else until they have.
+An administrator can remove someone's second step from People (the action is written to the audit
+log). A password reset does not skip the code. API tokens are not affected: they are separate
+credentials that people can limit and delete themselves.
+
+**Single sign-on.** Under People, then Single sign-on, an administrator adds OpenID Connect
+providers (Google, Microsoft Entra ID, Okta, Keycloak and others): the address of the provider,
+the client ID and the client secret. Register the redirect address that the page shows
+(`SITE_URL/user/sso/<id>/callback`) with the provider. SAML is not supported.
+- A person is matched by the provider's identity. The first time, an account with the same email
+  address is used if the provider says the address is verified and the account is active and
+  confirmed. Otherwise people link a provider themselves, from their account page while logged in.
+- Someone without an account gets one only if the registration setting allows it (with approval
+  too), and only with a verified email address.
+- Everything that goes wrong shows the same page, so nobody can find out which accounts exist.
+- People who sign in through a provider are not asked for a code or to set one up: the
+  provider's own second step applies. Providers are not part of an export.
+
 ## Manage content
 
 Under Content, the list has paging (50 items a page), a title search, and filters for type and state.

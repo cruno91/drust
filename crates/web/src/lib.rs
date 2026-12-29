@@ -17,7 +17,9 @@ mod reports;
 mod search;
 mod session;
 mod setup;
+mod sso;
 mod taxonomy;
+mod two_factor;
 mod views;
 mod visitor;
 mod workflow;
@@ -67,6 +69,7 @@ pub struct App {
     behind_proxy: bool,
     site_url: String,
     modules: Arc<Modules>,
+    secret_key: Option<Arc<rustpal_core::SecretKey>>,
 }
 
 impl App {
@@ -118,6 +121,7 @@ impl App {
             renderer: None,
             behind_proxy: false,
             site_url: "http://localhost".to_owned(),
+            secret_key: None,
         };
         // Until `with_mail`, email is written to the log.
         app.modules = Arc::new(app.modules.as_ref().clone().with(Arc::new(
@@ -133,6 +137,15 @@ impl App {
     #[must_use]
     pub fn behind_proxy(mut self) -> Self {
         self.behind_proxy = true;
+        self.update_web_module();
+        self
+    }
+
+    /// Encrypts what the site has to read again, such as two-factor secrets.
+    /// Without it, those features refuse to work.
+    #[must_use]
+    pub fn with_secret_key(mut self, key: rustpal_core::SecretKey) -> Self {
+        self.secret_key = Some(Arc::new(key));
         self.update_web_module();
         self
     }
@@ -178,6 +191,7 @@ impl App {
             settings: reports::Settings {
                 secure_cookies: self.secure_cookies,
                 behind_proxy: self.behind_proxy,
+                secret_key: self.secret_key.is_some(),
             },
         };
         self.modules = Arc::new(self.modules.as_ref().clone().with(Arc::new(module)));
@@ -211,6 +225,12 @@ impl App {
         let router = Routes::new()
             .route("/", get(node::home))
             .route("/user/login", get(session::form).post(session::log_in))
+            .route(
+                "/user/login/code",
+                get(two_factor::code_form).post(two_factor::check_code),
+            )
+            .route("/user/sso/{provider}", get(sso::sign_in))
+            .route("/user/sso/{provider}/callback", get(sso::finish))
             .route("/user/logout", post(session::log_out))
             .route(
                 "/user/register",
@@ -236,6 +256,22 @@ impl App {
             .route("/user/account/password", post(account::change_password))
             .route("/user/account/profile", post(account::change_profile))
             .route("/user/account/email", post(account::change_email))
+            .route("/user/account/two-factor", get(two_factor::show))
+            .route("/user/account/two-factor/start", post(two_factor::start))
+            .route(
+                "/user/account/two-factor/confirm",
+                post(two_factor::confirm),
+            )
+            .route(
+                "/user/account/two-factor/disable",
+                post(two_factor::disable),
+            )
+            .route(
+                "/user/account/two-factor/recovery",
+                post(two_factor::new_recovery_codes),
+            )
+            .route("/user/account/sso/{provider}", get(sso::link))
+            .route("/user/account/sso/{provider}/unlink", post(sso::unlink))
             .route("/user/account/close", post(account::close))
             .route("/user/account/tokens", post(account::create_token))
             .route(
@@ -327,6 +363,12 @@ impl App {
             .route(
                 "/admin/people/settings",
                 get(admin::account_settings).post(admin::save_account_settings),
+            )
+            .route("/admin/people/sso", get(sso::admin).post(sso::save))
+            .route("/admin/people/sso/{id}/delete", post(sso::delete))
+            .route(
+                "/admin/people/{id}/two-factor/reset",
+                post(two_factor::reset),
             )
             .route(
                 "/admin/people/{id}",

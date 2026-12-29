@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT link_by_email FROM oidc_provider WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "link_by_email",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "oidc_provider",
+            "name": "link_by_email"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "452f8a54aa0a3118f493971d669729f532e00b53522fe0c068f364599b9f475c"
+}

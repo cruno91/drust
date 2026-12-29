@@ -37,6 +37,7 @@ async fn settings_are_saved_and_changes_to_old_versions_are_refused(db: PgPool) 
     let changed = AccountSettings {
         registration: Registration::VisitorsWithApproval,
         fields: vec![field("bio", "long_text", false)],
+        ..Default::default()
     };
     content
         .save_account_settings(&original, &changed, &[])
@@ -60,6 +61,7 @@ async fn only_simple_field_types_are_allowed_for_profiles(db: PgPool) {
             field("photo", "media", false),
             field("bio", "boolean", false),
         ],
+        ..Default::default()
     };
     let Err(Error::Invalid(errors)) = content
         .save_account_settings(&original, &changed, &[])
@@ -78,6 +80,7 @@ async fn profile_values_are_checked_against_the_fields(db: PgPool) {
     let settings = AccountSettings {
         registration: Registration::Visitors,
         fields: vec![field("bio", "text", true), field("age", "integer", false)],
+        ..Default::default()
     };
     let profile = settings.profile_type();
     let mut values = BTreeMap::new();
@@ -102,6 +105,7 @@ async fn profile_with(db: &PgPool, field: FieldDefinition) -> (Content, AccountS
     let changed = AccountSettings {
         registration: Registration::Visitors,
         fields: vec![field],
+        ..Default::default()
     };
     content
         .save_account_settings(&original, &changed, &[])
@@ -215,6 +219,7 @@ async fn a_list_in_a_profile_needs_options(db: PgPool) {
     let changed = AccountSettings {
         registration: Registration::Visitors,
         fields: vec![field("colour", "list", false)],
+        ..Default::default()
     };
     let Err(Error::Invalid(errors)) = content
         .save_account_settings(&original, &changed, &[])
@@ -372,6 +377,7 @@ async fn a_profile_content_reference_can_only_name_content_types_that_exist(db: 
     let changed = AccountSettings {
         registration: Registration::Visitors,
         fields: vec![mine],
+        ..Default::default()
     };
     let Err(Error::Invalid(errors)) = content
         .save_account_settings(&original, &changed, &[])
@@ -389,6 +395,7 @@ async fn a_saved_profile_field_cannot_change_its_type(db: PgPool) {
     let with = |field_type: &str| AccountSettings {
         registration: Registration::AdminsOnly,
         fields: vec![field("bio", field_type, false)],
+        ..Default::default()
     };
     content
         .save_account_settings(&original, &with("text"), &[])
@@ -555,6 +562,7 @@ async fn answered(db: &PgPool, content: &Content) -> AccountSettings {
     let with_bio = AccountSettings {
         registration: Registration::AdminsOnly,
         fields: vec![field("bio", "text", false), field("city", "text", false)],
+        ..Default::default()
     };
     content
         .save_account_settings(&original, &with_bio, &[])

@@ -742,6 +742,7 @@ async fn people_props(app: &App, visitor: &Visitor, query: &PeopleQuery) -> Resu
             "active": user.active,
             "awaitingApproval": user.awaiting_approval,
             "unverified": user.unverified,
+            "twoFactor": user.two_factor,
             "roles": user.roles.iter().map(RoleId::as_str).collect::<Vec<_>>(),
             "isSelf": visitor.account.id() == Some(user.id),
         })
@@ -1007,6 +1008,8 @@ async fn settings_props(app: &App) -> Result<Value> {
         .collect();
     Ok(json!({
         "settings": app.content.account_settings().await?,
+        "roles": role_props(app).await?,
+        "secretKeySet": app.secret_key.is_some(),
         "answers": app.content.profile_answers().await?,
         "fieldTypes": field_types,
         "contentTypes": app.content.types().await?.iter()
@@ -1033,12 +1036,50 @@ pub(crate) struct SettingsChange {
     remove: Vec<String>,
 }
 
+/// Roles that newly have to use two-factor login must exist, and the site
+/// must be able to keep the secrets. Roles that already had to are not asked
+/// again, so that a site that lost its key can still turn the rule off.
+async fn two_factor_errors(app: &App, change: &SettingsChange) -> Result<BTreeMap<String, String>> {
+    let added: Vec<_> = change
+        .changed
+        .two_factor_roles
+        .iter()
+        .filter(|role| !change.original.two_factor_roles.contains(role))
+        .collect();
+    let mut errors = BTreeMap::new();
+    if added.is_empty() {
+        return Ok(errors);
+    }
+    let roles = Roles::load(&mut *app.db.acquire().await?).await?;
+    let known = |role: &&String| {
+        RoleId::new(role.as_str())
+            .ok()
+            .is_some_and(|id| id != RoleId::anonymous() && roles.get(&id).is_some())
+    };
+    if added.iter().any(|role| !known(role)) {
+        errors.insert(
+            "two_factor_roles".to_owned(),
+            "Choose roles that exist.".to_owned(),
+        );
+    } else if app.secret_key.is_none() {
+        errors.insert(
+            "two_factor_roles".to_owned(),
+            "Set SECRET_KEY on the server before requiring two-factor login.".to_owned(),
+        );
+    }
+    Ok(errors)
+}
+
 pub(crate) async fn save_account_settings(
     State(app): State<App>,
     Extension(visitor): Extension<Visitor>,
     Json(change): Json<SettingsChange>,
 ) -> Result<Response> {
     visitor.require(&ADMINISTER_USERS)?;
+    let errors = two_factor_errors(&app, &change).await?;
+    if !errors.is_empty() {
+        return Ok(visitor.invalid("AdminAccountSettings", settings_props(&app).await?, &errors));
+    }
     match app
         .content
         .save_account_settings(&change.original, &change.changed, &change.remove)

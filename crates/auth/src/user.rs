@@ -35,6 +35,8 @@ pub struct UserSummary {
     /// Registered themselves and has not confirmed their email address.
     pub unverified: bool,
     pub roles: Vec<RoleId>,
+    /// Logging in needs a code from an authenticator app.
+    pub two_factor: bool,
 }
 
 /// The outcome of asking to change an email address.
@@ -64,6 +66,8 @@ pub struct NewUser<'a> {
 pub enum LogIn {
     /// The token of the new session.
     Session(String),
+    /// The token of a challenge: a code is still needed before a session starts.
+    Challenge(String),
     /// The password is right, but an administrator has to approve the account.
     WaitingForApproval,
     /// The name or password is wrong, or the account is blocked.
@@ -137,7 +141,7 @@ impl User {
     ) -> Result<Option<String>> {
         Ok(match Self::log_in_as(db, name, password, address).await? {
             LogIn::Session(token) => Some(token),
-            LogIn::WaitingForApproval | LogIn::Refused => None,
+            LogIn::Challenge(_) | LogIn::WaitingForApproval | LogIn::Refused => None,
         })
     }
 
@@ -178,19 +182,61 @@ impl User {
         }
 
         login_limit::clear(db, name, address).await?;
+        if crate::two_factor::is_enrolled(db, UserId(user.id)).await? {
+            // Someone who has the password but not the code cannot try again
+            // by starting over.
+            if Self::second_step_locked(db, UserId(user.id)).await? {
+                return Err(Error::TooManyAttempts);
+            }
+            let token = crate::two_factor::start_challenge(db, UserId(user.id)).await?;
+            return Ok(LogIn::Challenge(token));
+        }
+        Ok(LogIn::Session(
+            Self::start_session(db, UserId(user.id), false).await?,
+        ))
+    }
+
+    /// Starts a session for someone who is already known to be who they say
+    /// they are, and returns its token. `via_sso` is for sessions that began
+    /// at an identity provider, which has its own second step.
+    pub async fn start_session(db: &PgPool, id: UserId, via_sso: bool) -> Result<String> {
         let token = new_token();
         sqlx::query!("DELETE FROM sessions WHERE expires_at < now()")
             .execute(db)
             .await?;
         sqlx::query!(
-            "INSERT INTO sessions (token_hash, user_id, expires_at)
-            VALUES ($1, $2, now() + interval '14 days')",
+            "INSERT INTO sessions (token_hash, user_id, expires_at, via_sso)
+            VALUES ($1, $2, now() + interval '14 days', $3)",
             hash_token(&token),
-            user.id
+            id.0,
+            via_sso
         )
         .execute(db)
         .await?;
-        Ok(LogIn::Session(token))
+        Ok(token)
+    }
+
+    /// Whether a session began at an identity provider.
+    pub async fn is_sso_session(db: &PgPool, token: &str) -> Result<bool> {
+        Ok(sqlx::query_scalar!(
+            "SELECT via_sso FROM sessions WHERE token_hash = $1",
+            hash_token(token)
+        )
+        .fetch_optional(db)
+        .await?
+        .unwrap_or(false))
+    }
+
+    /// The ID of the person with this name or email address.
+    pub async fn find_id(db: &PgPool, name: &str) -> Result<Option<UserId>> {
+        Ok(sqlx::query_scalar!(
+            "SELECT id FROM users WHERE lower(name) = lower($1) OR lower(email) = lower($1)
+            ORDER BY lower(name) = lower($1) DESC LIMIT 1",
+            name.trim()
+        )
+        .fetch_optional(db)
+        .await?
+        .map(UserId))
     }
 
     /// The user a session belongs to, or `None` if it is no longer valid.
@@ -240,7 +286,8 @@ impl User {
         let rows = sqlx::query!(
             r#"SELECT id, name, email, active, coalesce(signup = 'pending', false) AS "awaiting_approval!",
                 coalesce(signup = 'unverified', false) AS "unverified!",
-                ARRAY(SELECT role_id FROM user_roles WHERE user_id = users.id) AS "roles!"
+                ARRAY(SELECT role_id FROM user_roles WHERE user_id = users.id) AS "roles!",
+                EXISTS(SELECT 1 FROM user_totp WHERE user_id = users.id AND confirmed_at IS NOT NULL) AS "two_factor!"
             FROM users WHERE name ILIKE $1 OR email ILIKE $1
             ORDER BY lower(name), id OFFSET $2 LIMIT $3"#,
             pattern,
@@ -258,6 +305,7 @@ impl User {
                     row.email,
                     (row.active, row.awaiting_approval, row.unverified),
                     row.roles,
+                    row.two_factor,
                 )
             })
             .collect::<Result<_>>()?;
@@ -269,7 +317,8 @@ impl User {
         let row = sqlx::query!(
             r#"SELECT name, email, active, coalesce(signup = 'pending', false) AS "awaiting_approval!",
                 coalesce(signup = 'unverified', false) AS "unverified!",
-                ARRAY(SELECT role_id FROM user_roles WHERE user_id = users.id) AS "roles!"
+                ARRAY(SELECT role_id FROM user_roles WHERE user_id = users.id) AS "roles!",
+                EXISTS(SELECT 1 FROM user_totp WHERE user_id = users.id AND confirmed_at IS NOT NULL) AS "two_factor!"
             FROM users WHERE id = $1"#,
             id.0
         )
@@ -282,6 +331,7 @@ impl User {
                 row.email,
                 (row.active, row.awaiting_approval, row.unverified),
                 row.roles,
+                row.two_factor,
             )
         })
         .transpose()
@@ -313,6 +363,7 @@ impl User {
                     row.email,
                     (row.active, row.awaiting_approval, row.unverified),
                     row.roles,
+                    false,
                 )
             })
             .collect::<Result<_>>()?;
@@ -906,7 +957,7 @@ async fn hash_password(password: String) -> Result<String> {
     .await?
 }
 
-async fn verify_password(password: String, hash: String) -> Result<bool> {
+pub(crate) async fn verify_password(password: String, hash: String) -> Result<bool> {
     tokio::task::spawn_blocking(move || {
         match Argon2::default().verify_password(password.as_bytes(), hash.as_str()) {
             Ok(()) => Ok(true),
@@ -923,6 +974,7 @@ fn summary_of(
     email: Option<String>,
     (active, awaiting_approval, unverified): (bool, bool, bool),
     roles: Vec<String>,
+    two_factor: bool,
 ) -> Result<UserSummary> {
     Ok(UserSummary {
         id: UserId(id),
@@ -932,5 +984,6 @@ fn summary_of(
         awaiting_approval,
         unverified,
         roles: roles.into_iter().map(RoleId::new).collect::<Result<_>>()?,
+        two_factor,
     })
 }

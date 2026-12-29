@@ -248,6 +248,17 @@ pub(crate) async fn identify(
         url: request.uri().to_string(),
         inertia: request.headers().contains_key(INERTIA),
     };
+    if let Some(response) = crate::two_factor::enforce(
+        &app,
+        &visitor,
+        request.method(),
+        request.uri().path(),
+        request.headers(),
+    )
+    .await?
+    {
+        return Ok(response);
+    }
     request.extensions_mut().insert(visitor.clone());
 
     let response = next.run(request).await;
