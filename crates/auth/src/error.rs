@@ -36,6 +36,8 @@ pub enum Error {
     ShortPassword(usize),
     #[error("Choose how long the token works.")]
     TokenLifetime,
+    #[error("This is the only administrator, so the account cannot be deleted.")]
+    LastAdministrator,
     #[error("Too many attempts. Try again in a while.")]
     TooManyAttempts,
     #[error("could not process the password")]

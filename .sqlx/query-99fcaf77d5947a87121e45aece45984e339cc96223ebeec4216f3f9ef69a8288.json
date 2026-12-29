@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE users SET fields = fields - $1::text[] WHERE fields ?| $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "99fcaf77d5947a87121e45aece45984e339cc96223ebeec4216f3f9ef69a8288"
+}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import Title from '../lib/Title.svelte';
   import { Link, router, useForm } from '@inertiajs/svelte';
   import Field from '../lib/Field.svelte';
@@ -16,16 +17,40 @@
   }
   interface Props {
     users: Person[];
+    /** Everybody who waits for approval, whatever the page or the search. */
+    waiting: Person[];
+    waitingTotal: number;
     roles: Role[];
     canAssignRoles: boolean;
+    total: number;
+    page: number;
+    pages: number;
+    search: string;
   }
-  let { users, roles, canAssignRoles }: Props = $props();
-  const waiting = $derived(users.filter((user) => user.awaitingApproval));
+  let { users, waiting, waitingTotal, roles, canAssignRoles, total, page, pages, search }: Props = $props();
+  let query = $state(untrack(() => search));
+
+  function find(event: SubmitEvent) {
+    event.preventDefault();
+    router.get('/admin/people', query.trim() ? { q: query.trim() } : {});
+  }
+
+  const pageUrl = (number: number) =>
+    `/admin/people?${new URLSearchParams({ ...(search ? { q: search } : {}), page: String(number) })}`;
   const assignable = $derived(roles.filter((role) => !role.isBuiltIn));
   const form = useForm({ name: '', email: '', password: '' });
 
+  // Changes keep the search and the page that the list is on.
+  const here = () => {
+    const query = new URLSearchParams({
+      ...(search ? { q: search } : {}),
+      ...(page > 1 ? { page: String(page) } : {}),
+    }).toString();
+    return query ? `?${query}` : '';
+  };
+
   function update(user: Person, change: { active?: boolean; roles?: string[] }) {
-    router.post(`/admin/people/${user.id}`, change, { preserveScroll: true });
+    router.post(`/admin/people/${user.id}${here()}`, change, { preserveScroll: true });
   }
 
   function setRole(user: Person, role: string, granted: boolean) {
@@ -35,7 +60,7 @@
 
   function create(event: SubmitEvent) {
     event.preventDefault();
-    form.post('/admin/people', { onSuccess: () => form.reset() });
+    form.post(`/admin/people${here()}`, { onSuccess: () => form.reset() });
   }
 </script>
 
@@ -53,7 +78,20 @@
       </li>
     {/each}
   </ul>
+  {#if waitingTotal > waiting.length}
+    <p class="muted">Showing {waiting.length} of {waitingTotal}. The others follow once these are done.</p>
+  {/if}
 {/if}
+<form class="row" role="search" onsubmit={find}>
+  <label>
+    Search by name or email address
+    <input type="search" bind:value={query} />
+  </label>
+  <button class="secondary">Search</button>
+</form>
+<p class="muted">
+  {total === 1 ? '1 person' : `${total} people`}{search ? ` match “${search}”` : ''}
+</p>
 <div class="scroll">
   <table class="stacked">
     <thead><tr><th>Name</th><th>Email address</th><th>Roles</th><th>Can log in</th></tr></thead>
@@ -61,7 +99,7 @@
       {#each users as user (user.id)}
         <tr>
           <th scope="row">
-            {user.name}{user.isSelf ? ' (you)' : ''}
+            <Link href={`/admin/people/${user.id}`}>{user.name}</Link>{user.isSelf ? ' (you)' : ''}
             {#if user.unverified}<span class="muted">Not confirmed yet</span>{/if}
           </th>
           <td data-label="Email address">{user.email ?? ''}</td>
@@ -95,6 +133,13 @@
     </tbody>
   </table>
 </div>
+{#if pages > 1}
+  <nav class="row" aria-label="Pages">
+    {#if page > 1}<Link href={pageUrl(page - 1)}>Previous</Link>{/if}
+    <span>Page {page} of {pages}</span>
+    {#if page < pages}<Link href={pageUrl(page + 1)}>Next</Link>{/if}
+  </nav>
+{/if}
 
 <h2>Add a person</h2>
 <form onsubmit={create}>

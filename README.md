@@ -53,10 +53,45 @@ docker rm -f rustpal-mailpit
 
 Without the two variables, the test uses ports 51025 and 58025. It is skipped by `scripts/check.sh`.
 It sends one message through `smtp://` (no encryption, no password) and reads it back from
-Mailpit's web interface. It does not cover `smtps://` or `?tls=required`.
+Mailpit's web interface.
+
+`crates/mail/tests/tls.rs` covers `smtps://` and `?tls=required`. Mailpit needs a certificate, which
+the real transport must not trust, so the test checks that `Mailer` refuses it and that a message
+does arrive when the test authority is trusted for one connection. Make a test authority and a
+certificate for `localhost`, then run Mailpit twice, once for each kind of encryption:
+
+```sh
+mkdir tls && cd tls
+openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.pem -days 30 -subj "/CN=Test CA" \
+  -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign"
+openssl req -newkey rsa:2048 -nodes -keyout key.pem -out leaf.csr -subj "/CN=localhost"
+printf 'subjectAltName=DNS:localhost,IP:127.0.0.1\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n' > ext.cnf
+openssl x509 -req -in leaf.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out cert.pem -days 30 -extfile ext.cnf
+cd ..
+# STARTTLS required (use MP_SMTP_REQUIRE_TLS=true instead for TLS on the whole connection)
+docker run -d --name rustpal-mailpit-tls -p 127.0.0.1:51027:1025 -p 127.0.0.1:58027:8025 \
+  -v "$PWD/tls:/tls:ro" -e MP_SMTP_TLS_CERT=/tls/cert.pem -e MP_SMTP_TLS_KEY=/tls/key.pem \
+  -e MP_SMTP_REQUIRE_STARTTLS=true axllent/mailpit
+MAILPIT_CA_FILE=$PWD/tls/ca.pem cargo test -p rustpal-mail --test tls -- --ignored starttls
+docker rm -f rustpal-mailpit-tls   # then start it again with MP_SMTP_REQUIRE_TLS=true and run `smtps`
+```
+
+`MAILPIT_TLS_PORT` and `MAILPIT_API_URL` change the ports (51027 and 58027 by default).
 
 Under People, then Account settings, choose whether visitors can register (and whether an
 administrator approves them first) and which profile fields people can fill in.
+
+A profile field that has been saved keeps its ID and type, because people's answers depend on them.
+Removing one deletes everybody's answers to it, which the form asks you to confirm, and an import
+says how many answers it would delete.
+The people list can be searched and is paged. Click a name to see the person's profile fields, read
+only, if your role has "See the profile fields of people on their page" as well as "Manage users",
+or to delete the account. You choose each
+time whether the content they own is kept without an owner or deleted with the account; media they
+uploaded always stays. Sessions, tokens, pending links and waiting emails of the account are deleted,
+and the audit log keeps the event with the account's number. The last administrator cannot be
+deleted. Give a role "Close your own account" to let its people close their own accounts with their
+password; their content stays. No role has it by default.
 
 ## Use the API
 

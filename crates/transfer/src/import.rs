@@ -567,7 +567,42 @@ async fn apply(
         add_errors("site".into(), site.unknown_themes(layout.themes()));
     }
     if let Some(accounts) = &accounts {
-        add_errors("accounts".into(), accounts.errors(content, &types));
+        let errors = accounts.errors(content, &types);
+        let valid = errors.is_empty();
+        add_errors("accounts".into(), errors);
+        // People's saved values depend on the type of each profile field.
+        if valid
+            && let Err(EntityError::Invalid(errors)) =
+                content.account_settings().await?.check_change(accounts)
+        {
+            add_errors("accounts".into(), errors);
+        }
+    }
+    // Answers to a field that the file leaves out are deleted, so that a field
+    // added later under the same ID cannot show an answer of another type.
+    let mut forgotten = Vec::new();
+    if let Some(accounts) = &accounts {
+        let old = content.account_settings().await?;
+        forgotten = rustpal_entity::removed_fields(&old, accounts);
+        let answers = rustpal_entity::answers_to(db, &forgotten).await?;
+        // Answers that an older removal left behind, under an ID that is new.
+        forgotten.extend(rustpal_entity::added_fields(&old, accounts));
+        for field in old
+            .fields
+            .iter()
+            .filter(|field| answers.contains_key(&field.name))
+        {
+            report.notes.push(format!(
+                "accounts: deletes the answers of {} {} to {}",
+                answers[&field.name],
+                if answers[&field.name] == 1 {
+                    "person"
+                } else {
+                    "people"
+                },
+                field.label
+            ));
+        }
     }
     let roles = read_roles(&items, &permissions, problems)?;
     if let Some(blocks) = items
@@ -594,6 +629,7 @@ async fn apply(
         config::delete(db, &change.name).await?;
     }
     roles.store(db).await?;
+    rustpal_entity::delete_answers(db, &forgotten).await?;
     for content_type in &types {
         if written.contains(&format!("content_type.{}", content_type.id)) {
             index_references(db, content_type, None).await?;

@@ -262,6 +262,8 @@ async fn pages_are_closed_without_permission(db: PgPool) {
                 json!({ "name": "x", "password": PASSWORD }),
             ),
             ("/admin/people/1", json!({ "active": false })),
+            ("/admin/people/1/delete", json!({ "content": "keep" })),
+            ("/user/account/close", json!({ "password": PASSWORD })),
         ] {
             assert_eq!(
                 client.post(url, body).await.status,
@@ -4328,4 +4330,349 @@ async fn the_focal_point_is_shown_as_it_was_entered(db: PgPool) {
         .await;
     let shown = admin.get(&page).await.props();
     assert_eq!(shown["item"]["focalPoint"], json!([0.9, 0.1]));
+}
+
+async fn user_id(admin: &Client, name: &str) -> i64 {
+    let people = admin.get(&format!("/admin/people?q={name}")).await.props();
+    let found = people["users"].as_array().unwrap();
+    found.iter().find(|user| user["name"] == name).unwrap()["id"]
+        .as_i64()
+        .unwrap()
+}
+
+async fn count_rows(db: &PgPool, table: &'static str) -> i64 {
+    sqlx::query_scalar(match table {
+        "users" => "SELECT count(*) FROM users",
+        _ => "SELECT count(*) FROM entity WHERE entity_type = 'node'",
+    })
+    .fetch_one(db)
+    .await
+    .unwrap()
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn an_administrator_chooses_what_happens_to_content_when_deleting_an_account(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    person(&db, "ann", "ann@example.com").await;
+    person(&db, "bob", "bob@example.com").await;
+    let (ann, bob) = (user_id(&admin, "ann").await, user_id(&admin, "bob").await);
+    for owner in [ann, bob] {
+        sqlx::query(
+            "INSERT INTO entity (entity_type, bundle, owner_id) VALUES ('node', 'article', $1)",
+        )
+        .bind(owner)
+        .execute(&db)
+        .await
+        .unwrap();
+    }
+    assert_eq!(
+        admin.get(&format!("/admin/people/{ann}")).await.props()["owned"],
+        1
+    );
+
+    // There is no default: without a choice nothing is deleted.
+    let none = admin
+        .post(&format!("/admin/people/{ann}/delete"), json!({}))
+        .await;
+    assert!(none.status.is_client_error());
+    assert_eq!(count_rows(&db, "users").await, 3);
+
+    let keep = admin
+        .post(
+            &format!("/admin/people/{ann}/delete"),
+            json!({ "content": "keep" }),
+        )
+        .await;
+    assert_eq!(keep.status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        (
+            count_rows(&db, "users").await,
+            count_rows(&db, "node").await
+        ),
+        (2, 2)
+    );
+
+    let all = admin
+        .post(
+            &format!("/admin/people/{bob}/delete"),
+            json!({ "content": "delete" }),
+        )
+        .await;
+    assert_eq!(all.status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        (
+            count_rows(&db, "users").await,
+            count_rows(&db, "node").await
+        ),
+        (1, 1)
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn administrators_cannot_delete_themselves_or_accounts_that_do_not_exist(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    let me = user_id(&admin, "admin").await;
+    let reply = admin
+        .post(
+            &format!("/admin/people/{me}/delete"),
+            json!({ "content": "keep" }),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN);
+    let missing = admin
+        .post("/admin/people/99999/delete", json!({ "content": "keep" }))
+        .await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    assert_eq!(count_rows(&db, "users").await, 1);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn the_last_administrator_cannot_be_deleted_by_another_manager(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    person_with(&db, &admin, "manager", &["administer users"]).await;
+    let manager = visitor.log_in("manager").await;
+    let me = user_id(&admin, "admin").await;
+    let reply = manager
+        .post(
+            &format!("/admin/people/{me}/delete"),
+            json!({ "content": "keep" }),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(reply.props()["errors"]["delete"].is_string());
+    assert_eq!(count_rows(&db, "users").await, 2);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn people_close_their_own_account_only_with_the_permission_and_their_password(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    person(&db, "ann", "ann@example.com").await;
+    let ann = visitor.log_in("ann").await;
+    assert_eq!(ann.get("/user/account").await.props()["canClose"], false);
+    let refused = ann
+        .post("/user/account/close", json!({ "password": PASSWORD }))
+        .await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+
+    person_with(&db, &admin, "leaver", &["cancel own account"]).await;
+    let leaver = visitor.log_in("leaver").await;
+    assert_eq!(leaver.get("/user/account").await.props()["canClose"], true);
+    let wrong = leaver
+        .post(
+            "/user/account/close",
+            json!({ "password": "not my password" }),
+        )
+        .await;
+    assert_eq!(wrong.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(wrong.props()["errors"]["password"].is_string());
+    assert_eq!(count_rows(&db, "users").await, 3);
+
+    let done = leaver
+        .post("/user/account/close", json!({ "password": PASSWORD }))
+        .await;
+    assert_eq!(done.status, StatusCode::SEE_OTHER);
+    assert_eq!(count_rows(&db, "users").await, 2);
+    // The session ended with the account.
+    assert_eq!(
+        leaver.get("/user/account").await.status,
+        StatusCode::FORBIDDEN
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn the_people_list_is_searched_and_paged(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    for number in 0..55 {
+        let name = format!("person{number:02}");
+        person(&db, &name, &format!("{name}@example.com")).await;
+    }
+    let first = admin.get("/admin/people").await.props();
+    assert_eq!(first["users"].as_array().unwrap().len(), 50);
+    assert_eq!(
+        (first["total"].as_i64(), first["pages"].as_i64()),
+        (Some(56), Some(2))
+    );
+    let second = admin.get("/admin/people?page=2").await.props();
+    assert_eq!(second["users"].as_array().unwrap().len(), 6);
+    let found = admin.get("/admin/people?q=PERSON07").await.props();
+    assert_eq!(found["users"].as_array().unwrap().len(), 1);
+    assert_eq!(found["search"], "PERSON07");
+    let none = admin.get("/admin/people?page=-4&q=nobody").await.props();
+    assert_eq!(none["users"].as_array().unwrap().len(), 0);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn profile_fields_are_shown_read_only_to_those_with_the_permission(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    person(&db, "ada", "ada@example.com").await;
+    let page = admin.get("/admin/people/settings").await.props();
+    let changed = json!({ "registration": "admins_only", "fields": [
+        { "name": "bio", "label": "About you", "field_type": "text" }
+    ] });
+    admin
+        .post(
+            "/admin/people/settings",
+            json!({ "original": page["settings"], "changed": changed }),
+        )
+        .await;
+    let ada = visitor.log_in("ada").await;
+    let fields = json!({ "bio": [{ "type": "text", "value": "Hello" }] });
+    ada.post("/user/account/profile", json!({ "fields": fields }))
+        .await;
+    let id = user_id(&admin, "ada").await;
+    let seen = admin.get(&format!("/admin/people/{id}")).await.props();
+    assert_eq!(seen["profile"]["fields"][0]["values"][0], "Hello");
+
+    // Managing people is not enough to read what they wrote about themselves.
+    person_with(&db, &admin, "manager", &["administer users"]).await;
+    let manager = visitor.log_in("manager").await;
+    let seen = manager.get(&format!("/admin/people/{id}")).await.props();
+    assert!(seen["profile"].is_null());
+    person_with(
+        &db,
+        &admin,
+        "reader",
+        &["administer users", "view people's profiles"],
+    )
+    .await;
+    let reader = visitor.log_in("reader").await;
+    let seen = reader.get(&format!("/admin/people/{id}")).await.props();
+    assert_eq!(seen["profile"]["fields"][0]["label"], "About you");
+    assert_eq!(
+        ada.get(&format!("/admin/people/{id}")).await.status,
+        StatusCode::FORBIDDEN
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_saved_profile_field_cannot_change_its_type_in_the_settings_form(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    let page = admin.get("/admin/people/settings").await.props();
+    let with = |field_type: &str| {
+        json!({ "registration": "admins_only", "fields": [
+        { "name": "bio", "label": "About you", "field_type": field_type }
+    ] })
+    };
+    admin
+        .post(
+            "/admin/people/settings",
+            json!({ "original": page["settings"], "changed": with("text") }),
+        )
+        .await;
+    let page = admin.get("/admin/people/settings").await.props();
+    let reply = admin
+        .post(
+            "/admin/people/settings",
+            json!({ "original": page["settings"], "changed": with("integer") }),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(reply.props()["errors"]["fields.0.field_type"].is_string());
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn people_waiting_for_approval_are_listed_on_every_page_and_search(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    for number in 0..55 {
+        let name = format!("person{number:02}");
+        person(&db, &name, &format!("{name}@example.com")).await;
+    }
+    sqlx::query("INSERT INTO users (name, password_hash, signup) VALUES ('zoe', 'x', 'pending')")
+        .execute(&db)
+        .await
+        .unwrap();
+    for url in [
+        "/admin/people",
+        "/admin/people?page=1",
+        "/admin/people?q=person07",
+    ] {
+        let props = admin.get(url).await.props();
+        assert_eq!(props["waiting"][0]["name"], "zoe", "{url}");
+        assert_eq!(props["waitingTotal"], 1);
+    }
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_refused_change_keeps_the_search_and_page_of_the_list(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    person(&db, "ada", "ada@example.com").await;
+    person(&db, "bob", "bob@example.com").await;
+    let ada = user_id(&admin, "ada").await;
+    let refused = admin
+        .post(
+            &format!("/admin/people/{ada}?q=a%20d&page=1"),
+            json!({ "email": "bob@example.com" }),
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(refused.props()["search"], "a d");
+    let done = admin
+        .post(
+            &format!("/admin/people/{ada}?q=a%20d&page=1"),
+            json!({ "active": true }),
+        )
+        .await;
+    assert_eq!(
+        done.location.as_deref(),
+        Some("/admin/people?q=a%20d&page=1")
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn removing_an_answered_profile_field_is_confirmed_and_deletes_the_answers(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    person(&db, "ada", "ada@example.com").await;
+    let with = |fields: Value| json!({ "registration": "admins_only", "fields": fields });
+    let bio = json!([{ "name": "bio", "label": "About you", "field_type": "text" }]);
+    let page = admin.get("/admin/people/settings").await.props();
+    admin
+        .post(
+            "/admin/people/settings",
+            json!({ "original": page["settings"], "changed": with(bio) }),
+        )
+        .await;
+    let ada = visitor.log_in("ada").await;
+    let answer = json!({ "bio": [{ "type": "text", "value": "Hello" }] });
+    ada.post("/user/account/profile", json!({ "fields": answer }))
+        .await;
+
+    let page = admin.get("/admin/people/settings").await.props();
+    assert_eq!(page["answers"]["bio"], 1);
+    let unconfirmed = admin
+        .post(
+            "/admin/people/settings",
+            json!({ "original": page["settings"], "changed": with(json!([])) }),
+        )
+        .await;
+    assert_eq!(unconfirmed.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(unconfirmed.props()["errors"]["form"].is_string());
+
+    let confirmed = admin
+        .post(
+            "/admin/people/settings",
+            json!({ "original": page["settings"], "changed": with(json!([])), "remove": ["bio"] }),
+        )
+        .await;
+    assert_eq!(confirmed.status, StatusCode::SEE_OTHER);
+    // The field comes back with another type, and nothing of the old one is left.
+    let page = admin.get("/admin/people/settings").await.props();
+    let number = json!([{ "name": "bio", "label": "About you", "field_type": "integer" }]);
+    admin
+        .post(
+            "/admin/people/settings",
+            json!({ "original": page["settings"], "changed": with(number) }),
+        )
+        .await;
+    let account = ada.get("/user/account").await.props();
+    assert_eq!(account["profile"]["values"], json!({}));
 }

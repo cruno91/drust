@@ -387,7 +387,7 @@ async fn files_without_account_settings_mean_the_defaults(db: PgPool) {
         fields: vec![],
     };
     site.content
-        .save_account_settings(&current, &open)
+        .save_account_settings(&current, &open, &[])
         .await
         .unwrap();
 
@@ -406,7 +406,7 @@ async fn files_without_account_settings_mean_the_defaults(db: PgPool) {
         .await
         .unwrap();
     site.content
-        .save_account_settings(&current, &open)
+        .save_account_settings(&current, &open, &[])
         .await
         .unwrap();
     assert_eq!(site.content.account_settings().await.unwrap(), open);
@@ -942,7 +942,7 @@ async fn files_from_before_account_settings_and_themes_keep_the_sites(db: PgPool
         fields: vec![],
     };
     site.content
-        .save_account_settings(&current, &open)
+        .save_account_settings(&current, &open, &[])
         .await
         .unwrap();
     let mut items = site.items().await;
@@ -1107,4 +1107,59 @@ async fn the_site_settings_and_blocks_of_a_file_are_checked_like_the_forms(db: P
             report.problems
         );
     }
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn importing_cannot_change_the_type_of_a_saved_profile_field(db: PgPool) {
+    let site = Site::new(db).await;
+    let mut items = site.items().await;
+    let with = |field_type: &str| {
+        json!({ "registration": "visitors", "fields": [
+            { "name": "age", "label": "Age", "field_type": field_type },
+        ] })
+    };
+    items.insert("accounts".into(), with("text"));
+    site.import(&items).await;
+    items.insert("accounts".into(), with("integer"));
+    let report = site.check(&items).await;
+    assert_eq!(report.problems.len(), 1, "{:?}", report.problems);
+    assert!(report.problems[0].starts_with("accounts:"));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn importing_without_a_profile_field_says_how_many_answers_go_and_deletes_them(db: PgPool) {
+    let site = Site::new(db.clone()).await;
+    let mut items = site.items().await;
+    items.insert(
+        "accounts".into(),
+        json!({ "registration": "visitors", "fields": [
+            { "name": "bio", "label": "Bio", "field_type": "text" },
+        ] }),
+    );
+    site.import(&items).await;
+    let ann = rustpal_auth::User::create(&db, "ann", "correct horse", &[])
+        .await
+        .unwrap();
+    let values = json!({ "bio": [{ "type": "text", "value": "Hello" }] });
+    rustpal_auth::User::set_fields(&db, ann, &values)
+        .await
+        .unwrap();
+
+    items.insert(
+        "accounts".into(),
+        json!({ "registration": "visitors", "fields": [] }),
+    );
+    let report = site.check(&items).await;
+    assert!(
+        report
+            .notes
+            .iter()
+            .any(|note| note.contains("1 person") && note.contains("Bio")),
+        "{:?}",
+        report.notes
+    );
+    site.import(&items).await;
+    assert!(site.content.profile_answers().await.unwrap().is_empty());
+    let (_, fields) = rustpal_auth::User::profile(&db, ann).await.unwrap();
+    assert_eq!(fields, json!({}));
 }
