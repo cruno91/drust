@@ -900,3 +900,54 @@ async fn files_from_before_account_settings_and_themes_keep_the_sites(db: PgPool
     new.get_mut("site").unwrap()["theme"] = json!("default");
     assert_eq!(names(&site.check(&new).await.changed), ["site"]);
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_site_without_workflows_imports_its_own_export(db: PgPool) {
+    let site = Site::new(db).await;
+    let mut items = site.items().await;
+    items.retain(|name, _| !name.starts_with("workflow."));
+    items.insert(
+        "role.writer".into(),
+        json!({ "label": "Writer", "is_admin": false, "permissions": ["edit any page content"] }),
+    );
+    site.import(&items).await;
+    // The site keeps its workflow when the file has none, so remove it here.
+    sqlx::query!("DELETE FROM config WHERE name LIKE 'workflow.%'")
+        .execute(&site.db)
+        .await
+        .unwrap();
+    let exported = site.items().await;
+    assert_eq!(exported["export"]["format"], 2);
+    assert!(!exported.keys().any(|name| name.starts_with("workflow.")));
+    let report = site.check(&exported).await;
+    assert!(report.problems.is_empty(), "{report}");
+    assert!(!report.has_changes(), "{report}");
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn old_files_need_the_editorial_workflow_to_get_its_permissions(db: PgPool) {
+    let site = Site::new(db).await;
+    let mut items = site.items().await;
+    items.retain(|name, _| !name.starts_with("workflow.") && name != "export");
+    items.insert("role.editor".into(), old_editor());
+    sqlx::query!("DELETE FROM config WHERE name LIKE 'workflow.%'")
+        .execute(&site.db)
+        .await
+        .unwrap();
+    let report = site.check(&items).await;
+    assert!(
+        report
+            .problems
+            .iter()
+            .any(|p| p.contains("no editorial workflow")),
+        "{report}"
+    );
+    assert!(!report.problems.iter().any(|p| p.contains("does not exist")));
+
+    // Roles that already use the new names are not changed, and need nothing.
+    let mut current = site.items().await;
+    current.remove("export");
+    let report = site.check(&current).await;
+    assert!(report.problems.is_empty(), "{report}");
+    assert!(!report.notes.iter().any(|n| n.contains("before workflows")));
+}

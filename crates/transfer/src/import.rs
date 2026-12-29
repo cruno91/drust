@@ -88,9 +88,10 @@ pub async fn import(
     {
         let [theme, admin] = ["theme", "admin_theme"].map(|key| own[key].clone());
         if theme != json!("default") || admin != json!("default") {
+            let [first, second] = [&theme, &admin].map(|theme| theme.as_str().unwrap_or_default());
             notes.push(format!(
-                "This file is from before themes, so the site keeps its themes: {theme} for the \
-                 site and {admin} for administration pages."
+                "This file is from before themes, so the site keeps its themes: {first} for the \
+                 site and {second} for administration pages."
             ));
         }
         site["theme"] = theme;
@@ -140,15 +141,30 @@ pub async fn import(
     }
     // Files from before there were workflows have none. They leave the site's
     // own as they are.
+    let mut problems = Vec::new();
     if !items.keys().any(|name| name.starts_with(WORKFLOW_PREFIX)) {
-        if rewrite_old_permissions(&mut items) {
-            notes.push(
-                "This file is from before workflows, so the permissions to publish and archive \
-                 content are changed into the editorial workflow's transitions, and roles that \
-                 can create or edit content get the other transitions, as when the site was \
-                 updated."
-                    .to_owned(),
-            );
+        // Only files from before workflows have permissions that the update
+        // changed. Newer files without workflows are exact.
+        if format == 1 {
+            let editorial = format!("{WORKFLOW_PREFIX}editorial");
+            let mut rewritten = items.clone();
+            if rewrite_old_permissions(&mut rewritten) {
+                if current.contains_key(&editorial) {
+                    items = rewritten;
+                    notes.push(
+                        "This file is from before workflows. Permissions to publish and archive \
+                         content become the editorial workflow's transitions, and roles that can \
+                         create or edit content get the other transitions, as the update did."
+                            .to_owned(),
+                    );
+                } else {
+                    problems.push(
+                        "This file is from before workflows, but the site has no editorial \
+                         workflow to give its permissions to."
+                            .to_owned(),
+                    );
+                }
+            }
         }
         let own = current
             .iter()
@@ -158,6 +174,7 @@ pub async fn import(
     let items = &items;
     let mut report = compare(&mut tx, &current, items).await?;
     report.notes.extend(notes);
+    report.problems.extend(problems);
     if format == 0 {
         report.problems.push(format!(
             "{EXPORT}.json must say which format the files are in, such as {{\"format\": {FORMAT}}}. \
