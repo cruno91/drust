@@ -101,6 +101,8 @@ fn view(term: Value) -> Value {
         "path": "/news",
         "permission": null,
         "content_type": "page",
+        "display": { "type": "teasers" },
+        "group_by": null,
         "filters": [{ "test": "tagged", "term": term }],
         "sort": { "by": "created", "descending": true },
         "page_size": 10,
@@ -715,4 +717,186 @@ async fn new_files_without_image_styles_delete_them_and_say_so(db: PgPool) {
     // Exporting a site without styles and importing it again is no change.
     let again = site.items().await;
     assert!(!site.check(&again).await.has_changes());
+}
+
+fn old_editor() -> Value {
+    json!({
+        "label": "Editor",
+        "is_admin": false,
+        "permissions": ["access content", "edit any page content", "publish content", "archive content"],
+    })
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn files_from_before_workflows_get_the_permissions_that_the_update_gave(db: PgPool) {
+    let site = Site::new(db).await;
+    let mut items = site.items().await;
+    items.retain(|name, _| !name.starts_with("workflow.") && name != "export");
+    items.insert("role.editor".into(), old_editor());
+    items.insert(
+        "role.writer".into(),
+        json!({ "label": "Writer", "is_admin": false, "permissions": ["create page content"] }),
+    );
+
+    let report = site.check(&items).await;
+    assert!(report.problems.is_empty(), "{report}");
+    assert!(
+        report
+            .notes
+            .iter()
+            .any(|note| note.contains("before workflows"))
+    );
+    site.import(&items).await;
+
+    let after = site.items().await;
+    let permissions = |name: &str| -> Vec<String> {
+        serde_json::from_value(after[name]["permissions"].clone()).unwrap()
+    };
+    let editor = permissions("role.editor");
+    for wanted in [
+        "access content",
+        "edit any page content",
+        "use editorial transition publish",
+        "use editorial transition archive",
+        "use editorial transition create_draft",
+        "use editorial transition submit",
+        "use editorial transition send_back",
+        "use editorial transition restore",
+    ] {
+        assert!(editor.iter().any(|p| p == wanted), "{wanted}: {editor:?}");
+    }
+    assert!(!editor.iter().any(|p| p == "publish content"));
+    assert_eq!(permissions("role.writer").len(), 5);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn publishers_who_cannot_edit_may_still_send_content_back(db: PgPool) {
+    let site = Site::new(db).await;
+    let mut items = site.items().await;
+    items.retain(|name, _| !name.starts_with("workflow.") && name != "export");
+    items.insert(
+        "role.publisher".into(),
+        json!({ "label": "Publisher", "is_admin": false, "permissions": ["publish content"] }),
+    );
+    site.import(&items).await;
+    let after = site.items().await;
+    let mut permissions: Vec<String> =
+        serde_json::from_value(after["role.publisher"]["permissions"].clone()).unwrap();
+    permissions.sort();
+    assert_eq!(
+        permissions,
+        [
+            "use editorial transition create_draft",
+            "use editorial transition publish",
+            "use editorial transition send_back",
+        ]
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_broken_export_file_is_told_apart_from_a_newer_one(db: PgPool) {
+    let site = Site::new(db).await;
+    let items = site.items().await;
+    for broken in [
+        json!({}),
+        json!({ "format": -1 }),
+        json!({ "format": 1.5 }),
+        json!({ "format": "2" }),
+        json!([2]),
+    ] {
+        let mut items = items.clone();
+        items.insert("export".into(), broken.clone());
+        let report = site.check(&items).await;
+        assert!(
+            report
+                .problems
+                .iter()
+                .any(|p| p.contains("must say which format")),
+            "{broken}: {report}"
+        );
+    }
+    let mut newer = items.clone();
+    newer.insert("export".into(), json!({ "format": 99 }));
+    let report = site.check(&newer).await;
+    assert!(report.problems.iter().any(|p| p.contains("Update Rustpal")));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn the_notes_about_image_styles_count_correctly(db: PgPool) {
+    let site = Site::new(db).await;
+    let mut items = site.items().await;
+    for style in ["medium", "large", "wide"] {
+        items.remove(&format!("image_style.{style}"));
+    }
+    site.import(&items).await;
+    items.retain(|name, _| !name.starts_with("image_style."));
+    let report = site.check(&items).await;
+    assert!(
+        report
+            .notes
+            .iter()
+            .any(|n| n.contains("the site's image style will be deleted"))
+    );
+    items.remove("export");
+    let report = site.check(&items).await;
+    assert!(
+        report
+            .notes
+            .iter()
+            .any(|n| n.contains("The image style of the site that are not in it are kept (1)")),
+        "{report}"
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn old_views_are_not_shown_as_changed(db: PgPool) {
+    let site = Site::new(db).await;
+    let mut items = site.items().await;
+    let mut news = view(json!(null));
+    news["filters"] = json!([]);
+    items.insert("view.news".into(), news);
+    site.import(&items).await;
+    let mut old = site.items().await;
+    let view = old.get_mut("view.news").unwrap().as_object_mut().unwrap();
+    view.remove("display");
+    view.remove("group_by");
+    assert!(!site.check(&old).await.has_changes());
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn files_from_before_account_settings_and_themes_keep_the_sites(db: PgPool) {
+    let site = Site::new(db).await;
+    let current = site.content.account_settings().await.unwrap();
+    let open = rustpal_entity::AccountSettings {
+        registration: rustpal_entity::Registration::Visitors,
+        fields: vec![],
+    };
+    site.content
+        .save_account_settings(&current, &open)
+        .await
+        .unwrap();
+    let mut items = site.items().await;
+    items.get_mut("site").unwrap()["theme"] = json!("fjord");
+    items.get_mut("site").unwrap()["admin_theme"] = json!("fjord");
+    site.import(&items).await;
+
+    let mut old = site.items().await;
+    old.remove("export");
+    old.remove("accounts");
+    let settings = old.get_mut("site").unwrap().as_object_mut().unwrap();
+    settings.remove("theme");
+    settings.remove("admin_theme");
+    let report = site.check(&old).await;
+    assert!(!report.has_changes(), "{report}");
+    assert!(report.notes.iter().any(|n| n.contains("account settings")));
+    assert!(report.notes.iter().any(|n| n.contains("fjord")));
+    site.import(&old).await;
+    assert_eq!(site.content.account_settings().await.unwrap(), open);
+    assert_eq!(site.items().await["site"]["theme"], "fjord");
+    assert_eq!(site.items().await["site"]["admin_theme"], "fjord");
+
+    // A new file that has a theme sets it, even if it is the default.
+    let mut new = site.items().await;
+    new.get_mut("site").unwrap()["theme"] = json!("default");
+    assert_eq!(names(&site.check(&new).await.changed), ["site"]);
 }

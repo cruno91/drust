@@ -43,6 +43,10 @@ pub async fn import(
     confirmed: Option<&Report>,
 ) -> Result<(Report, bool)> {
     let mut items = items.clone();
+    // Files from before themes say nothing about them.
+    let themes_missing = items
+        .get("site")
+        .is_some_and(|site| site.get("theme").is_none() && site.get("admin_theme").is_none());
     for (name, item) in &mut items {
         fill_defaults(name, item);
     }
@@ -52,11 +56,6 @@ pub async fn import(
         None => 1,
         Some(item) => item["format"].as_u64().unwrap_or(0),
     };
-    // Every site has account settings, so files from before they existed mean
-    // the defaults.
-    items
-        .entry("accounts".to_owned())
-        .or_insert_with(|| json!(AccountSettings::default()));
     let mut tx = db.begin().await?;
     // Nobody else changes the setup in the meantime.
     sqlx::query!("LOCK TABLE config, roles IN SHARE ROW EXCLUSIVE MODE")
@@ -65,6 +64,38 @@ pub async fn import(
     let mut current = Snapshot::take(&mut tx).await?.items;
     current.remove(EXPORT);
     let mut notes = Vec::new();
+    // Every site has account settings. Files from before they were exported
+    // leave the site's own as they are; newer files without them mean the
+    // defaults.
+    if !items.contains_key("accounts") {
+        let default = json!(AccountSettings::default());
+        let own = current.get("accounts").filter(|_| format == 1);
+        if let Some(own) = own.filter(|own| **own != default) {
+            let fields = own["fields"].as_array().map_or(0, Vec::len);
+            notes.push(format!(
+                "This file is from before account settings were exported, so the site's account \
+                 settings are kept: who may register, and {fields} profile {}.",
+                if fields == 1 { "field" } else { "fields" }
+            ));
+        }
+        items.insert("accounts".to_owned(), own.cloned().unwrap_or(default));
+    }
+    // Files from before themes leave the site's own themes as they are.
+    if format == 1
+        && themes_missing
+        && let Some(own) = current.get("site").cloned()
+        && let Some(site) = items.get_mut("site")
+    {
+        let [theme, admin] = ["theme", "admin_theme"].map(|key| own[key].clone());
+        if theme != json!("default") || admin != json!("default") {
+            notes.push(format!(
+                "This file is from before themes, so the site keeps its themes: {theme} for the \
+                 site and {admin} for administration pages."
+            ));
+        }
+        site["theme"] = theme;
+        site["admin_theme"] = admin;
+    }
     // Files from before image styles were exported have none. They leave the
     // site's own as they are, but the ones they do have are imported.
     if (1..2).contains(&format) {
@@ -75,10 +106,15 @@ pub async fn import(
             .map(|(name, item)| (name.clone(), item.clone()))
             .collect();
         if !own.is_empty() {
+            let count = own.len();
+            let these = if count == 1 {
+                "The image style"
+            } else {
+                "The image styles"
+            };
             notes.push(format!(
-                "This file is from before image styles were exported, so the {} image styles \
-                 that the site has and the file does not are kept, not deleted.",
-                own.len()
+                "This file was exported before image styles were. {these} of the site that \
+                 are not in it are kept ({count})."
             ));
         }
         items.extend(own);
@@ -91,15 +127,29 @@ pub async fn import(
             .filter(|name| name.starts_with(IMAGE_STYLE_PREFIX))
             .count();
         if count > 0 {
+            let all = if count == 1 {
+                "the site's image style will be".to_owned()
+            } else {
+                format!("all {count} image styles of the site will be")
+            };
             notes.push(format!(
-                "This file has no image styles, so all {count} image styles of the site will be \
-                 deleted. Images that use them will stop working."
+                "This file has no image styles, so {all} deleted. Images that use them will \
+                 stop working."
             ));
         }
     }
     // Files from before there were workflows have none. They leave the site's
     // own as they are.
     if !items.keys().any(|name| name.starts_with(WORKFLOW_PREFIX)) {
+        if rewrite_old_permissions(&mut items) {
+            notes.push(
+                "This file is from before workflows, so the permissions to publish and archive \
+                 content are changed into the editorial workflow's transitions, and roles that \
+                 can create or edit content get the other transitions, as when the site was \
+                 updated."
+                    .to_owned(),
+            );
+        }
         let own = current
             .iter()
             .filter(|(name, _)| name.starts_with(WORKFLOW_PREFIX));
@@ -108,7 +158,12 @@ pub async fn import(
     let items = &items;
     let mut report = compare(&mut tx, &current, items).await?;
     report.notes.extend(notes);
-    if format == 0 || format > FORMAT {
+    if format == 0 {
+        report.problems.push(format!(
+            "{EXPORT}.json must say which format the files are in, such as {{\"format\": {FORMAT}}}. \
+             Export the files again."
+        ));
+    } else if format > FORMAT {
         report.problems.push(format!(
             "{EXPORT}.json has a format this version of Rustpal does not know. \
              Update Rustpal, or export the files again."
@@ -132,6 +187,70 @@ pub async fn import(
     }
     tx.rollback().await?;
     Ok((report, false))
+}
+
+/// Does to the roles of an old file what the update that added workflows did
+/// to the roles of a site. Returns whether anything changed.
+fn rewrite_old_permissions(items: &mut Items) -> bool {
+    const TRANSITION: &str = "use editorial transition ";
+    let mut changed = false;
+    for (name, item) in items.iter_mut() {
+        if !name.starts_with("role.") {
+            continue;
+        }
+        let Some(list) = item.get("permissions").and_then(Value::as_array) else {
+            continue;
+        };
+        let mut permissions: BTreeSet<String> = list
+            .iter()
+            .filter_map(|permission| permission.as_str().map(str::to_owned))
+            .collect();
+        let before = permissions.clone();
+        let edits = before.iter().any(|permission| edits_content(permission));
+        let publishes = before.contains("publish content");
+        let transitions: &[&str] = match (edits, publishes) {
+            (true, _) => &["create_draft", "submit", "send_back", "restore"],
+            (false, true) => &["create_draft", "send_back"],
+            (false, false) => &[],
+        };
+        permissions.extend(transitions.iter().map(|name| format!("{TRANSITION}{name}")));
+        for (old, new) in [
+            ("publish content", "publish"),
+            ("archive content", "archive"),
+        ] {
+            if permissions.remove(old) {
+                permissions.insert(format!("{TRANSITION}{new}"));
+            }
+        }
+        if permissions != before {
+            item["permissions"] = json!(permissions);
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Whether this is the permission to create or edit content of a type.
+fn edits_content(permission: &str) -> bool {
+    let Some(rest) = permission
+        .strip_prefix("create ")
+        .or_else(|| permission.strip_prefix("edit "))
+        .and_then(|rest| rest.strip_suffix(" content"))
+    else {
+        return false;
+    };
+    let words: Vec<_> = rest.split(' ').collect();
+    let id = |word: &str| {
+        !word.is_empty()
+            && word
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    };
+    match words[..] {
+        [kind] => id(kind),
+        [scope, kind] => matches!(scope, "any" | "own") && id(kind),
+        _ => false,
+    }
 }
 
 async fn compare(db: &mut PgConnection, current: &Items, items: &Items) -> Result<Report> {
