@@ -3,7 +3,7 @@
 use rustpal_core::FieldValue;
 use rustpal_entity::{
     Content, ContentType, FieldDefinition, ListOption, Node, SearchQuery, State, Vocabulary,
-    config, search_counts,
+    config, enqueue_reindex, enqueue_reindex_if_idle, search_counts,
 };
 use serde_json::json;
 use sqlx::PgPool;
@@ -184,9 +184,16 @@ async fn term_names_and_list_labels_are_searchable_and_renaming_reindexes(db: Pg
 
     let term = content.term(term).await.unwrap();
     content.rename_term(&term, "Glacier").await.unwrap();
-    // The change waits for the job.
+    // The change waits for a job that only has the content with the term.
     assert_eq!(find(&content, "volcano").await, ["Trip"]);
-    assert!(content.reindex_batch(0).await.unwrap().is_none());
+    let payload: serde_json::Value =
+        sqlx::query_scalar("SELECT payload FROM jobs WHERE kind = 'search.reindex_nodes'")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(payload["ids"].as_array().unwrap().len(), 1);
+    let ids: Vec<i64> = serde_json::from_value(payload["ids"].clone()).unwrap();
+    content.reindex_nodes(&ids).await.unwrap();
     assert!(find(&content, "volcano").await.is_empty());
     assert_eq!(find(&content, "glacier").await, ["Trip"]);
 }
@@ -290,24 +297,129 @@ async fn searching_can_be_limited_to_types_and_paged(db: PgPool) {
     assert_eq!(content.search_published(&query).await.unwrap().total, 0);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
-async fn changing_a_content_type_asks_for_a_reindex(db: PgPool) {
-    let content = content(&db, "simple", false).await;
-    let before: i64 = sqlx::query_scalar("SELECT count(*) FROM jobs WHERE kind = 'search.reindex'")
-        .fetch_one(&db)
+async fn passes(db: &PgPool) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM jobs WHERE kind = 'search.reindex'")
+        .fetch_one(db)
         .await
-        .unwrap();
+        .unwrap()
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn only_changes_to_fields_and_workflows_ask_for_a_reindex(db: PgPool) {
+    let content = content(&db, "simple", false).await;
+    assert_eq!(passes(&db).await, 0);
     let original = article(false);
     let mut changed = original.clone();
     changed.label = "Story".into();
     content.update_type(&original, &changed).await.unwrap();
-    content.update_type(&changed, &original).await.unwrap();
-    let after: i64 = sqlx::query_scalar("SELECT count(*) FROM jobs WHERE kind = 'search.reindex'")
-        .fetch_one(&db)
+    assert_eq!(passes(&db).await, 0);
+    let mut more = changed.clone();
+    more.fields.push(field("extra", "long_text"));
+    content.update_type(&changed, &more).await.unwrap();
+    assert_eq!(passes(&db).await, 1);
+    // One that has not started is enough.
+    content.update_type(&more, &changed).await.unwrap();
+    assert_eq!(passes(&db).await, 1);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn only_one_pass_waits_or_runs_and_a_request_during_one_restarts_it(db: PgPool) {
+    let content = content(&db, "simple", false).await;
+    let ask = |idle: bool| {
+        let db = db.clone();
+        async move {
+            let mut conn = db.acquire().await.unwrap();
+            if idle {
+                enqueue_reindex_if_idle(&mut conn).await.unwrap();
+            } else {
+                enqueue_reindex(&mut conn).await.unwrap();
+            }
+        }
+    };
+    ask(false).await;
+    // The first batch ran and the next one waits, as in a long pass.
+    sqlx::query("UPDATE jobs SET payload = '{\"after\": 200}' WHERE kind = 'search.reindex'")
+        .execute(&db)
         .await
         .unwrap();
-    // One that has not started is enough.
-    assert_eq!((before, after), (0, 1));
+    ask(false).await;
+    ask(true).await;
+    ask(false).await;
+    assert_eq!(passes(&db).await, 1);
+    // The pass ends, and asks made meanwhile start one more, from the start.
+    sqlx::query("DELETE FROM jobs WHERE kind = 'search.reindex'")
+        .execute(&db)
+        .await
+        .unwrap();
+    rustpal_entity::finish_reindex(&db).await.unwrap();
+    let after: serde_json::Value =
+        sqlx::query_scalar("SELECT payload FROM jobs WHERE kind = 'search.reindex'")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(after["after"], 0);
+    // Without asks, a pass that ends leaves nothing behind, and a new one can start.
+    sqlx::query("DELETE FROM jobs WHERE kind = 'search.reindex'")
+        .execute(&db)
+        .await
+        .unwrap();
+    rustpal_entity::finish_reindex(&db).await.unwrap();
+    assert_eq!(passes(&db).await, 0);
+    ask(true).await;
+    assert_eq!(passes(&db).await, 1);
+    // A pass whose jobs failed for good does not block the next one.
+    sqlx::query("UPDATE jobs SET attempts = max_attempts WHERE kind = 'search.reindex'")
+        .execute(&db)
+        .await
+        .unwrap();
+    ask(false).await;
+    assert_eq!(passes(&db).await, 2);
+    let _ = content;
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_very_large_text_still_saves_and_can_be_found(db: PgPool) {
+    let content = content(&db, "simple", false).await;
+    // Many different two-character words, the worst case for the size of the index.
+    let text: String = (0..150_000u32)
+        .map(|n| {
+            let a = char::from_u32(0x4e00 + n % 5000).unwrap();
+            let b = char::from_u32(0x4e00 + n / 5000 + 100).unwrap();
+            format!("{a}{b} ")
+        })
+        .collect();
+    assert!(text.chars().count() > 400_000);
+    content.save(node("Large page", &text), None).await.unwrap();
+    assert_eq!(find(&content, "large").await, ["Large page"]);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn words_that_say_nothing_are_told_apart_from_no_results(db: PgPool) {
+    let content = content(&db, "english", false).await;
+    content
+        .save(node("Page", "some words"), None)
+        .await
+        .unwrap();
+    for text in ["&|!:*(", "the", "the and of"] {
+        let query = SearchQuery {
+            text: text.into(),
+            ..Default::default()
+        };
+        let page = content.search_published(&query).await.unwrap();
+        assert!(page.nothing_to_search, "{text}");
+        assert!(page.hits.is_empty());
+    }
+    let query = SearchQuery {
+        text: "missing".into(),
+        ..Default::default()
+    };
+    assert!(
+        !content
+            .search_published(&query)
+            .await
+            .unwrap()
+            .nothing_to_search
+    );
 }
 
 #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]

@@ -81,7 +81,9 @@ published content can be found.
 
 Views can have filters that visitors choose (words, a term, a field value, a range of dates or numbers). The values are in the
 address, such as `/news?q=tide&day_from=2026-01-01`. A bad value is ignored. Pages that depend on typed words are not cached. A view can sort by
-**best match**, if it has a filter on words.
+**best match**, if it has a filter on words, or one that visitors fill in. Words that say nothing to search for (only signs, or only very common words) filter nothing.
+
+`/search` is the path of a page of the site. Content or a view that already has this path is hidden by it after an upgrade (the server logs a warning at start), and new content and views cannot use it.
 
 ## Move a site's setup
 

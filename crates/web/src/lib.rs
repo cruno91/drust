@@ -47,7 +47,7 @@ pub use assets::Assets;
 pub use error::{Error, Result};
 pub use module::{modules, modules_with};
 pub use renderer::Renderer;
-pub use search::reindex_job;
+pub use search::reindex_jobs;
 pub use setup::setup;
 
 const CACHED_PAGES: u64 = 10_000;

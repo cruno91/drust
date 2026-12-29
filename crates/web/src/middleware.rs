@@ -90,6 +90,7 @@ pub(crate) async fn cache_pages(
     }
 
     let snapshot = Snapshot::take(&app.db).await?;
+    let names = query_names(request.uri());
     let mut response = next.run(request).await;
     let Some(metadata) = response.extensions().get::<CacheMetadata>().cloned() else {
         return Ok(response);
@@ -122,8 +123,29 @@ pub(crate) async fn cache_pages(
         headers: parts.headers.clone(),
         body: body.clone(),
     };
-    app.pages.set(key, page, &metadata, snapshot);
+    // Values that the page does not read would make a copy for each one.
+    let reads = parts.extensions.get::<QueryNames>();
+    if names
+        .iter()
+        .all(|name| reads.is_some_and(|reads| reads.0.contains(name)))
+    {
+        app.pages.set(key, page, &metadata, snapshot);
+    }
     Ok(Response::from_parts(parts, Body::from(body)))
+}
+
+/// The names in the address that a page reads, put in its response so that the
+/// copy in the cache is only kept for addresses with these.
+#[derive(Clone)]
+pub(crate) struct QueryNames(pub Vec<String>);
+
+fn query_names(uri: &Uri) -> Vec<String> {
+    let query = uri.query().unwrap_or_default();
+    query
+        .split('&')
+        .filter(|part| !part.is_empty())
+        .map(|part| part.split('=').next().unwrap_or_default().to_owned())
+        .collect()
 }
 
 /// The address a page is kept under. The values in the address change what

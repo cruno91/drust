@@ -189,7 +189,7 @@ async fn relevance_puts_the_best_match_first_and_needs_keywords(db: PgPool) {
         .await
         .unwrap_err()
         .to_string();
-    assert!(errors.contains("keywords filter"), "{errors}");
+    assert!(errors.contains("filter on words"), "{errors}");
 }
 
 #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
@@ -201,7 +201,7 @@ async fn exposed_keywords_filter_the_list_and_a_bad_value_changes_nothing(db: Pg
     assert_eq!(site.chosen(&view, &[]).await, ["Jazz", "Rock"]);
     assert_eq!(site.chosen(&view, &[("q", "jazz")]).await, ["Jazz"]);
     assert_eq!(site.chosen(&view, &[("q", "   ")]).await, ["Jazz", "Rock"]);
-    assert_eq!(site.chosen(&view, &[("q", "&|!:*(")]).await.len(), 0);
+    assert_eq!(site.chosen(&view, &[("q", "&|!:*(")]).await.len(), 2);
 }
 
 #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
@@ -351,4 +351,36 @@ fn views_saved_before_exposed_filters_still_load() {
     });
     let view: View = serde_json::from_value(old).unwrap();
     assert!(view.exposed.is_empty());
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn relevance_works_with_the_words_that_visitors_type(db: PgPool) {
+    let site = site(&db).await;
+    site.add("Notes", State::published(), &[("body", text("a zebra"))])
+        .await;
+    site.add("Zebra", State::published(), &[]).await;
+    let mut ranked = view(vec![], vec![exposed("q", ExposedKind::Keywords)]);
+    ranked.sort = Sort {
+        by: SortBy::Relevance,
+        descending: true,
+    };
+    site.views
+        .save(None, &ranked, &PermissionRegistry::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        site.chosen(&ranked, &[("q", "zebra")]).await,
+        ["Zebra", "Notes"]
+    );
+    // Without words, there is nothing to rank by.
+    assert_eq!(site.chosen(&ranked, &[]).await.len(), 2);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn words_that_say_nothing_do_not_hide_the_list(db: PgPool) {
+    let site = site(&db).await;
+    site.add("Jazz", State::published(), &[]).await;
+    let view = view(vec![], vec![exposed("q", ExposedKind::Keywords)]);
+    assert_eq!(site.chosen(&view, &[("q", "&|!:*(")]).await, ["Jazz"]);
+    assert_eq!(site.chosen(&view, &[("q", "the")]).await, ["Jazz"]);
 }

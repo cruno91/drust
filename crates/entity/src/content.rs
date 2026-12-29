@@ -105,8 +105,10 @@ impl Content {
         if original.workflow != changed.workflow {
             tags.extend(self.change_workflow(&mut tx, changed).await?);
         }
-        // Fields and states decide what is searchable.
-        enqueue_reindex(&mut tx).await?;
+        // Fields and states decide what is searchable. A new label does not.
+        if original.fields != changed.fields || original.workflow != changed.workflow {
+            enqueue_reindex(&mut tx).await?;
+        }
         config::update(
             &mut tx,
             &format!("{TYPE_PREFIX}{}", original.id),

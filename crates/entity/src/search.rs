@@ -5,6 +5,8 @@
 //! `revision_id` is the live revision, so a missed update can hide content but
 //! never show content that visitors may not see.
 
+use std::collections::HashMap;
+
 use rustpal_core::{EntityId, FieldType, FieldValue, PluginRegistry};
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgPool, types::Json};
@@ -13,14 +15,20 @@ use crate::{Content, ContentType, LANGCODE, Node, Result, node::Fields};
 
 /// What is kept of a text for the snippets.
 const BODY_LIMIT: usize = 20_000;
-/// What goes into the index for one weight. A search vector can hold 1 MB.
-const INDEXED_LIMIT: usize = 200_000;
+/// What goes into the index in all, for all weights. A search vector holds at
+/// most 1 MB, which text of about 200,000 characters can already reach.
+const INDEXED_LIMIT: usize = 100_000;
+/// What is kept of a title and of the names of terms, before the text.
+const TITLE_LIMIT: usize = 1_000;
+const TERMS_LIMIT: usize = 5_000;
 /// Results on one page.
 pub const SEARCH_PAGE_SIZE: i64 = 20;
 /// How many nodes a reindex job handles at once.
 pub const REINDEX_BATCH: i64 = 200;
 /// The job that rebuilds the index.
 pub const REINDEX_JOB: &str = "search.reindex";
+/// The job that indexes some nodes again.
+pub const REINDEX_NODES_JOB: &str = "search.reindex_nodes";
 
 /// The Postgres text search configuration of the site, which decides how words
 /// are cut up and shortened. A fixed list, because the value ends up in SQL.
@@ -99,21 +107,120 @@ impl SearchLanguage {
     }
 }
 
-/// Asks for a rebuild of the whole index, unless one that has not started is
-/// waiting. Part of the transaction that makes it necessary.
+/// Asks for a rebuild of the whole index. Only one pass runs at a time, on all
+/// servers: if one is running, it starts again from the beginning when it
+/// ends. Part of the transaction that makes the rebuild necessary.
 pub async fn enqueue_reindex(db: &mut PgConnection) -> Result<()> {
-    sqlx::query!(
-        "INSERT INTO jobs (kind, payload)
-        SELECT $1, '{\"after\": 0}'::jsonb
-        WHERE NOT EXISTS (
-            SELECT FROM jobs WHERE kind = $1 AND payload = '{\"after\": 0}'::jsonb
-                AND attempts < max_attempts AND (locked_until IS NULL OR locked_until < now())
-        )",
+    queue_pass(db, true).await
+}
+
+/// Like `enqueue_reindex`, but does nothing while a pass runs. For checks that
+/// find the index incomplete, which it is while a pass is under way.
+pub async fn enqueue_reindex_if_idle(db: &mut PgConnection) -> Result<()> {
+    queue_pass(db, false).await
+}
+
+async fn queue_pass(db: &mut PgConnection, restart_if_busy: bool) -> Result<()> {
+    // The row is locked until the transaction ends, so passes are not started
+    // twice by servers that ask at the same moment.
+    let state = sqlx::query!("SELECT running FROM search_reindex_state FOR UPDATE")
+        .fetch_one(&mut *db)
+        .await?;
+    // A pass whose jobs all failed for good is not running any more.
+    let alive = sqlx::query_scalar!(
+        r#"SELECT EXISTS (
+            SELECT FROM jobs WHERE kind = $1 AND attempts < max_attempts
+        ) AS "alive!""#,
         REINDEX_JOB
+    )
+    .fetch_one(&mut *db)
+    .await?;
+    if state.running && alive {
+        if restart_if_busy {
+            sqlx::query!("UPDATE search_reindex_state SET restart = true")
+                .execute(db)
+                .await?;
+        }
+        return Ok(());
+    }
+    sqlx::query!("UPDATE search_reindex_state SET running = true, restart = false")
+        .execute(&mut *db)
+        .await?;
+    add_pass_job(db, 0).await
+}
+
+async fn add_pass_job(db: &mut PgConnection, after: i64) -> Result<()> {
+    sqlx::query!(
+        "INSERT INTO jobs (kind, payload) VALUES ($1, jsonb_build_object('after', $2::bigint))",
+        REINDEX_JOB,
+        after
     )
     .execute(db)
     .await?;
     Ok(())
+}
+
+/// Called when the last batch of a pass is done: starts again if something
+/// asked for that meanwhile, and otherwise ends the pass.
+pub async fn finish_reindex(db: &PgPool) -> Result<()> {
+    let mut tx = db.begin().await?;
+    let state = sqlx::query!("SELECT restart FROM search_reindex_state FOR UPDATE")
+        .fetch_one(&mut *tx)
+        .await?;
+    if state.restart {
+        sqlx::query!("UPDATE search_reindex_state SET restart = false")
+            .execute(&mut *tx)
+            .await?;
+        add_pass_job(&mut tx, 0).await?;
+    } else {
+        sqlx::query!("UPDATE search_reindex_state SET running = false")
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// The next batch of a pass.
+pub async fn enqueue_reindex_batch(db: &mut PgConnection, after: i64) -> Result<()> {
+    add_pass_job(db, after).await
+}
+
+/// Asks for these nodes to be indexed again, in jobs of one batch each. For
+/// changes that only affect some content, such as the name of a term.
+pub async fn enqueue_reindex_nodes(db: &mut PgConnection, ids: &[i64]) -> Result<()> {
+    for chunk in ids.chunks(usize::try_from(REINDEX_BATCH).unwrap_or(200)) {
+        sqlx::query!(
+            "INSERT INTO jobs (kind, payload) VALUES ($1, jsonb_build_object('ids', $2::bigint[]))",
+            REINDEX_NODES_JOB,
+            chunk
+        )
+        .execute(&mut *db)
+        .await?;
+    }
+    Ok(())
+}
+
+/// The ids of the nodes that refer to the entity, such as a term.
+pub async fn referring_nodes(db: &mut PgConnection, target: i64) -> Result<Vec<i64>> {
+    Ok(sqlx::query_scalar!(
+        r#"SELECT DISTINCT entity_id AS "id!" FROM entity_ref WHERE target_id = $1 ORDER BY 1"#,
+        target
+    )
+    .fetch_all(db)
+    .await?)
+}
+
+/// Whether the words say nothing to search for, such as only operators, or
+/// only words that are too common to count.
+pub async fn is_empty_search(db: &PgPool, language: SearchLanguage, text: &str) -> Result<bool> {
+    Ok(sqlx::query_scalar!(
+        r#"SELECT numnode(websearch_to_tsquery($1::text::regconfig, $2)) = 0 AS "empty!""#,
+        language.as_str(),
+        text
+    )
+    .fetch_one(db)
+    .await?)
 }
 
 /// Makes the index of a node match its live version: indexed if it is
@@ -179,6 +286,9 @@ pub(crate) async fn index_node(
 
     // The title is shown above the snippet, so the snippet is of the text.
     let body = limited(&text, BODY_LIMIT);
+    let title = limited(&live.title, TITLE_LIMIT);
+    let terms = limited(&terms, TERMS_LIMIT);
+    let words = limited(&text, INDEXED_LIMIT - TITLE_LIMIT - TERMS_LIMIT);
     sqlx::query!(
         "INSERT INTO search_index (entity_id, langcode, bundle, revision_id, document, body)
         VALUES ($1, $2, $3, $4,
@@ -193,9 +303,9 @@ pub(crate) async fn index_node(
         content_type.id,
         live.revision_id,
         language.as_str(),
-        limited(&live.title, INDEXED_LIMIT),
-        limited(&text, INDEXED_LIMIT),
-        limited(&terms, INDEXED_LIMIT),
+        title,
+        words,
+        terms,
         body
     )
     .execute(db)
@@ -242,6 +352,8 @@ pub struct SearchPage {
     pub pages: u32,
     /// Results on all pages.
     pub total: i64,
+    /// The words say nothing to search for, such as only operators.
+    pub nothing_to_search: bool,
 }
 
 impl Content {
@@ -258,9 +370,19 @@ impl Content {
                 page,
                 pages: 1,
                 total: 0,
+                nothing_to_search: false,
             });
         }
         let language = SearchLanguage::current(&mut *self.db.acquire().await?).await?;
+        if is_empty_search(&self.db, language, text).await? {
+            return Ok(SearchPage {
+                hits: vec![],
+                page,
+                pages: 1,
+                total: 0,
+                nothing_to_search: true,
+            });
+        }
         let config = language.as_str();
         let total = sqlx::query_scalar!(
             r#"SELECT count(*) AS "total!" FROM search_index AS si
@@ -286,6 +408,7 @@ impl Content {
                 page,
                 pages,
                 total,
+                nothing_to_search: false,
             });
         }
         let rows = sqlx::query!(
@@ -316,13 +439,22 @@ impl Content {
         .fetch_all(&self.db)
         .await?;
         let ids: Vec<i64> = rows.iter().map(|row| row.id).collect();
-        let nodes = self.load_many(&ids).await?;
-        let hits = nodes
+        let mut nodes: HashMap<i64, Node> = self
+            .load_many(&ids)
+            .await?
             .into_iter()
-            .zip(rows)
-            .map(|(node, row)| SearchHit {
-                node,
-                snippet: highlight(&row.snippet),
+            .filter_map(|node| Some((node.id?.0, node)))
+            .collect();
+        // Matched by ID, and only what is published when it is loaded: content
+        // that was deleted or taken offline meanwhile is left out.
+        let hits = rows
+            .into_iter()
+            .filter_map(|row| {
+                let node = nodes.remove(&row.id).filter(Node::is_published)?;
+                Some(SearchHit {
+                    node,
+                    snippet: highlight(&row.snippet),
+                })
             })
             .collect();
         Ok(SearchPage {
@@ -330,6 +462,7 @@ impl Content {
             page,
             pages,
             total,
+            nothing_to_search: false,
         })
     }
 
@@ -343,8 +476,20 @@ impl Content {
         )
         .fetch_all(&self.db)
         .await?;
+        self.reindex_nodes(&ids).await?;
+        Ok(
+            if i64::try_from(ids.len()).unwrap_or(i64::MAX) < REINDEX_BATCH {
+                None
+            } else {
+                ids.last().copied()
+            },
+        )
+    }
+
+    /// Indexes these nodes again. Ones that do not exist are skipped.
+    pub async fn reindex_nodes(&self, ids: &[i64]) -> Result<()> {
         let types = self.types().await?;
-        for id in &ids {
+        for id in ids {
             let mut tx = self.db.begin().await?;
             let bundle = sqlx::query_scalar!(
                 "SELECT bundle FROM entity WHERE id = $1 AND entity_type = 'node' FOR SHARE",
@@ -361,13 +506,7 @@ impl Content {
             }
             tx.commit().await?;
         }
-        Ok(
-            if i64::try_from(ids.len()).unwrap_or(i64::MAX) < REINDEX_BATCH {
-                None
-            } else {
-                ids.last().copied()
-            },
-        )
+        Ok(())
     }
 }
 

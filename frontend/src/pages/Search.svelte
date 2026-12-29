@@ -13,12 +13,13 @@
     type: string | null;
     types: { id: string; label: string }[];
     searched: boolean;
+    nothing_to_search: boolean;
     results: Result[];
     total: number;
     page: number;
     pages: number;
   }
-  let { q, type, types, searched, results, total, page, pages }: Props = $props();
+  let { q, type, types, searched, nothing_to_search, results, total, page, pages }: Props = $props();
 
   let text = $state('');
   let kind = $state('');
@@ -62,7 +63,9 @@
 
 {#if searched}
   <p class="muted" role="status">
-    {total === 0 ? 'Nothing found.' : total === 1 ? '1 result.' : `${total} results.`}
+    {nothing_to_search
+      ? 'These words are too common, or only signs, so there is nothing to look for. Try other words.'
+      : total === 0 ? 'Nothing found.' : total === 1 ? '1 result.' : `${total} results.`}
   </p>
   {#each results as result (result.id)}
     <article class="teaser">

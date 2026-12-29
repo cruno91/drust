@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rustpal_core::{EntityId, FieldValue};
-use rustpal_entity::{ContentType, FieldDefinition, Result};
+use rustpal_entity::{ContentType, FieldDefinition, Result, SearchLanguage, is_empty_search};
 use serde::{Deserialize, Serialize};
 
 use crate::{Bound, Filter, Known, SortBy, View, Views};
@@ -173,7 +173,9 @@ impl Views {
             match &exposed.kind {
                 ExposedKind::Keywords => {
                     let text = control.value.trim();
-                    if !text.is_empty() {
+                    // Words that say nothing, such as only operators, change
+                    // nothing, instead of hiding everything.
+                    if !text.is_empty() && !self.nothing_to_search(text).await? {
                         candidates.push(Filter::Keywords {
                             text: text.to_owned(),
                         });
@@ -255,6 +257,13 @@ impl Views {
             active,
             keywords,
         })
+    }
+}
+
+impl Views {
+    async fn nothing_to_search(&self, text: &str) -> Result<bool> {
+        let language = SearchLanguage::current(&mut *self.db.acquire().await?).await?;
+        is_empty_search(&self.db, language, text).await
     }
 }
 

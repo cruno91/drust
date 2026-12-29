@@ -8,7 +8,7 @@ use rustpal_core::{
 use rustpal_entity::{ACCESS_CONTENT, ContentType, FieldDefinition, Term, id_error, path_error};
 use serde::{Deserialize, Serialize};
 
-use crate::exposed::ExposedFilter;
+use crate::exposed::{ExposedFilter, ExposedKind};
 
 /// What views can use.
 pub struct Known<'a> {
@@ -288,15 +288,20 @@ impl View {
                 errors.insert(format!("filters.{index}"), error.into());
             }
         }
-        if self.sort.by == SortBy::Relevance
-            && !self
-                .filters
+        // The words can also be the ones that visitors type.
+        let words = self
+            .filters
+            .iter()
+            .any(|filter| matches!(filter, Filter::Keywords { .. }))
+            || self
+                .exposed
                 .iter()
-                .any(|filter| matches!(filter, Filter::Keywords { .. }))
-        {
+                .any(|exposed| matches!(exposed.kind, ExposedKind::Keywords));
+        if self.sort.by == SortBy::Relevance && !words {
             errors.insert(
                 "sort".into(),
-                "Add a keywords filter, or choose another order.".into(),
+                "Add a filter on words, or one that visitors fill in, or choose another order."
+                    .into(),
             );
         }
         if let SortBy::Field(field) = &self.sort.by

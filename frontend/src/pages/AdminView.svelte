@@ -327,7 +327,7 @@
     <select bind:value={form.sortBy}>
       <option value="created">Date created</option>
       <option value="title">Title</option>
-      <option value="relevance">Best match for the words (needs a filter on words)</option>
+      <option value="relevance">Best match for the words (needs a filter on words, also one that visitors fill in)</option>
       {#each sortable as field (field.name)}
         <option value={`field:${field.name}`}>{field.label}</option>
       {/each}

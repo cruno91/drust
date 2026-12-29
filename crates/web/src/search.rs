@@ -4,11 +4,9 @@ use std::{sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use rustpal_core::Plugin;
-use rustpal_entity::{ACCESS_CONTENT, Content, REINDEX_JOB, SearchQuery};
+use rustpal_entity::{ACCESS_CONTENT, Content, REINDEX_JOB, REINDEX_NODES_JOB, SearchQuery};
 use rustpal_extend::{Access, Reply, Request, Route, RouteError};
-use rustpal_system::{
-    CheckResult, JobError, JobHandler, ScheduledTask, Severity, StatusCheck, enqueue,
-};
+use rustpal_system::{CheckResult, JobError, JobHandler, ScheduledTask, Severity, StatusCheck};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -74,6 +72,7 @@ async fn page(request: Request) -> Result<Reply, RouteError> {
             "type": kind,
             "types": options,
             "searched": !text.is_empty(),
+            "nothing_to_search": found.nothing_to_search,
             "results": results,
             "total": found.total,
             "page": found.page,
@@ -82,14 +81,22 @@ async fn page(request: Request) -> Result<Reply, RouteError> {
     ))
 }
 
-/// The job that rebuilds the search index. It needs the field types of every
-/// module, so it is made from `Modules::content` and not by a module.
-pub fn reindex_job(content: Arc<Content>, db: PgPool) -> Arc<dyn JobHandler> {
-    Arc::new(Reindex(content, db))
+/// The jobs that rebuild the search index, and index some content again.
+/// They need the field types of every module, so they are made from
+/// `Modules::content` and not by a module.
+pub fn reindex_jobs(content: Arc<Content>, db: PgPool) -> Vec<Arc<dyn JobHandler>> {
+    vec![
+        Arc::new(Reindex(content.clone(), db)),
+        Arc::new(ReindexNodes(content)),
+    ]
+}
+
+fn failed(error: rustpal_entity::Error) -> JobError {
+    JobError::Failed(error.to_string())
 }
 
 /// Indexes content in batches, so that no one job holds the queue for long.
-struct Reindex(pub Arc<Content>, pub PgPool);
+struct Reindex(Arc<Content>, PgPool);
 
 #[derive(Deserialize)]
 struct After {
@@ -109,15 +116,48 @@ impl Plugin for Reindex {
 impl JobHandler for Reindex {
     async fn run(&self, payload: Value) -> Result<(), JobError> {
         let After { after } = serde_json::from_value(payload)?;
-        let failed = |error: rustpal_entity::Error| JobError::Failed(error.to_string());
         let next = self.0.reindex_batch(after).await.map_err(failed)?;
-        if let Some(next) = next {
-            let mut db = (self.1.acquire().await).map_err(|e| JobError::Failed(e.to_string()))?;
-            enqueue(&mut db, REINDEX_JOB, &json!({ "after": next }), None)
+        match next {
+            Some(next) => {
+                let mut db = self
+                    .1
+                    .acquire()
+                    .await
+                    .map_err(|e| JobError::Failed(e.to_string()))?;
+                rustpal_entity::enqueue_reindex_batch(&mut db, next)
+                    .await
+                    .map_err(failed)?;
+            }
+            None => rustpal_entity::finish_reindex(&self.1)
                 .await
-                .map_err(|error| JobError::Failed(error.to_string()))?;
+                .map_err(failed)?,
         }
         Ok(())
+    }
+}
+
+/// Indexes some content again, such as what has a term that was renamed.
+struct ReindexNodes(Arc<Content>);
+
+#[derive(Deserialize)]
+struct Ids {
+    ids: Vec<i64>,
+}
+
+impl Plugin for ReindexNodes {
+    fn id(&self) -> &str {
+        REINDEX_NODES_JOB
+    }
+    fn label(&self) -> &str {
+        "Index some content for search again"
+    }
+}
+
+#[async_trait]
+impl JobHandler for ReindexNodes {
+    async fn run(&self, payload: Value) -> Result<(), JobError> {
+        let Ids { ids } = serde_json::from_value(payload)?;
+        self.0.reindex_nodes(&ids).await.map_err(failed)
     }
 }
 
@@ -170,7 +210,7 @@ impl ScheduledTask for QueueReindex {
             .map_err(listener)?;
         if published != indexed {
             let mut db = self.0.acquire().await?;
-            rustpal_entity::enqueue_reindex(&mut db)
+            rustpal_entity::enqueue_reindex_if_idle(&mut db)
                 .await
                 .map_err(listener)?;
         }

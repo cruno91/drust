@@ -4133,3 +4133,73 @@ async fn a_view_with_a_value_filter_is_cached_for_each_choice(db: PgPool) {
     assert_eq!(count(visitor.get("/sizes?x=1&size=large").await), 1);
     assert_eq!(count(visitor.get("/sizes").await), 2);
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn the_search_path_cannot_be_taken_by_content_or_a_view(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    let mut node = article("Mine", None);
+    node["alias"] = json!("/search");
+    assert_eq!(
+        admin.post("/node/add/article", node).await.status,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let view = json!({
+        "id": "mine", "label": "Mine", "path": "/search", "permission": null,
+        "content_type": "article", "filters": [],
+        "sort": { "by": "title", "descending": false }, "page_size": 10,
+    });
+    let reply = admin
+        .post("/admin/views", json!({ "original": null, "changed": view }))
+        .await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn words_that_say_nothing_get_a_message_and_not_an_empty_page(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let props = visitor.get("/search?q=%26%7C!").await.props();
+    assert_eq!(props["nothing_to_search"], true);
+    let props = visitor.get("/search?q=missing").await.props();
+    assert_eq!(props["nothing_to_search"], false);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn values_that_a_page_does_not_read_do_not_make_copies_in_the_cache(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    article_with_new_fields(&admin).await;
+    let mut node = article("Original", None);
+    node["alias"] = json!("");
+    node["fields"] = json!({ "size": [{ "type": "text", "value": "large" }] });
+    admin.post("/node/add/article", node).await;
+    let view = json!({
+        "id": "sizes", "label": "Sizes", "path": "/sizes", "permission": null,
+        "content_type": "article", "filters": [],
+        "sort": { "by": "title", "descending": false }, "page_size": 10,
+        "exposed": [{ "key": "size", "label": "Size", "kind": { "type": "equals", "field": "size" } }],
+    });
+    admin
+        .post("/admin/views", json!({ "original": null, "changed": view }))
+        .await;
+    let title = |reply: Reply| {
+        reply.props()["nodes"][0]["title"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    // The first visits fill the cache, or not.
+    for url in ["/sizes?size=large", "/sizes?size=large&junk=1"] {
+        assert_eq!(title(visitor.get(url).await), "Original");
+    }
+    // Changed behind the cache's back, which only a kept copy does not show.
+    sqlx::query("UPDATE revision_translation SET title = 'Changed'")
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(title(visitor.get("/sizes?size=large").await), "Original");
+    assert_eq!(
+        title(visitor.get("/sizes?size=large&junk=1").await),
+        "Changed"
+    );
+}

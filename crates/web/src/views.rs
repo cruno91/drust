@@ -12,7 +12,10 @@ use rustpal_views::{ADMINISTER_VIEWS, Control, Display, Results, Table, View, Vi
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{App, Error, Result, admin::defined_permissions, node::summary, visitor::Visitor};
+use crate::{
+    App, Error, Result, admin::defined_permissions, middleware::QueryNames, node::summary,
+    visitor::Visitor,
+};
 
 struct ViewPage {
     view: View,
@@ -79,7 +82,19 @@ pub(crate) async fn show(app: &App, visitor: &Visitor, view: View, uri: &Uri) ->
     if exposed.keywords {
         return Ok(visitor.page(shown.component(), shown.props()?));
     }
-    visitor.show(&shown)
+    // The values the page reads, so that others do not make copies of it.
+    let mut names = vec!["page".to_owned()];
+    for control in &shown.controls {
+        if control.input == "range" {
+            names.push(format!("{}_from", control.key));
+            names.push(format!("{}_to", control.key));
+        } else {
+            names.push(control.key.clone());
+        }
+    }
+    let mut response = visitor.show(&shown)?;
+    response.extensions_mut().insert(QueryNames(names));
+    Ok(response)
 }
 
 async fn rows(app: &App, visitor: &Visitor, view: &View, results: &Results) -> Result<Table> {

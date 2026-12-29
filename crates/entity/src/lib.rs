@@ -29,8 +29,9 @@ pub use field_types::{built_in as built_in_field_types, is_email};
 pub use node::{Fields, NODE_LIST_TAG, Node, WaitingDraft};
 pub use references::{References, index_references, referenced_ids};
 pub use search::{
-    REINDEX_JOB, SEARCH_PAGE_SIZE, SearchHit, SearchLanguage, SearchPage, SearchQuery,
-    enqueue_reindex, search_counts,
+    REINDEX_JOB, REINDEX_NODES_JOB, SEARCH_PAGE_SIZE, SearchHit, SearchLanguage, SearchPage,
+    SearchQuery, enqueue_reindex, enqueue_reindex_batch, enqueue_reindex_if_idle,
+    enqueue_reindex_nodes, finish_reindex, is_empty_search, referring_nodes, search_counts,
 };
 pub use state::State;
 pub use store::{create_entity, update_entity};

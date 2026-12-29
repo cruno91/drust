@@ -17,3 +17,12 @@ CREATE INDEX search_index_document ON search_index USING gin (document);
 
 -- Content from before the index existed is indexed in the background: the
 -- task "queue the search index" notices that the index is incomplete.
+
+-- One row that keeps a full rebuild of the index to one pass at a time, on
+-- every server. `restart` asks for another pass once the running one ends.
+CREATE TABLE search_reindex_state (
+    only_row boolean PRIMARY KEY DEFAULT true CHECK (only_row),
+    running boolean NOT NULL DEFAULT false,
+    restart boolean NOT NULL DEFAULT false
+);
+INSERT INTO search_reindex_state DEFAULT VALUES;
