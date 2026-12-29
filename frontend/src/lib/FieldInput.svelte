@@ -28,11 +28,26 @@
     return values.some((item) => item.type === 'text' && item.value === key);
   }
 
+  /** Stored values that the field no longer offers. They stay visible, so they can be unticked. */
+  const stale = $derived(
+    values.flatMap((item) =>
+      item.type === 'text' &&
+      item.value !== '' &&
+      !field.choices.some((choice) => choice.key === item.value)
+        ? [item.value]
+        : [],
+    ),
+  );
+
+  /** Keeps the values in the order of the choices, with stale ones last. */
   function choose(key: string, chosen: boolean) {
-    const rest = values.filter(
-      (item) => !(item.type === 'text' && (item.value === key || item.value === '')),
-    );
-    values = chosen ? [...rest, { type: 'text', value: key }] : rest;
+    const kept = new Set(stale);
+    for (const choice of field.choices) {
+      if (choice.key === key ? chosen : isChosen(choice.key)) kept.add(choice.key);
+    }
+    if (!chosen) kept.delete(key);
+    const order = [...field.choices.map((choice) => choice.key), ...stale];
+    values = order.filter((value) => kept.has(value)).map((value) => ({ type: 'text', value }));
   }
 </script>
 
@@ -47,6 +62,12 @@
           onchange={(event) => choose(choice.key, event.currentTarget.checked)}
         />
         {choice.label}
+      </label>
+    {/each}
+    {#each stale as key (key)}
+      <label class="check">
+        <input type="checkbox" checked onchange={() => choose(key, false)} />
+        {key} (no longer offered)
       </label>
     {/each}
   {:else}

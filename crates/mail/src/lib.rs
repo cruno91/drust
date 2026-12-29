@@ -94,14 +94,24 @@ impl Outbox {
     }
 }
 
+/// A setting from the environment. An empty one counts as not set, as a
+/// compose file leaves it when `.env` has no line for it.
+fn setting(name: &str) -> Option<String> {
+    present(env::var(name).ok())
+}
+
+fn present(value: Option<String>) -> Option<String> {
+    value.filter(|value| !value.trim().is_empty())
+}
+
 const DEFAULT_FROM: &str = "rustpal@localhost";
 
 impl Mailer {
     /// SMTP if `SMTP_URL` is set (such as `smtp://user:pass@host:587`),
     /// otherwise `Log`. `MAIL_FROM` is the sender address.
     pub fn from_env() -> Result<Self> {
-        let from = env::var("MAIL_FROM").unwrap_or_else(|_| DEFAULT_FROM.to_owned());
-        let Ok(url) = env::var("SMTP_URL") else {
+        let from = setting("MAIL_FROM").unwrap_or_else(|| DEFAULT_FROM.to_owned());
+        let Some(url) = setting("SMTP_URL") else {
             return Ok(Self::log(&from));
         };
         Self::smtp(&url, &from)
@@ -211,6 +221,15 @@ mod tests {
             subject: "Hello".to_owned(),
             text: "Body".to_owned(),
         }
+    }
+
+    #[test]
+    fn empty_settings_count_as_not_set() {
+        assert_eq!(present(Some(String::new())), None);
+        assert_eq!(
+            present(Some("smtp://host".into())).as_deref(),
+            Some("smtp://host")
+        );
     }
 
     #[test]

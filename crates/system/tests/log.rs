@@ -180,3 +180,26 @@ async fn a_full_queue_drops_entries_without_waiting_and_logs_the_count_later(db:
             .unwrap();
     assert_eq!(kept, 10_000);
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn what_the_driver_says_about_writing_the_log_is_not_written_to_the_log(db: PgPool) {
+    use sqlx::{ConnectOptions, postgres::PgPoolOptions};
+    use tracing::instrument::WithSubscriber;
+
+    // Every statement is "slow", so the driver warns about the writer's own insert.
+    let options = (*db.connect_options())
+        .clone()
+        .log_slow_statements(log::LevelFilter::Warn, Duration::ZERO);
+    let noisy = PgPoolOptions::new().connect_with(options).await.unwrap();
+
+    let (layer, writer) = log_layer();
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let dispatch = tracing::Dispatch::new(tracing_subscriber::registry().with(layer));
+    let writer = tokio::spawn(writer.run(noisy, stopped).with_subscriber(dispatch.clone()));
+    tracing::dispatcher::with_default(&dispatch, || tracing::warn!("live"));
+    tokio::time::sleep(Duration::from_millis(3500)).await;
+    stop.send_replace(true);
+    writer.await.unwrap();
+
+    assert_eq!(messages(&db, LogFilter::default()).await, ["live"]);
+}

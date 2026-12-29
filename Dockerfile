@@ -3,10 +3,13 @@
 #   docker build -t rustpal .                      the program (the last stage)
 #   docker build --target renderer -t rustpal-renderer .
 #
+# Every base image is pinned by its digest, so the same commit builds the same
+# image. The README says how to update them.
+#
 # See "Running in production" in the README, and deploy/compose.yaml.
 
 # --- The frontend: browser files, and the program that renders pages on the server.
-FROM node:24-slim AS frontend
+FROM node:24-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS frontend
 WORKDIR /app
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci --no-fund --no-audit
@@ -15,7 +18,7 @@ RUN npm run build
 
 # --- The program. The queries were checked when the code was written, and their
 # answers are saved in .sqlx, so building needs no database.
-FROM rust:1-slim-trixie AS build
+FROM rust:1.101-slim-trixie@sha256:80ef3a39857119e38e07dec5b547e64e0834a0454a94786fd3b4addf82d18f97 AS build
 ENV SQLX_OFFLINE=true CARGO_TERM_COLOR=never CARGO_PROFILE_RELEASE_STRIP=true
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
@@ -28,7 +31,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     && mkdir -p /out/data/media
 
 # --- The page renderer: one JavaScript file, which needs nothing else.
-FROM node:24-alpine AS renderer
+FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS renderer
 WORKDIR /app
 COPY --from=frontend /app/dist/ssr/ssr.js ./ssr.js
 USER node
@@ -38,14 +41,15 @@ CMD ["node", "/app/ssr.js"]
 # --- What runs. It is the last stage, so it is what `docker build .` makes.
 # Distroless: the C library and certificates (for email and S3 over TLS), a
 # user that is not root (uid 65532), and no shell.
-FROM gcr.io/distroless/cc-debian13:nonroot AS rustpal
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd AS rustpal
 COPY --from=build --chown=65532:65532 /out/data /data
 COPY --from=build /out/rustpal /usr/local/bin/rustpal
-COPY --from=frontend /app/dist /app/frontend/dist
+# The renderer (dist/ssr) has its own image.
+COPY --from=frontend /app/dist/assets /app/frontend/dist/assets
+COPY --from=frontend /app/dist/.vite /app/frontend/dist/.vite
 ENV ADDRESS=0.0.0.0:3000 \
     FRONTEND_DIST=/app/frontend/dist \
     MEDIA_DIR=/data/media
 USER nonroot
-VOLUME /data/media
 EXPOSE 3000
 ENTRYPOINT ["rustpal"]

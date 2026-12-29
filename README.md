@@ -109,7 +109,8 @@ AWS_ENDPOINT=https://<account>.r2.cloudflarestorage.com   # leave out for Amazon
 ```
 
 The usual `AWS_*` variables of the AWS tools are read (and on Amazon, an instance role works too). The bucket must
-already exist. The status page writes and removes a small file to check that the storage works. Files that
+already exist. At start-up the program writes and removes a small file there, and stops with the reason (the bucket,
+the endpoint and the answer, never the keys) if it cannot. The status page repeats the check and the log says why it failed. Files that
 are already in `media` are not moved: copy them into the bucket with the tool of your choice (the file names are
 the same) before switching. Without `STORAGE_URL`, nothing changes.
 
@@ -131,7 +132,9 @@ site up -d --build
 site run --rm rustpal setup admin     # asks for a password
 ```
 
-Point the domain's DNS at the server first, and keep ports 80 and 443 open. The image is about 95 MB, runs as
+Point the domain's DNS at the server first, and keep ports 80 and 443 open. A setting that `deploy/.env` leaves
+empty counts as not set. The program has no health check (the image has no shell), so for the seconds that
+migrations take, Caddy answers 502; this stops by itself. The image is about 95 MB, runs as
 a user that is not root (uid 65532) and has no shell. Only Caddy publishes ports; Postgres and the renderer are
 not reachable from outside.
 
@@ -159,6 +162,11 @@ Uploads in the `media` volume are copied with
 (the volume's name starts with the folder that holds the compose file); in S3, use the bucket's own versioning
 or copies. Try a restore on another machine now and then, because a backup that was never restored is a guess.
 
+**Pinned images.** Every base image in the `Dockerfile` and `deploy/compose.yaml` is named by its digest, so a
+rebuild of the same commit gives the same image. To update one, pull the tag and read its digest
+(`docker buildx imagetools inspect node:24-slim`), then replace the part after `@` in every place the image appears,
+build, and run the checks. The GitHub actions are pinned to commits in the same way, with the version in a comment.
+
 **Upgrading.** Pull the new code, then `site up -d --build`. The program brings the database up to date every time
 it starts (migrations run in one go before it listens), so take a backup first: migrations are not undone by
 going back to older code. Rebuild the renderer together with the program, because they share the pages. The log page and the status page show whether the start went well.
@@ -166,7 +174,7 @@ going back to older code. Rebuild the renderer together with the program, becaus
 ## Checks on every push
 
 `.github/workflows/check.yml` runs `scripts/check.sh` against a Postgres service and then the browser test
-(`scripts/e2e.sh`), on every push and pull request, and fails if the commit left `.sqlx` or formatting out of
+(`scripts/e2e.sh`), on every pull request and every push to `main`, and fails if the commit left `.sqlx` (new files too) or formatting out of
 date. To switch it on, put the repository on GitHub (nothing else is needed: the workflow uses no secrets). The
 first run takes a while, because the build is not cached yet. Screenshots of a failed browser test are kept as
 an artifact of the run.
@@ -285,7 +293,8 @@ async fn show(request: Request) -> Result<Reply, RouteError> {
   path an existing alias or view already has, the server logs a warning for each one that it now hides.
 - **Frontend:** the component named in the reply is a Svelte file in `frontend/src/pages`, as for any page. A module
   crate cannot bring its own frontend files, and a name with no file shows a page that says which file is missing
-  (and logs it to the browser's console).
+  (in the browser's console). Only a development build shows visitors which file; on a live site they read
+  "This page could not be shown."
 - Only `GET` and `POST`, JSON bodies (a body with another `Content-Type` gets status 415) and no file uploads
   are supported. For those, add a route to `lib.rs` as before.
   `GET /admin/reports/logs` is an example: it is served by the `system` module in `crates/extend/src/built_in.rs`.
