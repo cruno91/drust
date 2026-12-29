@@ -568,6 +568,16 @@ async fn apply(
         add_errors("accounts".into(), accounts.errors(content, &types));
     }
     let roles = read_roles(&items, &permissions, problems)?;
+    if let Some(accounts) = &accounts {
+        for id in &accounts.two_factor_roles {
+            if RoleId::new(id.as_str())
+                .ok()
+                .is_none_or(|id| roles.get(&id).is_none())
+            {
+                problems.push(format!("accounts: two-factor role `{id}` does not exist"));
+            }
+        }
+    }
     if !report.problems.is_empty() {
         return Ok(());
     }

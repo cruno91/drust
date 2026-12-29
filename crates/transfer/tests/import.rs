@@ -337,6 +337,27 @@ async fn account_settings_are_moved_and_checked(db: PgPool) {
 }
 
 #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn roles_that_need_two_factor_are_moved_and_must_exist(db: PgPool) {
+    let site = Site::new(db).await;
+    let mut items = site.items().await;
+    items.insert(
+        "accounts".into(),
+        json!({ "registration": "admins_only", "two_factor_roles": ["authenticated"], "fields": [] }),
+    );
+    site.import(&items).await;
+    let settings = site.content.account_settings().await.unwrap();
+    assert_eq!(settings.two_factor_roles, ["authenticated"]);
+
+    items.insert(
+        "accounts".into(),
+        json!({ "registration": "admins_only", "two_factor_roles": ["ghost"], "fields": [] }),
+    );
+    let report = site.check(&items).await;
+    assert_eq!(report.problems.len(), 1, "{:?}", report.problems);
+    assert!(report.problems[0].contains("ghost"));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
 async fn profile_fields_of_every_allowed_type_survive_export_and_import(db: PgPool) {
     let site = Site::new(db).await;
     let mut items = site.items().await;
@@ -385,6 +406,7 @@ async fn files_without_account_settings_mean_the_defaults(db: PgPool) {
     let open = rustpal_entity::AccountSettings {
         registration: rustpal_entity::Registration::Visitors,
         fields: vec![],
+        ..Default::default()
     };
     site.content
         .save_account_settings(&current, &open)
@@ -940,6 +962,7 @@ async fn files_from_before_account_settings_and_themes_keep_the_sites(db: PgPool
     let open = rustpal_entity::AccountSettings {
         registration: rustpal_entity::Registration::Visitors,
         fields: vec![],
+        ..Default::default()
     };
     site.content
         .save_account_settings(&current, &open)

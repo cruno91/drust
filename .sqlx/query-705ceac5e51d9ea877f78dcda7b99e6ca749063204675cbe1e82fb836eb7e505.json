@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO user_totp (user_id, secret, confirmed_at) VALUES ($1, '\\x00', now())",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "705ceac5e51d9ea877f78dcda7b99e6ca749063204675cbe1e82fb836eb7e505"
+}

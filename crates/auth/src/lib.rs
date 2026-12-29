@@ -9,6 +9,7 @@ mod permission;
 mod role;
 mod role_store;
 pub mod totp;
+mod two_factor;
 mod user;
 
 pub use account::{Account, AccountPermissions, UserId};
@@ -21,4 +22,4 @@ pub use permission::{
     permissions,
 };
 pub use role::{Grants, Role, RoleId, Roles};
-pub use user::{EmailChange, NewUser, User, UserSummary};
+pub use user::{EmailChange, LogIn, NewUser, User, UserSummary};

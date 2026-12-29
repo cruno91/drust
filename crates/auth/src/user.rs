@@ -22,6 +22,15 @@ pub struct User {
     pub account: Account,
 }
 
+/// What a correct name and password lead to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LogIn {
+    /// The token of the new session.
+    Session(String),
+    /// The token of a challenge: a code is still needed before a session starts.
+    Challenge(String),
+}
+
 /// A user as shown to administrators.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UserSummary {
@@ -117,13 +126,31 @@ impl User {
     }
 
     /// Starts a session and returns its token, or `None` if the name or
-    /// password is wrong or the user is blocked.
+    /// password is wrong, the user is blocked, or they still have to give a
+    /// code (see `log_in_step`).
     pub async fn log_in(
         db: &PgPool,
         name: &str,
         password: &str,
         address: IpAddr,
     ) -> Result<Option<String>> {
+        Ok(
+            match Self::log_in_step(db, name, password, address).await? {
+                Some(LogIn::Session(token)) => Some(token),
+                Some(LogIn::Challenge(_)) | None => None,
+            },
+        )
+    }
+
+    /// Checks the name and password. Someone who uses two-factor login gets a
+    /// challenge to answer with a code instead of a session; `None` means the
+    /// name or password is wrong or the user is blocked.
+    pub async fn log_in_step(
+        db: &PgPool,
+        name: &str,
+        password: &str,
+        address: IpAddr,
+    ) -> Result<Option<LogIn>> {
         let name = name.trim();
         login_limit::start(db, name, address).await?;
         let user = sqlx::query!(
@@ -149,19 +176,44 @@ impl User {
         }
 
         login_limit::clear(db, name, address).await?;
+        if crate::two_factor::is_enrolled(db, UserId(user.id)).await? {
+            let token = crate::two_factor::start_challenge(db, UserId(user.id)).await?;
+            return Ok(Some(LogIn::Challenge(token)));
+        }
+        Ok(Some(LogIn::Session(
+            Self::start_session(db, UserId(user.id), false).await?,
+        )))
+    }
+
+    /// Starts a session for someone who is already known to be who they say
+    /// they are, and returns its token. `via_sso` is for sessions that began
+    /// at an identity provider, which has its own second step.
+    pub async fn start_session(db: &PgPool, id: UserId, via_sso: bool) -> Result<String> {
         let token = new_token();
         sqlx::query!("DELETE FROM sessions WHERE expires_at < now()")
             .execute(db)
             .await?;
         sqlx::query!(
-            "INSERT INTO sessions (token_hash, user_id, expires_at)
-            VALUES ($1, $2, now() + interval '14 days')",
+            "INSERT INTO sessions (token_hash, user_id, expires_at, via_sso)
+            VALUES ($1, $2, now() + interval '14 days', $3)",
             hash_token(&token),
-            user.id
+            id.0,
+            via_sso
         )
         .execute(db)
         .await?;
-        Ok(Some(token))
+        Ok(token)
+    }
+
+    /// Whether a session began at an identity provider.
+    pub async fn is_sso_session(db: &PgPool, token: &str) -> Result<bool> {
+        Ok(sqlx::query_scalar!(
+            "SELECT via_sso FROM sessions WHERE token_hash = $1",
+            hash_token(token)
+        )
+        .fetch_optional(db)
+        .await?
+        .unwrap_or(false))
     }
 
     /// The user a session belongs to, or `None` if it is no longer valid.
