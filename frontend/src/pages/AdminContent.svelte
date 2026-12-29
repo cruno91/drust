@@ -133,7 +133,7 @@
 {/if}
 {#if errors?.form}<p class="error" role="alert">{errors.form}</p>{/if}
 
-<form class="row" role="search" onsubmit={filter}>
+<form class="row filters" role="search" onsubmit={filter}>
   <label>
     Title
     <input type="search" bind:value={search} />
@@ -193,7 +193,7 @@
               onchange={toggleAll}
             />
           </th>
-          <th>Title</th><th>Type</th><th>Status</th><th></th>
+          <th>Title</th><th>Status</th><th></th>
         </tr>
       </thead>
       <tbody>
@@ -207,8 +207,10 @@
                 bind:group={selected}
               />
             </td>
-            <td><Link href={node.draft ? `/node/${node.id}/draft` : node.url}>{node.title}</Link></td>
-            <td>{node.type}</td>
+            <td>
+              <Link href={node.draft ? `/node/${node.id}/draft` : node.url}>{node.title}</Link>
+              <br /><span class="muted">{node.type}</span>
+            </td>
             <td>
               {label(node.state)}{node.draft
                 ? `, newer version: ${label(node.draft).toLowerCase()}`
@@ -236,3 +238,14 @@
     {/if}
   </p>
 {/if}
+
+<style>
+  /* Labels above their boxes, and the button level with the boxes. */
+  .filters {
+    align-items: flex-end;
+  }
+  .filters label {
+    display: flex;
+    flex-direction: column;
+  }
+</style>

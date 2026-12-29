@@ -66,6 +66,10 @@ and publish, change their state or delete them in one go. Each item is checked a
 would be; the page then says what was done and what was refused, and why. At most 100 items at a
 time.
 
+The transition rule applies to content pages, the content list, history and the API. Views, menus and the
+editor's link search still use the plain access check, so a role that only holds such a transition does
+not find that content there.
+
 A content type or vocabulary can be deleted from its own page, but only when nothing uses it: no
 content or terms, no field of another type, profile field or view that refers to it. The page says
 what uses it. Its permissions are removed from the roles. A page of history has 50 versions.
