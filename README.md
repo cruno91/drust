@@ -58,6 +58,11 @@ cargo run -- import config/             # asks first; --yes skips the question
 
 Import makes the site the same as the files, so it also deletes what is not in them.
 
+Files made by older versions of Rustpal are still accepted. Exports now include `export.json`, which says which
+format they are in. A file without it is from before image styles were exported, so the site's image styles that the
+file does not list are kept; `--dry-run` says so. A file that has `export.json` but no image styles deletes them
+all, and `--dry-run` warns about that.
+
 ## Work on it
 
 | Task | Command |

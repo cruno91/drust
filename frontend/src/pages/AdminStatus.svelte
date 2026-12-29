@@ -29,7 +29,7 @@
 
 <h1>Status</h1>
 
-<ul class="plain">
+<ul class="cards">
   {#each checks as check, index (index)}
     <li class="card">
       <strong>{check.title}: {words[check.severity]}</strong>
@@ -40,7 +40,7 @@
 
 {#if failedJobs.length > 0}
   <h2>Failed jobs</h2>
-  <ul class="plain">
+  <ul class="cards">
     {#each failedJobs as job (job.id)}
       <li class="card">
         <strong>{job.kind}</strong>
@@ -53,3 +53,21 @@
     {/each}
   </ul>
 {/if}
+
+<style>
+  .cards {
+    display: grid;
+    gap: 0.75rem;
+    margin: 0 0 1rem;
+    padding: 0;
+    list-style: none;
+  }
+
+  .card {
+    gap: 0.5rem;
+  }
+
+  .card p {
+    margin: 0;
+  }
+</style>
