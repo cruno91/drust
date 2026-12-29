@@ -11,6 +11,7 @@ use rustpal_entity::{
     ACCESS_CONTENT, ContentType, LANGCODE, Node, Operation, State as ContentState, referenced_ids,
 };
 use rustpal_media::Media;
+use rustpal_views::Selection;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
@@ -21,6 +22,7 @@ use crate::{
     caller::Caller,
     include::{self, Options},
     problem::{Problem, Result},
+    query::ListQuery,
 };
 
 const DEFAULT_LIMIT: u32 = 20;
@@ -90,23 +92,58 @@ pub(crate) async fn list(
     caller.require(&ACCESS_CONTENT)?;
     let content_type = api.content.content_type(&content_type).await?;
     let (Query(page), Query(filter)) = (page?, filter?);
-    let options = Options::parse(&pairs(raw), &api.content.types().await?)?;
+    let pairs = pairs(raw);
+    let options = Options::parse(&pairs, &api.content.types().await?)?;
     let limit = page.limit()?;
-    let mut ids = sqlx::query_scalar!(
-        "SELECT entity.id FROM entity
-        JOIN revision_translation ON revision_id = current_revision AND langcode = $1
-        WHERE entity_type = 'node' AND bundle = $2 AND state = $3
-            AND ($4::bigint IS NULL OR entity.id < $4)
-        ORDER BY entity.id DESC LIMIT $5",
-        LANGCODE,
-        content_type.id,
-        &filter.state as &ContentState,
-        page.cursor(),
-        limit as i64 + 1
-    )
-    .fetch_all(&api.db)
-    .await?;
-    let next_cursor = cut(&mut ids, limit, |id| *id);
+    let query = ListQuery::parse(&api, &content_type, &pairs).await?;
+    let mut next_offset = None;
+    let (ids, next_cursor) = if query.is_plain() || filter.state != ContentState::published() {
+        if let Some(name) = &query.first {
+            return Err(Problem::parameter(
+                name,
+                "It only works for published content.",
+            ));
+        }
+        let mut ids = sqlx::query_scalar!(
+            "SELECT entity.id FROM entity
+            JOIN revision_translation ON revision_id = current_revision AND langcode = $1
+            WHERE entity_type = 'node' AND bundle = $2 AND state = $3
+                AND ($4::bigint IS NULL OR entity.id < $4)
+            ORDER BY entity.id DESC LIMIT $5",
+            LANGCODE,
+            content_type.id,
+            &filter.state as &ContentState,
+            page.cursor(),
+            limit as i64 + 1
+        )
+        .fetch_all(&api.db)
+        .await?;
+        let next_cursor = cut(&mut ids, limit, |id| *id);
+        (ids, next_cursor)
+    } else {
+        if page.cursor().is_some() && !query.uses_cursor() {
+            let detail =
+                "A cursor only works in the order of the IDs, newest first. Use page[offset].";
+            return Err(Problem::parameter("cursor", detail));
+        }
+        let selection = Selection {
+            content_type: Some(&content_type.id),
+            filters: &query.filters,
+            sort: &query.sort,
+            before: page.cursor().filter(|_| query.uses_cursor()),
+        };
+        let offset = query.offset.unwrap_or(0);
+        let mut ids = api.views.ids(&selection, limit as i64 + 1, offset).await?;
+        if query.uses_cursor() {
+            let next_cursor = cut(&mut ids, limit, |id| *id);
+            (ids, next_cursor)
+        } else {
+            let more = ids.len() > limit;
+            ids.truncate(limit);
+            next_offset = more.then_some(offset + limit as i64);
+            (ids, None)
+        }
+    };
     let mut nodes = api.content.load_many(&ids).await?;
     nodes.retain(|node| can_view(&caller, node));
     let included = include::included(&api, &caller, &nodes, &options).await?;
@@ -114,6 +151,9 @@ pub(crate) async fn list(
     let mut data = represent(&api, &content_type, nodes).await?;
     data.iter_mut().for_each(|item| options.trim(item));
     let mut body = json!({ "data": data, "next_cursor": next_cursor });
+    if query.offset.is_some() || !query.sort.is_empty() {
+        body["next_offset"] = json!(next_offset);
+    }
     if !options.include.is_empty() {
         body["included"] = json!(included);
     }

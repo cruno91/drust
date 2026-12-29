@@ -8,6 +8,7 @@ mod library;
 mod nul;
 mod openapi;
 mod problem;
+mod query;
 mod rate_limit;
 mod site;
 mod write;

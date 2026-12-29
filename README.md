@@ -107,6 +107,16 @@ curl http://127.0.0.1:3000/api/v1/content/article \
   -d '{"title": "Hello", "fields": {"body": "<p>Hi</p>"}}'
 ```
 
+Lists take `filter[field][op]=value` (`eq`, `gte`, `lte`, `contains`), `sort=-created,title`, `q=words` (the same
+search as the search page, best matches first), `page[offset]=`, `fields=title,body` and `include=tags,related.author`
+(two levels, at most 50 items, only what the caller may see; the rest stays an ID). Other routes: `/api/v1/route?path=/about`
+(content or a view at a path), `/menus/{id}`, `/site` and `/views/{id}`. Answers without a token carry an `ETag`
+(`If-None-Match` gives 304) and a `Cache-Tag`. `/api/v1/openapi.json` describes all of it.
+
+```sh
+curl 'http://127.0.0.1:3000/api/v1/content/article?filter[seats][gte]=10&sort=-created&include=tags'
+```
+
 ## React to content changes
 
 Every save or delete of content writes an event (`content.created`, `updated`, `published`,

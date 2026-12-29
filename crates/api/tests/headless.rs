@@ -320,6 +320,7 @@ async fn a_path_leads_to_content_or_a_view_and_everything_else_is_the_same_404(d
         page_size: 10,
         display: Default::default(),
         group_by: None,
+        exposed: vec![],
     };
     views
         .save(None, &view, &PermissionRegistry::default())
@@ -450,6 +451,7 @@ async fn a_view_is_read_as_content_in_pages(db: PgPool) {
         page_size: 2,
         display: Default::default(),
         group_by: None,
+        exposed: vec![],
     };
     let mut registry = PermissionRegistry::default();
     for permission in rustpal_views::permissions() {

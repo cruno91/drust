@@ -253,7 +253,11 @@ async fn apply_fields(
     Ok(())
 }
 
-async fn parse(api: &Api, field: &FieldDefinition, value: Value) -> Result<Option<FieldValue>> {
+pub(crate) async fn parse(
+    api: &Api,
+    field: &FieldDefinition,
+    value: Value,
+) -> Result<Option<FieldValue>> {
     Ok(match (field.field_type.as_str(), value) {
         ("term" | "media" | "content", Value::String(uuid)) => {
             find(api, &uuid).await?.map(FieldValue::Ref)

@@ -41,6 +41,10 @@ fn list_of(schema: &Value) -> Value {
                 "type": ["string", "null"],
                 "description": "Send this as `cursor` to get the rest. Null at the end.",
             },
+            "next_offset": {
+                "type": ["integer", "null"],
+                "description": "Send this as `page[offset]` to get the rest. Only there when the list is sorted or read by `page[offset]`. Null at the end.",
+            },
             "included": included_property(),
         },
     })
@@ -52,6 +56,62 @@ fn included_property() -> Value {
         "description": "What `include` asked for, each once, and not what is already in `data`. Only there when `include` is sent.",
         "items": reference("Included"),
     })
+}
+
+/// Filters, order, words and offset of lists of content.
+fn searching_parameters() -> Vec<Value> {
+    vec![
+        json!({
+            "name": "filter",
+            "in": "query",
+            "style": "deepObject",
+            "explode": true,
+            "description": "Only content that passes every filter, written `filter[field][op]=value`. \
+                `op` is `eq` (any value of the field is it; a reference by ID), `gte` and `lte` \
+                (numbers, dates and text), or `contains` (words in text). `eq` is the default. \
+                The title only takes `contains`. Only for published content.",
+            "schema": {
+                "type": "object",
+                "additionalProperties": {
+                    "type": "object",
+                    "properties": {
+                        "eq": { "type": "string" },
+                        "gte": { "type": "string" },
+                        "lte": { "type": "string" },
+                        "contains": { "type": "string" },
+                    },
+                },
+            },
+        }),
+        json!({
+            "name": "sort",
+            "in": "query",
+            "description": "Keys separated by commas, each `created`, `title`, `relevance` (needs `q`; best first) \
+                or the name of a field that has numbers, dates or text. A `-` in front puts the \
+                biggest first: `-created,title`. Without it, content is newest first by ID. \
+                With `q`, best matches come first.",
+            "schema": { "type": "string" },
+        }),
+        json!({
+            "name": "q",
+            "in": "query",
+            "description": "Words to search for in published content, as on the search page of the site. \
+                It combines with the filters.",
+            "schema": { "type": "string" },
+        }),
+        json!({
+            "name": "page",
+            "in": "query",
+            "style": "deepObject",
+            "explode": true,
+            "description": "`page[offset]` skips that many items, up to 10,000. Use it with `sort`, or \
+                filters; without them, `cursor` is faster and does not move when content is added.",
+            "schema": {
+                "type": "object",
+                "properties": { "offset": { "type": "integer", "minimum": 0, "maximum": 10000 } },
+            },
+        }),
+    ]
 }
 
 fn reading_parameters() -> Vec<Value> {
@@ -260,6 +320,7 @@ fn build(types: &[ContentType], vocabularies: &[Vocabulary], workflows: &[Workfl
         );
         if let Some(parameters) = list["parameters"].as_array_mut() {
             parameters.extend(reading_parameters());
+            parameters.extend(searching_parameters());
             parameters.push(json!({
                 "name": "state",
                 "in": "query",
