@@ -6,13 +6,13 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 pub enum Error {
     #[error("permission `{0}` is already defined")]
     DuplicatePermission(PermissionId),
-    #[error("This permission does not exist.")]
+    #[error("The permission “{0}” does not exist.")]
     UnknownPermission(PermissionId),
     #[error("A role with this ID already exists.")]
     DuplicateRole(RoleId),
-    #[error("This role does not exist.")]
+    #[error("The role “{0}” does not exist.")]
     UnknownRole(RoleId),
-    #[error("Use lowercase letters, digits and underscores.")]
+    #[error("“{0}” is not a valid role ID. Use lowercase letters, digits and underscores.")]
     InvalidRoleId(String),
     #[error("This role is built in, so it cannot be deleted or made an administrator.")]
     BuiltInRole(RoleId),

@@ -9,7 +9,7 @@ use rustpal_auth::Roles;
 use rustpal_core::EntityId;
 use rustpal_entity::{Error as EntityError, Operation};
 use rustpal_layout::{
-    ADMINISTER_BLOCKS, ADMINISTER_MENUS, ADMINISTER_SITE, Block, LinkTarget, Menu, Site,
+    ADMINISTER_BLOCKS, ADMINISTER_MENUS, ADMINISTER_SITE, Block, Layout, LinkTarget, Menu, Site,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -184,30 +184,9 @@ pub(crate) async fn blocks(
 async fn unknown_visibility(app: &App, blocks: &[Block]) -> Result<BTreeMap<String, String>> {
     let types = app.content.types().await?;
     let roles = Roles::load(&mut *app.db.acquire().await?).await?;
-    let mut errors = BTreeMap::new();
-    for (index, block) in blocks.iter().enumerate() {
-        let wrong_type = block
-            .show
-            .content_types
-            .iter()
-            .any(|id| !types.iter().any(|kind| kind.id == *id));
-        if wrong_type {
-            let message = "Choose content types that exist.".to_owned();
-            errors.insert(format!("blocks.{index}.content_types"), message);
-        }
-        let wrong_role = block
-            .show
-            .roles
-            .iter()
-            .any(|id| !roles.iter().any(|role| role.id().as_str() == id));
-        if wrong_role {
-            errors.insert(
-                format!("blocks.{index}.roles"),
-                "Choose roles that exist.".to_owned(),
-            );
-        }
-    }
-    Ok(errors)
+    let types: Vec<&str> = types.iter().map(|kind| kind.id.as_str()).collect();
+    let roles: Vec<&str> = roles.iter().map(|role| role.id().as_str()).collect();
+    Ok(Layout::unknown_visibility(blocks, &types, &roles))
 }
 
 pub(crate) async fn save_blocks(
@@ -260,15 +239,6 @@ pub(crate) async fn save_site(
     Json(SiteChange { original, changed }): Json<SiteChange>,
 ) -> Result<Response> {
     visitor.require(&ADMINISTER_SITE)?;
-    for (field, theme) in [
-        ("theme", &changed.theme),
-        ("admin_theme", &changed.admin_theme),
-    ] {
-        if !app.assets.has_theme(theme) {
-            let errors = BTreeMap::from([(field.to_owned(), "Choose a theme.".to_owned())]);
-            return Ok(visitor.invalid("AdminSite", site_props(&app).await?, &errors));
-        }
-    }
     let errors = match app.layout.save_site(&original, &changed).await {
         Ok(()) => return Ok(Redirect::to("/admin/site").into_response()),
         Err(EntityError::Invalid(errors)) => errors,

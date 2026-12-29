@@ -558,16 +558,27 @@ async fn apply(
     }
     if let Some(mut blocks) = blocks {
         add_errors("blocks".into(), layout.check_blocks(&mut blocks, &known));
+
         // The check also cleaned them.
         items.insert("blocks".into(), json!(blocks));
     }
     if let Some(site) = &site {
         add_errors("site".into(), site.errors(&known));
+        add_errors("site".into(), site.unknown_themes(layout.themes()));
     }
     if let Some(accounts) = &accounts {
         add_errors("accounts".into(), accounts.errors(content, &types));
     }
     let roles = read_roles(&items, &permissions, problems)?;
+    if let Some(blocks) = items
+        .get("blocks")
+        .and_then(|blocks| serde_json::from_value::<Vec<Block>>(blocks.clone()).ok())
+    {
+        let type_ids: Vec<&str> = types.iter().map(|kind| kind.id.as_str()).collect();
+        let role_ids: Vec<&str> = roles.iter().map(|role| role.id().as_str()).collect();
+        let wrong = Layout::unknown_visibility(&blocks, &type_ids, &role_ids);
+        problems.extend(wrong.into_values().map(|error| format!("blocks: {error}")));
+    }
     if !report.problems.is_empty() {
         return Ok(());
     }

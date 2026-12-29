@@ -46,10 +46,9 @@ impl Assets {
         })
     }
 
-    /// Whether the frontend has this theme. Without stylesheets to look in,
-    /// any theme is accepted.
-    pub(crate) fn has_theme(&self, id: &str) -> bool {
-        self.themes.is_empty() || self.themes.contains(id)
+    /// The themes that the stylesheets define, for limiting the settings.
+    pub fn theme_ids(&self) -> Vec<String> {
+        self.themes.iter().cloned().collect()
     }
 
     /// Changes with every build that changes the frontend.

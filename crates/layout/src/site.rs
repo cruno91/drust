@@ -38,6 +38,21 @@ fn is_theme_id(id: &str) -> bool {
 }
 
 impl Site {
+    /// The themes among `themes` that the frontend does not have, by form
+    /// field. Nothing is wrong when `themes` is empty, as then it is not known.
+    pub fn unknown_themes(&self, themes: &[String]) -> BTreeMap<String, String> {
+        let mut errors = BTreeMap::new();
+        if themes.is_empty() {
+            return errors;
+        }
+        for (field, theme) in [("theme", &self.theme), ("admin_theme", &self.admin_theme)] {
+            if !themes.contains(theme) {
+                errors.insert(field.into(), "Choose a theme.".into());
+            }
+        }
+        errors
+    }
+
     /// The tag to invalidate when the settings change.
     pub const CACHE_TAG: &str = "site";
 
@@ -71,7 +86,8 @@ impl Layout {
     /// Changes the settings. `original` is the version that was edited.
     pub async fn save_site(&self, original: &Site, site: &Site) -> Result<()> {
         let links: Vec<_> = site.front_page.iter().collect();
-        let errors = site.errors(&self.known(&links).await?);
+        let mut errors = site.errors(&self.known(&links).await?);
+        errors.extend(site.unknown_themes(&self.themes));
         if !errors.is_empty() {
             return Err(Error::Invalid(errors));
         }

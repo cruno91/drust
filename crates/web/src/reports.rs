@@ -147,12 +147,10 @@ pub(crate) async fn retry_job(
     Path(id): Path<i64>,
 ) -> Result<Response> {
     visitor.require(&VIEW_SITE_REPORTS)?;
-    let failed = rustpal_system::failed_jobs(&app.db).await?;
-    let job = failed
-        .iter()
-        .find(|job| job.id == id)
+    let job = rustpal_system::failed_job(&app.db, id)
+        .await?
         .ok_or(Error::NotFound)?;
-    if !describe_job(&app, job).retryable {
+    if !describe_job(&app, &job).retryable {
         return Err(Error::NotRetryable);
     }
     if !rustpal_system::retry(&app.db, id).await? {

@@ -272,6 +272,19 @@ pub async fn failed(db: &PgPool) -> Result<Vec<JobSummary>> {
     .await?)
 }
 
+/// One failed job, however long ago it failed.
+pub async fn failed_one(db: &PgPool, id: i64) -> Result<Option<JobSummary>> {
+    Ok(sqlx::query_as!(
+        JobSummary,
+        "SELECT id, kind, attempts, last_error, payload FROM jobs
+        WHERE id = $1 AND attempts >= max_attempts
+            AND (locked_until IS NULL OR locked_until < now())",
+        id
+    )
+    .fetch_optional(db)
+    .await?)
+}
+
 /// Gives a failed job a fresh set of attempts. Returns whether there was one.
 pub async fn retry(db: &PgPool, id: i64) -> Result<bool> {
     let done = sqlx::query!(

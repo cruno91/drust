@@ -22,11 +22,18 @@ pub(crate) fn replace_references(
         Value::Array(items) => {
             let mut kept = Vec::new();
             for mut item in std::mem::take(items) {
+                // The sublinks are done first, whatever the order of the keys,
+                // so that they are done even if their parent is dropped.
+                let mut children = item.get_mut("children").map(Value::take);
+                if let Some(children) = &mut children {
+                    replace_references(children, replace);
+                }
                 if replace_references(&mut item, replace) {
+                    if let (Some(children), Some(slot)) = (children, item.get_mut("children")) {
+                        *slot = children;
+                    }
                     kept.push(item);
-                } else if let Some(Value::Array(children)) =
-                    item.get_mut("children").map(Value::take)
-                {
+                } else if let Some(Value::Array(children)) = children {
                     // A menu link that leads nowhere is dropped, but its
                     // sublinks still work, so they take its place.
                     kept.extend(children);

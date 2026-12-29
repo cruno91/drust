@@ -35,9 +35,15 @@ const adminPages = [
 function watch(page: Page): string[] {
   const problems: string[] = [];
   page.on('pageerror', (error) => problems.push(`script error: ${error.message}`));
+  page.on('response', (response) => {
+    if (response.status() >= 500) problems.push(`${response.status()} from ${response.url()}`);
+  });
   page.on('console', (message) => {
-    // The browser itself reports every 403 and 404 page this way. That is not a script error.
-    if (message.type() === 'error' && !/Failed to load resource/.test(message.text())) {
+    // The browser itself reports the page's own 403 and 404 this way. That is not a script
+    // error, but a missing stylesheet, image or script is.
+    const ownDocument =
+      /Failed to load resource/.test(message.text()) && message.location().url === page.url();
+    if (message.type() === 'error' && !ownDocument) {
       problems.push(`console: ${message.text()}`);
     }
     if (/hydrat/i.test(message.text())) problems.push(`hydration: ${message.text()}`);
@@ -104,6 +110,12 @@ async function visit(
   expect(layout.indented, `${path} has an indented plain list`).toBe(0);
 }
 
+/** Posts setup data, and fails at once if the site refuses it. */
+async function send(page: Page, path: string, options: { headers: Record<string, string>; data: object }) {
+  const response = await page.request.post(path, options);
+  expect(response.ok(), `${path}: ${response.status()} ${await response.text()}`).toBe(true);
+}
+
 /** Adds a content type with a date and a date and time, and content that has them. */
 async function addEvent(page: Page): Promise<string> {
   const origin = new URL(page.url()).origin;
@@ -116,7 +128,7 @@ async function addEvent(page: Page): Promise<string> {
     multiple: false,
     vocabulary: null,
   });
-  await page.request.post('/admin/types', {
+  await send(page, '/admin/types', {
     headers,
     data: {
       id: 'event',
@@ -124,7 +136,7 @@ async function addEvent(page: Page): Promise<string> {
       fields: [field('day', 'Day', 'date'), field('starts', 'Starts', 'date_time')],
     },
   });
-  await page.request.post('/admin/views', {
+  await send(page, '/admin/views', {
     headers,
     data: {
       changed: {
@@ -144,7 +156,7 @@ async function addEvent(page: Page): Promise<string> {
       },
     },
   });
-  await page.request.post('/node/add/event', {
+  await send(page, '/node/add/event', {
     headers,
     data: {
       title: 'A party',
@@ -157,7 +169,7 @@ async function addEvent(page: Page): Promise<string> {
     },
   });
   // A title that is one long word must not widen the page.
-  await page.request.post('/node/add/event', {
+  await send(page, '/node/add/event', {
     headers,
     data: {
       title: 'Averyveryverylongtitlethathasnospacesinitatallsothatitcannotbebrokenanywhere'.repeat(3),

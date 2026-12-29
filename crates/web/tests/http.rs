@@ -4071,6 +4071,78 @@ async fn text_with_the_nul_character_is_refused_instead_of_failing(db: PgPool) {
 }
 
 #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn the_nul_character_is_refused_whichever_way_it_comes_in(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let json_as = |kind: &str, url: &str, body: &str| {
+        Request::post(url.to_owned())
+            .header("x-inertia", "true")
+            .header(header::CONTENT_TYPE, kind.to_owned())
+            .body(Body::from(body.to_owned()))
+            .unwrap()
+    };
+    // Any case, and any type with the suffix, is JSON to the server.
+    for kind in ["Application/JSON", "application/vnd.x+json"] {
+        let request = json_as(kind, "/user/login", r#"{"name":"a\u0000b","password":"x"}"#);
+        let reply = visitor.send(request).await;
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{kind}");
+        assert_eq!(
+            reply.props()["message"],
+            "Text cannot contain the NUL character."
+        );
+    }
+    // In the path, logged out. The site shows the error page for it.
+    let reply = visitor.get("/node/add/%00").await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    assert_eq!(reply.props()["status"], 400);
+    // The API answers in its own format.
+    let request = Request::get("/api/v1/content/%00")
+        .body(Body::empty())
+        .unwrap();
+    let reply = visitor.send(request).await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    let problem: Value = serde_json::from_str(&reply.body).unwrap();
+    assert_eq!(problem["status"], 400);
+    assert_eq!(problem["detail"], "Text cannot contain the NUL character.");
+    let request = Request::post("/api/v1/content/article")
+        .header(header::CONTENT_TYPE, "Application/JSON")
+        .body(Body::from(r#"{"title":"a\u0000b"}"#))
+        .unwrap();
+    let reply = visitor.send(request).await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    assert!(reply.body.contains("\"detail\""));
+    // In the text of an upload.
+    let admin = visitor.log_in("admin").await;
+    let reply = upload(&admin, "notes.txt", "alt\0text", b"hello").await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let errors: Value = serde_json::from_str(&reply.body).unwrap();
+    assert_eq!(
+        errors["errors"]["alt"],
+        "Text cannot contain the NUL character."
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn an_old_failed_job_can_still_be_tried_again(db: PgPool) {
+    let admin = Client::site(&db).await.log_in("admin").await;
+    let mut first = 0;
+    for _ in 0..101 {
+        let id = sqlx::query_scalar!(
+            "INSERT INTO jobs (kind, payload, attempts, max_attempts, last_error)
+            VALUES ('unknown_kind', '{}', 5, 5, 'broken') RETURNING id"
+        )
+        .fetch_one(&db)
+        .await
+        .unwrap();
+        // The first one is beyond the newest hundred that the page lists.
+        first = if first == 0 { id } else { first };
+    }
+    let retried = admin
+        .post(&format!("/admin/reports/jobs/{first}/retry"), json!({}))
+        .await;
+    assert_eq!(retried.status, StatusCode::SEE_OTHER);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
 async fn a_failed_email_shows_who_and_what_and_cannot_be_retried(db: PgPool) {
     let admin = Client::site(&db).await.log_in("admin").await;
     let payload = json!({

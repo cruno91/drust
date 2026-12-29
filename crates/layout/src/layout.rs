@@ -45,6 +45,9 @@ pub struct Layout {
     pub(crate) views: Views,
     pub(crate) media: MediaLibrary,
     pub block_types: Arc<PluginRegistry<dyn BlockType>>,
+    /// The themes that the frontend has. Empty when it is not known, which
+    /// accepts any.
+    pub(crate) themes: Arc<Vec<String>>,
 }
 
 impl Layout {
@@ -82,6 +85,19 @@ impl Layout {
             views,
             media,
             block_types: Arc::new(block_types),
+            themes: Arc::default(),
         }
+    }
+
+    /// Limits the themes that the settings can choose.
+    #[must_use]
+    pub fn with_themes(mut self, themes: Vec<String>) -> Self {
+        self.themes = Arc::new(themes);
+        self
+    }
+
+    /// The themes that can be chosen. Empty when any can.
+    pub fn themes(&self) -> &[String] {
+        &self.themes
     }
 }

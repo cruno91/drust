@@ -46,7 +46,7 @@
     {#each failedJobs as job (job.id)}
       <li class="card">
         <strong>{job.label}</strong>
-        {#each job.details as line (line)}
+        {#each job.details as line}
           <p>{line}</p>
         {/each}
         <p class="muted">Tried {job.attempts} times. {job.last_error ?? ''}</p>

@@ -304,6 +304,10 @@ pub(crate) async fn create_role(
             Err(error @ AuthError::DuplicateRole(_)) => Err(("id", error.to_string())),
             result => Ok(result?),
         },
+        Err(AuthError::InvalidRoleId(_)) => Err((
+            "id",
+            "Use lowercase letters, digits and underscores.".to_owned(),
+        )),
         Err(error) => Err(("id", error.to_string())),
     };
     Ok(match result {

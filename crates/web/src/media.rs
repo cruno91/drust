@@ -172,6 +172,13 @@ pub(crate) async fn upload(
             )])));
         }
     };
+    // The database cannot store the NUL character in text.
+    let nul = Error::NulCharacter.to_string();
+    for (field, text) in [("alt", &upload.alt), ("file", &upload.file_name)] {
+        if text.contains('\0') {
+            return Ok(refuse(BTreeMap::from([(field.to_owned(), nul)])));
+        }
+    }
     match app.media.upload(upload, visitor.account.id()).await {
         Ok(id) => Ok(Json(props(&app.media.get(id).await?)).into_response()),
         Err(MediaError::Entity(EntityError::Invalid(errors))) => Ok(refuse(errors)),
@@ -264,12 +271,19 @@ pub(crate) async fn delete(
     }
     // Deleting a file that pages show would take it out of them without anyone
     // noticing, so it is refused until it is not used.
-    if let Some(message) = in_use(&app, &visitor, &media).await? {
+    let refuse = async |message: String| -> Result<Response> {
         let props = item_props(&app, &visitor, &media).await?;
         let errors = BTreeMap::from([("form".to_owned(), message)]);
-        return Ok(visitor.invalid("AdminMediaItem", props, &errors));
+        Ok(visitor.invalid("AdminMediaItem", props, &errors))
+    };
+    if let Some(message) = in_use(&app, &visitor, &media).await? {
+        return refuse(message).await;
     }
-    app.media.delete(&media).await?;
+    // Checked again where nobody can start using the file in the meantime.
+    if !app.media.delete(&media).await? {
+        let message = "This file is used by content. Remove it from there first.";
+        return refuse(message.to_owned()).await;
+    }
     Ok(Redirect::to("/admin/media").into_response())
 }
 
@@ -291,6 +305,15 @@ async fn in_use(app: &App, visitor: &Visitor, media: &Media) -> Result<Option<St
         names.push("a block".to_owned());
     }
     let others = (used_by.len() + usize::from(in_blocks)).saturating_sub(names.len());
+    if others > 0 && names.is_empty() {
+        // Only content that the visitor cannot see uses the file.
+        let message = if others == 1 {
+            "This file is used by content that you cannot see. Ask someone who can to remove it from there first."
+        } else {
+            "This file is used by several pieces of content that you cannot see. Ask someone who can to remove it from there first."
+        };
+        return Ok(Some(message.to_owned()));
+    }
     if others > 0 {
         names.push(format!("{others} more"));
     }

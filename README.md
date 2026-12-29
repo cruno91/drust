@@ -60,7 +60,8 @@ administrator approves them first) and which profile fields people can fill in.
 ## Use the API
 
 `/api/v1/openapi.json` describes the API for your content types. Published content can be read
-without a token. For the rest, create a token on your account page.
+without a token. For the rest, create a token on your account page. Lists take a `limit` from 1 to
+100; a larger one is refused with 400.
 
 ```sh
 curl http://127.0.0.1:3000/api/v1/content/article
