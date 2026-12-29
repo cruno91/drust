@@ -190,3 +190,108 @@ async fn the_sitemap_lists_published_content_without_noindex(db: PgPool) {
     );
     assert_eq!(content.sitemap_count(&[]).await.unwrap(), 0);
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn publishing_a_waiting_draft_keeps_the_path_that_the_update_gave(db: PgPool) {
+    use rustpal_entity::{Transition, Workflow, WorkflowState};
+    let state = |id: &str, published: bool| WorkflowState {
+        id: id.into(),
+        label: id.into(),
+        published,
+        live: published,
+    };
+    let transition = |id: &str, from: &[&str], to: &str| Transition {
+        id: id.into(),
+        label: id.into(),
+        from: from.iter().map(|id| (*id).to_owned()).collect(),
+        to: to.into(),
+    };
+    let content = Content::new(db).unwrap();
+    content
+        .create_workflow(&Workflow {
+            id: "review".into(),
+            label: "Review".into(),
+            initial: "draft".into(),
+            states: vec![
+                state("draft", false),
+                state("review", false),
+                state("published", true),
+            ],
+            transitions: vec![
+                transition("edit", &["draft", "review", "published"], "draft"),
+                transition("check", &["draft"], "review"),
+                transition("approve", &["review"], "published"),
+            ],
+        })
+        .await
+        .unwrap();
+    let mut kind = blog(None);
+    kind.workflow = Some("review".into());
+    content.create_type(&kind).await.unwrap();
+
+    let mut first = post("Terms");
+    first.state = State::new("draft");
+    first.alias = Some("/hand-made".into());
+    let id = content.save(first, None).await.unwrap();
+    for to in ["review", "published"] {
+        let mut next = content
+            .latest(content.load(id).await.unwrap().unwrap())
+            .await
+            .unwrap();
+        next.state = State::new(to);
+        content.save(next, None).await.unwrap();
+    }
+    // A draft waits beside the published page, with the same path.
+    let mut draft = content
+        .latest(content.load(id).await.unwrap().unwrap())
+        .await
+        .unwrap();
+    draft.state = State::new("draft");
+    content.save(draft, None).await.unwrap();
+
+    let mut kind = blog(Some("/blog/[title]"));
+    kind.workflow = Some("review".into());
+    let original = content.content_type("blog").await.unwrap();
+    content.update_type(&original, &kind).await.unwrap();
+    let done = content.regenerate_paths(&kind, false, 0).await.unwrap();
+    assert_eq!(done.changed, 1);
+
+    for to in ["review", "published"] {
+        let mut next = content
+            .latest(content.load(id).await.unwrap().unwrap())
+            .await
+            .unwrap();
+        assert_eq!(next.alias.as_deref(), Some("/blog/terms"), "before {to}");
+        next.state = State::new(to);
+        content.save(next, None).await.unwrap();
+    }
+    assert!(
+        content
+            .load_by_alias("/blog/terms")
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(content.load_by_alias("/hand-made").await.unwrap().is_none());
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn patterns_cannot_start_where_the_site_answers_itself(db: PgPool) {
+    let content = Content::new(db).unwrap();
+    for pattern in [
+        "/admin/[title]",
+        "/user/[title]",
+        "/files/[title]",
+        "/api/[title]",
+    ] {
+        let refused = content.create_type(&blog(Some(pattern))).await.unwrap_err();
+        assert!(
+            matches!(&refused, Error::Invalid(errors) if errors.contains_key("path_pattern")),
+            "{pattern}: {refused}"
+        );
+    }
+    content
+        .create_type(&blog(Some("/blog/[title]")))
+        .await
+        .unwrap();
+}

@@ -599,3 +599,95 @@ async fn a_rendered_page_has_one_title_and_the_tags_of_the_server(db: PgPool) {
     assert!(page.contains("<meta name=\"x\">"));
     assert!(page.contains("rel=\"canonical\""));
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn old_paths_of_content_that_visitors_may_not_see_answer_as_if_unknown(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    admin
+        .post("/node/add/article", article("Launch", "/launch", None))
+        .await;
+    let id = node_id(&admin, "/launch").await;
+    let form = admin.get(&format!("/node/{id}/edit")).await.props();
+    let revision = form["node"]["revision"].as_i64();
+    let mut hidden = article("Launch", "/secret-acquisition", revision);
+    hidden["state"] = json!("draft");
+    let reply = admin.post(&format!("/node/{id}/edit"), hidden).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+
+    // The old path says nothing: no redirect, no Location, same as a path
+    // that never existed.
+    let old = visitor.html("/launch").await;
+    let never = visitor.html("/never-existed").await;
+    assert_eq!(old.status, StatusCode::NOT_FOUND);
+    assert_eq!(old.location, None);
+    assert_eq!(old.status, never.status);
+    assert!(!old.body.contains("secret-acquisition"));
+    // Whoever may see the draft is still sent on.
+    let reply = admin.html("/launch").await;
+    assert_eq!(reply.status, StatusCode::MOVED_PERMANENTLY);
+    assert_eq!(reply.location.as_deref(), Some("/secret-acquisition"));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_sitemap_file_number_that_is_too_large_is_not_found(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    for number in ["99999999999999999", "9223372036854775807"] {
+        let reply = visitor.html(&format!("/sitemap/{number}.xml")).await;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "{number}");
+    }
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_redirect_target_with_a_control_character_is_refused(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    for target in ["/t?x=\u{1}", "/t?x=a b", "/t?x=a\nb"] {
+        let form = json!({ "source": "/q", "target": target, "status": 301 });
+        let reply = admin.post("/admin/config/redirects", form).await;
+        assert_ne!(reply.status, StatusCode::SEE_OTHER, "{target:?}");
+        assert_eq!(visitor.html("/q").await.status, StatusCode::NOT_FOUND);
+    }
+    let form = json!({ "source": "/q", "target": "/t?x=1", "status": 301 });
+    admin.post("/admin/config/redirects", form).await;
+    let reply = visitor.html("/q").await;
+    assert_eq!(reply.location.as_deref(), Some("/t?x=1"));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_batch_that_runs_twice_does_not_start_a_second_chain(db: PgPool) {
+    let app = app(&db);
+    let mut system = rustpal_system::System::new(db.clone());
+    for handler in app.modules().job_handlers() {
+        system.register_job(handler).unwrap();
+    }
+    let visitor = Client::with(&db, app).await;
+    let admin = visitor.log_in("admin").await;
+    let url = "/admin/types/article";
+    let original = admin.get(url).await.props()["type"].take();
+    let mut changed = original.clone();
+    changed["path_pattern"] = json!("/news/[title]");
+    admin
+        .post(url, json!({ "original": original, "changed": changed }))
+        .await;
+    let content = rustpal_entity::Content::new(db.clone()).unwrap();
+    for number in 0..=rustpal_entity::REGENERATE_BATCH {
+        let mut node = rustpal_entity::Node::new("article", None);
+        node.title = format!("News {number}");
+        content.save(node, None).await.unwrap();
+    }
+    admin
+        .post(&format!("{url}/paths"), json!({ "only_missing": false }))
+        .await;
+    // The same batch is queued twice, as when a crash left it behind.
+    sqlx::query("INSERT INTO jobs (kind, payload) SELECT kind, payload FROM jobs")
+        .execute(&db)
+        .await
+        .unwrap();
+    let mut ran = 0;
+    for _ in 0..4 {
+        ran += system.tick().await.unwrap();
+    }
+    // The first batch twice, and the second batch once.
+    assert_eq!(ran, 3);
+}

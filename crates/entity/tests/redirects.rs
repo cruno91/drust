@@ -1,7 +1,10 @@
 #![allow(clippy::unwrap_used)]
 
+use rustpal_auth::{
+    Account, AccountPermissions, PermissionId, PermissionRegistry, Role, RoleId, Roles, User,
+};
 use rustpal_core::{FieldValue, ReservedPaths};
-use rustpal_entity::{Content, ContentType, FieldDefinition, Node};
+use rustpal_entity::{Content, ContentType, FieldDefinition, Node, permissions};
 use sqlx::PgPool;
 
 async fn content(db: &PgPool) -> Content {
@@ -78,12 +81,96 @@ async fn going_back_to_an_old_path_ends_its_redirect(db: PgPool) {
 }
 
 #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
-async fn new_content_at_an_old_path_removes_the_redirect(db: PgPool) {
+async fn new_content_cannot_take_the_old_path_of_other_content(db: PgPool) {
     let content = content(&db).await;
     content.save(node("A", "/a"), None).await.unwrap();
     move_to(&content, "/a", "/b").await;
-    content.save(node("New", "/a"), None).await.unwrap();
-    assert_eq!(content.redirect_at("/a").await.unwrap(), None);
+    let refused = content.save(node("New", "/a"), None).await.unwrap_err();
+    assert!(refused.to_string().contains("/a"), "{refused}");
+    assert_eq!(
+        content.redirect_at("/a").await.unwrap().unwrap().location,
+        "/b"
+    );
+}
+
+async fn account_for(db: &PgPool, granted: &[&'static str]) -> (Account, AccountPermissions) {
+    let user = User::create(db, "ada", "correct horse", &[]).await.unwrap();
+    let article = ContentType {
+        id: "article".into(),
+        label: "Article".into(),
+        ..Default::default()
+    };
+    let mut defined = PermissionRegistry::default();
+    for permission in permissions(&[article], &[]) {
+        defined.register(permission).unwrap();
+    }
+    let mut roles = Roles::default();
+    let id = RoleId::new("tester").unwrap();
+    roles.add(Role::new(id.clone(), "Tester")).unwrap();
+    for permission in granted {
+        roles
+            .grant(&id, &PermissionId::new(permission), &defined)
+            .unwrap();
+    }
+    let account = Account::user(user, [id]);
+    let permissions = roles.permissions_for(&account);
+    (account, permissions)
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn an_editor_cannot_take_a_path_that_a_redirect_uses(db: PgPool) {
+    let content = content(&db).await;
+    content
+        .add_redirect("/partner", "https://partner.example/offer", 301, None, true)
+        .await
+        .unwrap();
+    let (editor, rules) = account_for(&db, &[]).await;
+    let refused = content
+        .save_as(node("Partner", "/partner"), &editor, &rules, "")
+        .await
+        .unwrap_err();
+    assert!(refused.to_string().contains("/partner"), "{refused}");
+    // The redirect is still there.
+    assert_eq!(
+        content
+            .redirect_at("/partner")
+            .await
+            .unwrap()
+            .unwrap()
+            .location,
+        "https://partner.example/offer"
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn an_editor_cannot_take_the_old_path_of_other_content(db: PgPool) {
+    let content = content(&db).await;
+    content.save(node("A", "/a"), None).await.unwrap();
+    move_to(&content, "/a", "/b").await;
+    let (editor, rules) = account_for(&db, &[]).await;
+    assert!(
+        content
+            .save_as(node("New", "/a"), &editor, &rules, "")
+            .await
+            .is_err()
+    );
+    assert!(content.redirect_at("/a").await.unwrap().is_some());
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn someone_who_manages_redirects_may_replace_one_with_content(db: PgPool) {
+    let content = content(&db).await;
+    content
+        .add_redirect("/partner", "https://partner.example/offer", 301, None, true)
+        .await
+        .unwrap();
+    let (manager, rules) = account_for(&db, &["administer redirects"]).await;
+    content
+        .save_as(node("Partner", "/partner"), &manager, &rules, "")
+        .await
+        .unwrap();
+    assert_eq!(content.redirect_at("/partner").await.unwrap(), None);
+    assert!(content.load_by_alias("/partner").await.unwrap().is_some());
 }
 
 #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]

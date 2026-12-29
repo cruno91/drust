@@ -86,6 +86,15 @@ impl PathPattern {
         Ok(Self { segments })
     }
 
+    /// The fixed text that the path starts with, such as `/blog` for
+    /// `/blog/[year]`, or `None` when it starts with a token.
+    pub fn fixed_start(&self) -> Option<String> {
+        match self.segments.first()?.first()? {
+            Part::Literal(text) => Some(format!("/{text}")),
+            _ => None,
+        }
+    }
+
     /// The names of the fields the pattern reads.
     pub fn fields(&self) -> impl Iterator<Item = &str> {
         self.segments

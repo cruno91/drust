@@ -1,5 +1,5 @@
 use rustpal_auth::UserId;
-use rustpal_core::is_safe_url;
+use rustpal_core::{EntityId, is_safe_url};
 use sqlx::PgConnection;
 
 use crate::{Content, Error, Result};
@@ -22,6 +22,9 @@ pub struct Redirect {
 pub struct Resolved {
     pub location: String,
     pub status: u16,
+    /// The content the redirect leads to. Whoever follows it may need to be
+    /// allowed to see it.
+    pub content: Option<EntityId>,
 }
 
 const STATUSES: [u16; 4] = [301, 302, 307, 308];
@@ -60,6 +63,7 @@ impl Content {
         .fetch_optional(&self.db)
         .await?;
         Ok(row.map(|row| Resolved {
+            content: row.target_entity.map(EntityId),
             location: match (row.target_path, row.alias, row.target_entity) {
                 (Some(path), ..) => path,
                 (None, Some(alias), _) => alias,
@@ -116,6 +120,12 @@ impl Content {
         let mut tx = self.db.begin().await?;
         let source = self.checked_source(&mut tx, source).await?;
         let target = target.trim();
+        if target.chars().any(|c| c.is_control() || c.is_whitespace()) {
+            return Err(Error::invalid(
+                "target",
+                "The address cannot contain spaces or control characters.",
+            ));
+        }
         if !STATUSES.contains(&status) {
             return Err(Error::invalid("status", "Choose how the redirect works."));
         }
@@ -224,6 +234,58 @@ impl Content {
             .await?;
         Ok(())
     }
+}
+
+/// Lets content take `alias`, which a redirect may use. A redirect to the same
+/// content only ends. A redirect that leads elsewhere is the business of whoever
+/// manages redirects: for anyone else the path is refused, and for them the
+/// redirect is replaced and the change is logged.
+pub(crate) async fn claim(
+    db: &mut PgConnection,
+    alias: Option<&str>,
+    node: i64,
+    may_replace: bool,
+    actor: Option<UserId>,
+) -> Result<()> {
+    let Some(alias) = alias else {
+        return Ok(());
+    };
+    let found = sqlx::query!(
+        "SELECT target_entity, target_path FROM redirect
+        WHERE source = $1 AND target_entity IS DISTINCT FROM $2
+        FOR UPDATE",
+        alias,
+        node
+    )
+    .fetch_optional(&mut *db)
+    .await?;
+    let Some(found) = found else {
+        return Ok(());
+    };
+    let target = found
+        .target_path
+        .or_else(|| found.target_entity.map(|id| format!("content {id}")))
+        .unwrap_or_default();
+    if !may_replace {
+        return Err(Error::invalid(
+            "alias",
+            format!(
+                "The path {alias} is used by a redirect to {target}. Choose another path, or ask someone who manages redirects."
+            ),
+        ));
+    }
+    sqlx::query!("DELETE FROM redirect WHERE source = $1", alias)
+        .execute(db)
+        .await?;
+    tracing::info!(
+        target: "audit",
+        user = actor.map(|user| user.0),
+        source = alias,
+        redirect_target = target,
+        node,
+        "redirect replaced by the path of content"
+    );
+    Ok(())
 }
 
 /// Called when the live path of content changes from `old` to `new`.

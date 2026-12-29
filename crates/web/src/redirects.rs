@@ -3,7 +3,7 @@ use axum::{
     extract::{Query, State},
     response::{IntoResponse, Redirect, Response},
 };
-use rustpal_entity::{ADMINISTER_REDIRECTS, Error as EntityError, normalize_path};
+use rustpal_entity::{ADMINISTER_REDIRECTS, Error as EntityError, is_own_path, normalize_path};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -11,17 +11,6 @@ use crate::{App, Result, admin::actor, visitor::Visitor};
 
 const LIST: &str = "/admin/config/redirects";
 const PAGE_SIZE: i64 = 50;
-/// Paths that the site answers itself, which a redirect could never be seen at.
-const OWN_PATHS: [&str; 8] = [
-    "/admin",
-    "/user",
-    "/node",
-    "/taxonomy",
-    "/files",
-    "/assets",
-    "/api",
-    "/sitemap",
-];
 
 #[derive(Deserialize)]
 pub(crate) struct Paging {
@@ -78,14 +67,8 @@ pub(crate) async fn create(
     Json(form): Json<NewRedirect>,
 ) -> Result<Response> {
     visitor.require(&ADMINISTER_REDIRECTS)?;
-    let own = normalize_path(&form.source).is_some_and(|source| {
-        OWN_PATHS.iter().any(|path| {
-            source == *path
-                || source
-                    .strip_prefix(path)
-                    .is_some_and(|rest| rest.starts_with(['/', '-', '.']))
-        })
-    }) || form.source.trim() == "/robots.txt";
+    let own = normalize_path(&form.source).is_some_and(|source| is_own_path(&source))
+        || form.source.trim() == "/robots.txt";
     let result = if own {
         Err(EntityError::invalid(
             "source",

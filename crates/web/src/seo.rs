@@ -168,16 +168,18 @@ pub(crate) async fn sitemap_file(
     let (types, cache) = listed_types(&app).await?;
     let total = app.content.sitemap_count(&types).await?;
     // Without a list, there is only the one sitemap.
-    if number < 1 || (number - 1) * app.sitemap_size >= total || total <= app.sitemap_size {
+    let start = (number - 1).checked_mul(app.sitemap_size);
+    if number < 1 || start.is_none_or(|start| start >= total) || total <= app.sitemap_size {
         return Err(Error::NotFound);
     }
     page(&app, &types, cache, number - 1).await
 }
 
 async fn page(app: &App, types: &[String], cache: CacheMetadata, index: i64) -> Result<Response> {
+    let offset = index.checked_mul(app.sitemap_size).ok_or(Error::NotFound)?;
     let entries = app
         .content
-        .sitemap_entries(types, app.sitemap_size, index * app.sitemap_size)
+        .sitemap_entries(types, app.sitemap_size, offset)
         .await?;
     let mut body = format!("{HEADER}\n<urlset xmlns=\"{NAMESPACE}\">\n");
     for entry in entries {

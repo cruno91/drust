@@ -560,22 +560,39 @@ pub(crate) async fn show_alias(
         Ok(view) => views::show(&app, &visitor, view, &uri).await,
         // Last, so that a redirect never hides a page.
         Err(EntityError::NotFound) => match app.content.redirect_at(uri.path()).await? {
-            Some(found) => Ok(redirect(&found)),
+            Some(found) => {
+                // The old path answers as if it did not exist when the
+                // visitor may not see where it leads.
+                if let Some(id) = found.content {
+                    let visible = app
+                        .content
+                        .load(id)
+                        .await?
+                        .is_some_and(|node| can_view(&visitor, &node));
+                    if !visible {
+                        return Err(Error::NotFound);
+                    }
+                }
+                redirect(&found)
+            }
             None => Err(Error::NotFound),
         },
         Err(error) => Err(error.into()),
     }
 }
 
-fn redirect(found: &Resolved) -> Response {
+fn redirect(found: &Resolved) -> Result<Response> {
     let status = StatusCode::from_u16(found.status).unwrap_or(StatusCode::MOVED_PERMANENTLY);
-    let mut response = (status, [(header::LOCATION, found.location.as_str())]).into_response();
+    // An address that cannot be a header makes no redirect, rather than one
+    // without a place to go.
+    let location = HeaderValue::try_from(found.location.as_str()).map_err(|_| Error::NotFound)?;
+    let mut response = (status, [(header::LOCATION, location)]).into_response();
     // Search engines and browsers may keep a permanent redirect for long. The
     // page cache has no tags for it, so it is not stored there.
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
-    response
+    Ok(response)
 }
 
 #[derive(Deserialize)]

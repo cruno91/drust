@@ -270,6 +270,14 @@ impl ContentType {
                     errors.insert("path_pattern".into(), message);
                 }
                 Ok(pattern) => {
+                    if let Some(start) = pattern.fixed_start()
+                        && is_own_path(&start)
+                    {
+                        errors.insert(
+                            "path_pattern".into(),
+                            "The site answers paths that start like this itself. Start the pattern with another word, such as /blog.".into(),
+                        );
+                    }
                     for name in pattern.fields() {
                         if !kind(name).is_some_and(|kind| TEXT_KINDS.contains(&kind)) {
                             errors.insert(
@@ -420,6 +428,31 @@ fn is_reserved(alias: &str) -> bool {
         alias.split('/').nth(1),
         Some("admin" | "api" | "assets" | "files" | "node" | "taxonomy" | "user")
     )
+}
+
+/// The first parts of the paths that the site answers itself. Content or a
+/// redirect there would never be reached.
+const OWN_PATHS: [&str; 8] = [
+    "/admin",
+    "/user",
+    "/node",
+    "/taxonomy",
+    "/files",
+    "/assets",
+    "/api",
+    "/sitemap",
+];
+
+/// Whether the site answers the path itself, or a path that starts like it:
+/// `/admin`, `/admin/x`, `/admin-x` and `/robots.txt`.
+pub fn is_own_path(path: &str) -> bool {
+    path == "/robots.txt"
+        || OWN_PATHS.iter().any(|own| {
+            path == *own
+                || path
+                    .strip_prefix(own)
+                    .is_some_and(|rest| rest.starts_with(['/', '-', '.']))
+        })
 }
 
 fn is_alias(alias: &str) -> bool {

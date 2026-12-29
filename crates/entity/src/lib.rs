@@ -32,7 +32,8 @@ pub use aliases::{REGENERATE_BATCH, Regenerated};
 pub use config::IMAGE_STYLE_PREFIX;
 pub use content::{Content, LANGCODE, NodePresave, Revision};
 pub use content_type::{
-    ContentType, FieldDefinition, ListOption, SeoSettings, TypeContext, id_error, path_error,
+    ContentType, FieldDefinition, ListOption, SeoSettings, TypeContext, id_error, is_own_path,
+    path_error,
 };
 pub use error::{Error, Result};
 pub use field_types::{built_in as built_in_field_types, is_email};

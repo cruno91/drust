@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT target_entity, target_path FROM redirect\n        WHERE source = $1 AND target_entity IS DISTINCT FROM $2\n        FOR UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "target_entity",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "redirect",
+            "name": "target_entity"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "target_path",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "redirect",
+            "name": "target_path"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "6e1ab9a176e7e34f021445c218279fd2c31ab87bb21418309ab5d0cbedcce11a"
+}

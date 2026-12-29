@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE revision_translation SET alias = $2\n                WHERE langcode = $3\n                AND revision_id IN (\n                    SELECT revision.id FROM revision\n                    JOIN entity ON entity.id = revision.entity_id\n                    WHERE entity.id = $1 AND revision.id >= entity.current_revision\n                )",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4a1e7c6e40a2d4b3096ad5d9ff44a7b0d171fffcb5d0c4a2086263300c5ab893"
+}

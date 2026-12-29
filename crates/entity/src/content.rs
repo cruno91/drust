@@ -6,8 +6,8 @@ use rustpal_core::{
 use sqlx::{PgConnection, PgPool, types::Json};
 
 use crate::{
-    ContentType, Error, FieldDefinition, NODE_LIST_TAG, Node, Operation, Result, State,
-    TypeContext, WORKFLOW_PREFIX, WaitingDraft, Workflow, config,
+    ADMINISTER_REDIRECTS, ContentType, Error, FieldDefinition, NODE_LIST_TAG, Node, Operation,
+    Result, State, TypeContext, WORKFLOW_PREFIX, WaitingDraft, Workflow, config,
     field_types::{self, CONTENT},
     node::Fields,
     redirect,
@@ -799,6 +799,8 @@ impl Content {
         )
         .execute(&mut *tx)
         .await?;
+        let may_replace = permissions.is_some_and(|rules| rules.has(&ADMINISTER_REDIRECTS));
+        redirect::claim(&mut tx, node.alias.as_deref(), id, may_replace, author).await?;
         if waits {
             check_alias(&mut tx, node.alias.as_deref(), id).await?;
         } else {

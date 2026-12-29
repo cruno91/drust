@@ -6,7 +6,9 @@ use rustpal_core::EntityId;
 use crate::{
     Content, ContentType, LANGCODE, Node, Result,
     content::{changed_tags, set_alias},
+    content_type::is_own_path,
     path_pattern::PathPattern,
+    redirect::claim,
 };
 
 /// The most numbers tried at the end of a path before giving up.
@@ -68,7 +70,7 @@ impl Content {
     /// Whether a page of the site, a view, other content or a redirect made
     /// for other content has the path.
     async fn path_is_taken(&self, path: &str, own: Option<i64>) -> Result<bool> {
-        if self.reserved_paths.contains(path) || path.starts_with("/api/") {
+        if self.reserved_paths.contains(path) || is_own_path(path) {
             return Ok(true);
         }
         Ok(sqlx::query_scalar!(
@@ -106,8 +108,14 @@ impl Content {
             .then(|| ids.last().copied())
             .flatten();
         let mut changed = 0;
-        for node in self.load_many(&ids).await? {
-            let Some(EntityId(id)) = node.id else {
+        for id in ids {
+            let mut tx = self.db.begin().await?;
+            // A save of this content waits for the new path, or the other way
+            // round, so that neither undoes the other.
+            sqlx::query_scalar!("SELECT id FROM entity WHERE id = $1 FOR UPDATE", id)
+                .fetch_optional(&mut *tx)
+                .await?;
+            let Some(node) = self.load(EntityId(id)).await? else {
                 continue;
             };
             if only_missing && node.alias.is_some() {
@@ -119,12 +127,18 @@ impl Content {
             if node.alias.as_deref() == Some(alias.as_str()) {
                 continue;
             }
-            let mut tx = self.db.begin().await?;
+            claim(&mut tx, Some(&alias), id, false, None).await?;
             set_alias(&mut tx, Some(&alias), id).await?;
+            // The live version, and every newer one that waits as a draft, so
+            // that publishing one does not bring the old path back.
             sqlx::query!(
                 "UPDATE revision_translation SET alias = $2
                 WHERE langcode = $3
-                AND revision_id = (SELECT current_revision FROM entity WHERE id = $1)",
+                AND revision_id IN (
+                    SELECT revision.id FROM revision
+                    JOIN entity ON entity.id = revision.entity_id
+                    WHERE entity.id = $1 AND revision.id >= entity.current_revision
+                )",
                 id,
                 alias,
                 LANGCODE

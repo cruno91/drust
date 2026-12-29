@@ -221,19 +221,7 @@ pub(crate) async fn regenerate_paths(
         )]);
         return Ok(visitor.invalid("AdminType", edit_type_props(&app, &id).await?, &errors));
     }
-    let payload = crate::path_job::Payload {
-        content_type: id.clone(),
-        only_missing: update.only_missing,
-        after: 0,
-    };
-    let mut connection = app.db.acquire().await?;
-    rustpal_system::enqueue(
-        &mut connection,
-        crate::path_job::REGENERATE_PATHS,
-        &payload,
-        None,
-    )
-    .await?;
+    crate::path_job::start(&app.db, &id, update.only_missing).await?;
     tracing::info!(target: "audit", user = actor(&visitor), content_type = id, "paths of content queued for update");
     Ok(Redirect::to(&format!("/admin/types/{id}?queued=1")).into_response())
 }

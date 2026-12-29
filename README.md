@@ -112,7 +112,7 @@ curl http://127.0.0.1:3000/api/v1/content/article \
   it is then. Under Redirects (`/admin/config/redirects`, permission "Manage redirects") administrators also add
   redirects by hand. A redirect cannot loop or lead to another redirect, cannot take the path of a page of the site,
   a view or content, and only leaves the site when an administrator enters an `https://` address. Redirects are
-  looked up last, after content, views and the pages of modules, and are not part of an export.
+  looked up last, after content, views and the pages of modules, and are not part of an export. A redirect to content is only followed by visitors who may view that content; for everyone else the old path is a 404. Editors cannot give content a path that a redirect uses; only people who manage redirects can, and that replaces the redirect and is logged.
 - **Path patterns.** A content type can have a pattern such as `/blog/[year]/[title]`. Tokens: `[title]`, `[type]`,
   `[year]`, `[month]`, `[day]` (from the date the content was made) and `[field:field_id]` (the first value of a
   text, list, number or date field). Parts are made lower case with hyphens, accents removed (`Ærø café!` becomes
