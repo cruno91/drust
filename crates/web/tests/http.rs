@@ -800,14 +800,22 @@ async fn content_can_use_media(db: PgPool) {
     );
     admin.post(&item, json!({ "name": "Minutes" })).await;
     assert_eq!(name(visitor.get("/hello").await.props()), "Minutes");
-    admin.post(&format!("{item}/delete"), json!({})).await;
+    // A file that pages use is not deleted behind their backs.
+    let refused = admin.post(&format!("{item}/delete"), json!({})).await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(
-        visitor.get("/hello").await.props()["fields"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
+        refused.props()["errors"]["form"],
+        "This file is used by \u{201c}First\u{201d}. Remove it from there first."
     );
+    assert_eq!(name(visitor.get("/hello").await.props()), "Minutes");
+    // Once nothing uses it, it can go.
+    let id = admin.get("/hello").await.props()["node"]["id"].to_string();
+    let edit = format!("/node/{id}/edit");
+    let revision = admin.get(&edit).await.props()["node"]["revision"].as_i64();
+    admin.post(&edit, article("First", revision)).await;
+    let deleted = admin.post(&format!("{item}/delete"), json!({})).await;
+    assert_eq!(deleted.status, StatusCode::SEE_OTHER);
+    assert_eq!(admin.get(&item).await.status, StatusCode::NOT_FOUND);
 }
 
 fn png(width: u32, height: u32) -> Vec<u8> {
@@ -1473,6 +1481,20 @@ async fn a_role_that_may_only_archive_can_archive_but_not_edit(db: PgPool) {
     let archive = json!({ "state": "archived", "revision": revision, "note": "Outdated" });
     let reply = ola.post(&state, archive).await;
     assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+    // The archived page is not theirs to see, so they are not sent to an
+    // error page: they are told what happened.
+    assert_eq!(
+        reply.location.as_deref(),
+        Some("/admin/content?notice=hidden")
+    );
+    let list = ola.get("/admin/content?notice=hidden").await.props();
+    assert!(
+        list["notice"]
+            .as_str()
+            .unwrap()
+            .starts_with("Your change was saved.")
+    );
+    assert!(ola.get("/admin/content").await.props()["notice"].is_null());
     assert_eq!(visitor.get("/hello").await.status, StatusCode::FORBIDDEN);
     // Only the state changed.
     let page = admin.get("/hello").await.props();

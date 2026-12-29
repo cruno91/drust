@@ -248,7 +248,7 @@ pub(crate) async fn delete(
     State(app): State<App>,
     Extension(visitor): Extension<Visitor>,
     Path(id): Path<i64>,
-) -> Result<Redirect> {
+) -> Result<Response> {
     let media = app.media.get(EntityId(id)).await?;
     if !media
         .delete_access(&visitor.account, &visitor.permissions)
@@ -256,8 +256,48 @@ pub(crate) async fn delete(
     {
         return Err(Error::Denied);
     }
+    // Deleting a file that pages show would take it out of them without anyone
+    // noticing, so it is refused until it is not used.
+    if let Some(message) = in_use(&app, &visitor, &media).await? {
+        let props = item_props(&app, &visitor, &media).await?;
+        let errors = BTreeMap::from([("form".to_owned(), message)]);
+        return Ok(visitor.invalid("AdminMediaItem", props, &errors));
+    }
     app.media.delete(&media).await?;
-    Ok(Redirect::to("/admin/media"))
+    Ok(Redirect::to("/admin/media").into_response())
+}
+
+/// Says what uses the file, if anything does.
+async fn in_use(app: &App, visitor: &Visitor, media: &Media) -> Result<Option<String>> {
+    let used_by = app.media.used_by(media).await?;
+    let in_blocks = app.layout.uses_image(media.id).await?;
+    let mut nodes = app.content.load_many(&used_by).await?;
+    nodes.retain(|node| {
+        node.access(Operation::View, &visitor.account, &visitor.permissions)
+            .is_allowed()
+    });
+    let mut names: Vec<String> = nodes
+        .iter()
+        .take(3)
+        .map(|node| format!("\u{201c}{}\u{201d}", node.title))
+        .collect();
+    if in_blocks {
+        names.push("a block".to_owned());
+    }
+    let others = (used_by.len() + usize::from(in_blocks)).saturating_sub(names.len());
+    if others > 0 {
+        names.push(format!("{others} more"));
+    }
+    Ok(match names.as_slice() {
+        [] => None,
+        [only] => Some(format!(
+            "This file is used by {only}. Remove it from there first."
+        )),
+        [first @ .., last] => Some(format!(
+            "This file is used by {} and {last}. Remove it from there first.",
+            first.join(", ")
+        )),
+    })
 }
 
 #[derive(Deserialize)]
