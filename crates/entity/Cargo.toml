@@ -17,6 +17,7 @@ thiserror.workspace = true
 [dev-dependencies]
 async-trait.workspace = true
 rustpal-db.workspace = true
+tokio = { workspace = true, features = ["time"] }
 
 [lints]
 workspace = true
