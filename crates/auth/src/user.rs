@@ -179,6 +179,18 @@ impl User {
         }
     }
 
+    /// The account of an active user, with the roles they have now. `None` if
+    /// the user is gone or blocked.
+    pub async fn active_account(db: &PgPool, id: UserId) -> Result<Option<Account>> {
+        let row = sqlx::query!("SELECT name FROM users WHERE id = $1 AND active", id.0)
+            .fetch_optional(db)
+            .await?;
+        match row {
+            Some(row) => Ok(Some(load_roles(db, id, row.name).await?.account)),
+            None => Ok(None),
+        }
+    }
+
     /// All users by name.
     pub async fn list(db: &PgPool) -> Result<Vec<UserSummary>> {
         let rows = sqlx::query!(
@@ -689,13 +701,13 @@ pub(crate) async fn load_roles(db: &PgPool, id: UserId, name: String) -> Result<
     })
 }
 
-pub(crate) fn new_token() -> String {
+pub fn new_token() -> String {
     let [a, b] = rand::random::<[u128; 2]>();
     format!("{a:032x}{b:032x}")
 }
 
 /// Sessions are stored by hash, so a leaked database cannot be used to log in.
-pub(crate) fn hash_token(token: &str) -> Vec<u8> {
+pub fn hash_token(token: &str) -> Vec<u8> {
     Sha256::digest(token).to_vec()
 }
 

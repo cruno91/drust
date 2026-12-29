@@ -118,7 +118,7 @@ impl Renderable for NodePage {
 }
 
 /// The node's values, ready to show, and what they depend on.
-async fn field_props(
+pub(crate) async fn field_props(
     app: &App,
     visitor: &Visitor,
     content_type: &ContentType,
@@ -291,7 +291,7 @@ async fn moderation_props(
     }))
 }
 
-fn state_label(workflow: &Workflow, state: &ContentState) -> String {
+pub(crate) fn state_label(workflow: &Workflow, state: &ContentState) -> String {
     workflow
         .state(state.as_str())
         .map_or_else(|| state.to_string(), |state| state.label.clone())
@@ -520,7 +520,7 @@ pub(crate) struct NodeForm {
 
 impl NodeForm {
     /// Changes the node, and returns the note to save it with.
-    fn apply(self, node: &mut Node) -> String {
+    pub(crate) fn apply(self, node: &mut Node) -> String {
         let alias = self.alias.trim();
         node.alias = (!alias.is_empty()).then(|| alias.to_owned());
         node.title = self.title;
@@ -596,7 +596,7 @@ async fn form_props(
     }
     Ok(json!({
         "action": form_url(node),
-        "type": { "label": content_type.label, "fields": fields },
+        "type": { "id": content_type.id, "label": content_type.label, "fields": fields },
         "states": states,
         "media": chosen,
         "content": linked,
@@ -688,7 +688,7 @@ pub(crate) async fn choose_type(
     Ok(visitor.page("NodeAdd", json!({ "types": types })))
 }
 
-async fn creatable(app: &App, visitor: &Visitor, id: &str) -> Result<ContentType> {
+pub(crate) async fn creatable(app: &App, visitor: &Visitor, id: &str) -> Result<ContentType> {
     let content_type = app.content.content_type(id).await?;
     if content_type
         .create_access(&visitor.permissions)
@@ -727,7 +727,12 @@ pub(crate) async fn create(
     save(&app, &visitor, node, &note).await
 }
 
-async fn load_for(app: &App, visitor: &Visitor, id: i64, operation: Operation) -> Result<Node> {
+pub(crate) async fn load_for(
+    app: &App,
+    visitor: &Visitor,
+    id: i64,
+    operation: Operation,
+) -> Result<Node> {
     let node = app
         .content
         .load(EntityId(id))
@@ -744,7 +749,7 @@ async fn load_for(app: &App, visitor: &Visitor, id: i64, operation: Operation) -
 }
 
 /// The version of a node to continue from.
-async fn load_version(
+pub(crate) async fn load_version(
     app: &App,
     visitor: &Visitor,
     id: i64,
@@ -787,7 +792,11 @@ pub(crate) async fn delete(
     Ok(Redirect::to("/"))
 }
 
-fn revision_props(revision: &Revision, current: &Node, workflow: Option<&Workflow>) -> Value {
+pub(crate) fn revision_props(
+    revision: &Revision,
+    current: &Node,
+    workflow: Option<&Workflow>,
+) -> Value {
     let label = match workflow {
         Some(workflow) => state_label(workflow, &revision.node.state),
         None => crate::workflow::plain_label(&revision.node.state),
@@ -832,7 +841,7 @@ pub(crate) fn can_view(visitor: &Visitor, node: &Node) -> bool {
         .is_allowed()
 }
 
-async fn load_revision(
+pub(crate) async fn load_revision(
     app: &App,
     visitor: &Visitor,
     node: &Node,

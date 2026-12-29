@@ -5,6 +5,7 @@ mod account_tasks;
 mod accounts;
 mod admin;
 mod assets;
+mod editorial;
 mod error;
 mod layout;
 mod media;
@@ -171,6 +172,7 @@ impl App {
         let module = module::WebModule {
             db: self.db.clone(),
             files: self.files.clone(),
+            content: Some(self.content.clone()),
             renderer: self.renderer.clone(),
             settings: reports::Settings {
                 secure_cookies: self.secure_cookies,
@@ -245,6 +247,23 @@ impl App {
             .route("/node/{id}/delete", post(node::delete))
             .route("/node/{id}/draft", get(node::show_draft))
             .route("/node/{id}/state", post(node::change_state))
+            .route(
+                "/node/{id}/schedule",
+                get(editorial::page).post(editorial::schedule),
+            )
+            .route(
+                "/node/{id}/schedule/{schedule}/cancel",
+                post(editorial::cancel),
+            )
+            .route("/node/{id}/preview-links", post(editorial::create_link))
+            .route(
+                "/node/{id}/preview-links/{link}/revoke",
+                post(editorial::revoke_link),
+            )
+            .route("/node/{id}/preview", post(editorial::preview_edit))
+            .route("/node/add/{type}/preview", post(editorial::preview_new))
+            .route("/node/{id}/compare", get(editorial::versions))
+            .route("/preview/{token}", get(editorial::shared))
             .route("/node/{id}/history", get(node::history))
             .route("/node/{id}/history/{revision}", get(node::show_revision))
             .route("/node/{id}/history/{revision}/restore", post(node::restore))

@@ -10,6 +10,7 @@ rustpal-auth.workspace = true
 rustpal-cache.workspace = true
 rustpal-core.workspace = true
 serde.workspace = true
+similar.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
@@ -17,6 +18,7 @@ thiserror.workspace = true
 [dev-dependencies]
 async-trait.workspace = true
 rustpal-db.workspace = true
+tokio.workspace = true
 
 [lints]
 workspace = true

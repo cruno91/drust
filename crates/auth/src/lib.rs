@@ -20,4 +20,4 @@ pub use permission::{
     permissions,
 };
 pub use role::{Grants, Role, RoleId, Roles};
-pub use user::{EmailChange, NewUser, User, UserSummary};
+pub use user::{EmailChange, NewUser, User, UserSummary, hash_token, new_token};

@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO preview_link (token_hash, entity_id, created_by, kind, expires_at)\n            VALUES ($1, $2, $3, $4, now() + $5 * interval '1 hour')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Int8",
+        "Int8",
+        "Text",
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "63bd6b7d6af9d7a1be574f168fa0abd60631c701237b25b188fff67f63f20d7a"
+}

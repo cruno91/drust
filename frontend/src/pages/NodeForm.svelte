@@ -17,7 +17,7 @@
 
   interface Props {
     action: string;
-    type: { label: string; fields: FormField[] };
+    type: { id?: string; label: string; fields: FormField[] };
     node: {
       id: number | null;
       title: string;
@@ -71,6 +71,29 @@
       onFinish: () => (saving = false),
     });
   }
+
+  /** Shows the page as it would look, in a new tab, without saving. */
+  function preview() {
+    const fields = Object.fromEntries(
+      Object.entries(form.fields).map(([name, values]) => [
+        name,
+        values.filter(({ value }) => value !== null && value !== undefined),
+      ]),
+    );
+    const data = JSON.stringify($state.snapshot({ ...form, fields }));
+    const sender = document.createElement('form');
+    sender.method = 'post';
+    sender.action = node.id ? `/node/${node.id}/preview` : `/node/add/${type.id}/preview`;
+    sender.target = '_blank';
+    const input = document.createElement('input');
+    input.type = 'hidden';
+    input.name = 'data';
+    input.value = data;
+    sender.append(input);
+    document.body.append(sender);
+    sender.submit();
+    sender.remove();
+  }
 </script>
 
 <Title text={`${node.id ? 'Edit' : 'Add'} ${type.label}`} />
@@ -118,4 +141,5 @@
     </label>
     <button disabled={saving}>Save</button>
   {/if}
+  <p><button type="button" class="secondary" onclick={preview}>Preview in a new tab</button></p>
 </form>

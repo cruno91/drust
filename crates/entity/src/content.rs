@@ -626,6 +626,22 @@ impl Content {
         on_live: bool,
         permissions: Option<&AccountPermissions>,
     ) -> Result<EntityId> {
+        self.store_from(node, author, note, on_live, permissions, None)
+            .await
+    }
+
+    /// Like `store`. With `start`, the transition starts from those states
+    /// instead of the version that is being replaced: a scheduled change
+    /// starts from the version that was approved.
+    pub(crate) async fn store_from(
+        &self,
+        node: Node,
+        author: Option<UserId>,
+        note: &str,
+        on_live: bool,
+        permissions: Option<&AccountPermissions>,
+        start: Option<&[State]>,
+    ) -> Result<EntityId> {
         let mut event = NodePresave(node);
         self.presave.dispatch(&mut event).await?;
         let mut node = event.0;
@@ -728,7 +744,8 @@ impl Content {
                     )
                     .fetch_all(&mut *tx)
                     .await?;
-                    check_transition(workflow, &from, &node.state, permissions)?;
+                    let from = start.unwrap_or(&from);
+                    check_transition(workflow, from, &node.state, permissions)?;
                     if on_live && !live {
                         return Err(Error::invalid(
                             "state",
