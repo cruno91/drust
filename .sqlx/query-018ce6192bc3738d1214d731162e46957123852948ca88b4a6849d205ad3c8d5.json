@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO redirect (source, target_entity, automatic) VALUES ($1, $2, true)\n            ON CONFLICT (source) DO UPDATE\n            SET target_entity = $2, target_path = NULL, status = 301, automatic = true",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "018ce6192bc3738d1214d731162e46957123852948ca88b4a6849d205ad3c8d5"
+}

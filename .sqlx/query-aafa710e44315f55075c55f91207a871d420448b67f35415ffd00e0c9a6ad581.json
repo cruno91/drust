@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT redirect.status, target_path, target_entity, path_alias.alias AS \"alias?\"\n            FROM redirect\n            LEFT JOIN path_alias ON path_alias.entity_id = redirect.target_entity\n            WHERE source = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "status",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "redirect",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "target_path",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "redirect",
+            "name": "target_path"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "target_entity",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "redirect",
+            "name": "target_entity"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "alias?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "path_alias",
+            "name": "alias"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "aafa710e44315f55075c55f91207a871d420448b67f35415ffd00e0c9a6ad581"
+}

@@ -56,6 +56,7 @@ impl Site {
                 field("tags", "term", true),
                 field("photo", "media", false),
             ],
+            ..Default::default()
         };
         content.create_type(&article).await.unwrap();
         let media = MediaLibrary::new(db.clone(), Arc::new(InMemory::new()));

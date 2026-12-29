@@ -3,10 +3,17 @@ export interface LinkValue {
   title: string;
 }
 
+export interface MetaValue {
+  title: string;
+  description: string;
+  noindex: boolean;
+}
+
 export type FieldValue =
   | { type: 'text' | 'html'; value: string }
   | { type: 'date' | 'date_time'; value: string }
   | { type: 'link'; value: LinkValue }
+  | { type: 'meta'; value: MetaValue }
   | { type: 'int' | 'float' | 'ref'; value: number | null }
   | { type: 'bool'; value: boolean };
 

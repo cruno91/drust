@@ -433,6 +433,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
 
 [[package]]
+name = "deunicode"
+version = "1.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "abd57806937c9cc163efc8ea3910e00a62e2aeb0b8119f1793a978088f8f6b04"
+
+[[package]]
 name = "digest"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2014,6 +2020,7 @@ name = "rustpal-entity"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "deunicode",
  "rustpal-auth",
  "rustpal-cache",
  "rustpal-core",
@@ -2022,6 +2029,7 @@ dependencies = [
  "serde_json",
  "sqlx",
  "thiserror",
+ "time",
 ]
 
 [[package]]

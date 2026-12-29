@@ -5,6 +5,7 @@ use crate::{ContentType, Node, State, Transition, Vocabulary, Workflow, taxonomy
 
 pub const ACCESS_CONTENT: PermissionId = PermissionId::new("access content");
 pub const ADMINISTER_CONTENT_TYPES: PermissionId = PermissionId::new("administer content types");
+pub const ADMINISTER_REDIRECTS: PermissionId = PermissionId::new("administer redirects");
 const BYPASS: PermissionId = PermissionId::new("bypass node access");
 const VIEW_REVISIONS: PermissionId = PermissionId::new("view all revisions");
 const REVERT_REVISIONS: PermissionId = PermissionId::new("revert all revisions");
@@ -153,6 +154,7 @@ pub fn permissions(types: &[ContentType], vocabularies: &[Vocabulary]) -> Vec<Pe
             true,
         ),
         define(BYPASS, "View, edit and delete all content".into(), true),
+        define(ADMINISTER_REDIRECTS, "Manage redirects".into(), true),
     ];
     for content_type in types {
         for (verb, whose) in [

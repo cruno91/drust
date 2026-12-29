@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT FROM redirect WHERE source = $1) AS \"chained!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "chained!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "847cdef92ac15a9596e4d74294bdb10d0735aed1114f7d436676341cadd0d1a7"
+}

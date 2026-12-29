@@ -292,6 +292,11 @@ fn plain(
         FieldValue::Date(date) => json!(date),
         FieldValue::DateTime(time) => json!(time),
         FieldValue::Link(link) => json!({ "url": link.url, "title": link.title }),
+        FieldValue::Meta(meta) => json!({
+            "title": meta.title,
+            "description": meta.description,
+            "noindex": meta.noindex,
+        }),
         FieldValue::Html(html) => json!(html.fill_images(|id| {
             let html = media.iter().find(|item| item.id == id)?.html()?;
             // Clients can send this back to keep the image.

@@ -59,6 +59,7 @@ fn page(workflow: Option<&str>) -> ContentType {
         label: "Page".into(),
         workflow: workflow.map(str::to_owned),
         fields: vec![],
+        ..Default::default()
     }
 }
 

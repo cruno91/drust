@@ -54,6 +54,7 @@ fn event() -> ContentType {
                 ..field("size", "list")
             },
         ],
+        ..Default::default()
     }
 }
 
@@ -63,6 +64,7 @@ fn place() -> ContentType {
         label: "Place".into(),
         workflow: None,
         fields: vec![field("city", "text"), field("capacity", "integer")],
+        ..Default::default()
     }
 }
 
@@ -546,6 +548,7 @@ fn a_referenced_column_is_named_after_the_types_the_reference_allows() {
             label: label.into(),
             ..field("when", "date")
         }],
+        ..Default::default()
     };
     let venue = FieldDefinition {
         content_types: vec!["second".into()],

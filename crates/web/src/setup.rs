@@ -67,6 +67,7 @@ pub async fn setup(db: &PgPool, name: &str, password: &str) -> Result<()> {
                     id: id.into(),
                     label: label.into(),
                     fields,
+                    ..Default::default()
                 })
                 .await?;
         }

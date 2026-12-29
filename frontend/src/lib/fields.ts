@@ -13,6 +13,8 @@ export function emptyValue(field: FormField): FieldValue {
       return { type: 'date_time', value: '' };
     case 'LinkInput':
       return { type: 'link', value: { url: '', title: '' } };
+    case 'MetaInput':
+      return { type: 'meta', value: { title: '', description: '', noindex: false } };
     case 'Checkbox':
       return { type: 'bool', value: false };
     case 'TermSelect':

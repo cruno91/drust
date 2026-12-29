@@ -379,7 +379,7 @@ fn field_cells(
                     text(words)
                 }
             }
-            (_, FieldValue::Ref(_)) => Cell::Empty,
+            (_, FieldValue::Ref(_) | FieldValue::Meta(_)) => Cell::Empty,
         })
         .filter(|cell| *cell != Cell::Empty)
         .collect()

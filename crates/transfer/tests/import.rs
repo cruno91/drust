@@ -63,6 +63,7 @@ impl Site {
             label: "Page".into(),
             workflow: None,
             fields: vec![],
+            ..Default::default()
         };
         content.create_type(&page).await.unwrap();
         let admin = RoleId::new("administrator").unwrap();
@@ -664,6 +665,7 @@ async fn importing_cannot_change_what_a_state_with_content_means(db: PgPool) {
         label: "Page".into(),
         workflow: None,
         fields: vec![],
+        ..Default::default()
     };
     let moderated = ContentType {
         workflow: Some("editorial".into()),

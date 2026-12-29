@@ -45,6 +45,7 @@ fn event() -> ContentType {
             field("price", "decimal", false),
             field("related", "content", true),
         ],
+        ..Default::default()
     }
 }
 

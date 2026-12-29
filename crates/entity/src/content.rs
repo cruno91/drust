@@ -10,6 +10,7 @@ use crate::{
     TypeContext, WORKFLOW_PREFIX, WaitingDraft, Workflow, config,
     field_types::{self, CONTENT},
     node::Fields,
+    redirect,
     references::{References, index_references},
     workflow::set_published,
 };
@@ -869,11 +870,15 @@ async fn check_alias(db: &mut PgConnection, alias: Option<&str>, node: i64) -> R
     Ok(())
 }
 
-async fn set_alias(db: &mut PgConnection, alias: Option<&str>, node: i64) -> Result<()> {
+pub(crate) async fn set_alias(db: &mut PgConnection, alias: Option<&str>, node: i64) -> Result<()> {
     check_alias(db, alias, node).await?;
+    let old = sqlx::query_scalar!("SELECT alias FROM path_alias WHERE entity_id = $1", node)
+        .fetch_optional(&mut *db)
+        .await?;
     sqlx::query!("DELETE FROM path_alias WHERE entity_id = $1", node)
         .execute(&mut *db)
         .await?;
+    redirect::path_changed(db, node, old.as_deref(), alias).await?;
     if let Some(alias) = alias {
         let added = sqlx::query!(
             "INSERT INTO path_alias (alias, entity_id) VALUES ($1, $2)
@@ -897,7 +902,7 @@ fn values_of<'a>(node: &'a Node, field: &FieldDefinition) -> impl Iterator<Item 
     node.fields.get(&field.name).into_iter().flatten()
 }
 
-fn changed_tags(node: &Node) -> Vec<String> {
+pub(crate) fn changed_tags(node: &Node) -> Vec<String> {
     node.cache_tag()
         .into_iter()
         .chain([NODE_LIST_TAG.to_owned()])
