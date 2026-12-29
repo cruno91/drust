@@ -51,6 +51,12 @@
   }
 </script>
 
+<style>
+  .wrap {
+    overflow-wrap: anywhere;
+  }
+</style>
+
 <Title text="Single sign-on" />
 
 <h1>Single sign-on</h1>
@@ -68,33 +74,26 @@
 {/if}
 
 {#if providers.length}
-  <div class="scroll">
-    <table>
-      <thead>
-        <tr><th>Name</th><th>Address</th><th>On</th><th>Redirect address to register</th><th></th></tr>
-      </thead>
-      <tbody>
-        {#each providers as provider (provider.id)}
-          <tr>
-            <th scope="row">{provider.label}</th>
-            <td>{provider.issuer}</td>
-            <td>{provider.enabled ? 'Yes' : 'No'}</td>
-            <td><code>{provider.callback}</code></td>
-            <td>
-              <button class="secondary" onclick={() => edit(provider)}>Edit</button>
-              <button
-                class="danger"
-                aria-label={`Delete ${provider.label}`}
-                onclick={() => remove(provider)}
-              >
-                Delete
-              </button>
-            </td>
-          </tr>
-        {/each}
-      </tbody>
-    </table>
-  </div>
+  {#each providers as provider (provider.id)}
+    <section class="card" aria-label={provider.label}>
+      <h2>{provider.label}</h2>
+      <p class="muted">
+        {provider.issuer} · {provider.enabled ? 'Offered on the login page' : 'Turned off'}
+      </p>
+      <p>Redirect address to register at the provider:</p>
+      <p><code class="wrap">{provider.callback}</code></p>
+      <div class="row">
+        <button class="secondary" onclick={() => edit(provider)}>Edit</button>
+        <button
+          class="danger"
+          aria-label={`Delete ${provider.label}`}
+          onclick={() => remove(provider)}
+        >
+          Delete
+        </button>
+      </div>
+    </section>
+  {/each}
 {:else}
   <p>No providers yet.</p>
 {/if}
