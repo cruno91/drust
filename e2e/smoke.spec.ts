@@ -28,6 +28,8 @@ const adminPages = [
   '/admin/permissions',
   '/admin/reports/logs',
   '/admin/reports/status',
+  '/admin/config/webhooks',
+  '/admin/config/add-webhook',
   '/user/account',
 ];
 
