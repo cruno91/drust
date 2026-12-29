@@ -2307,14 +2307,18 @@ dependencies = [
  "rustpal-core",
  "rustpal-db",
  "rustpal-entity",
+ "rustpal-layout",
  "rustpal-media",
+ "rustpal-views",
  "serde",
  "serde_json",
+ "sha2",
  "sqlx",
  "tokio",
  "tower",
  "tower-http 0.7.1",
  "tracing",
+ "url",
 ]
 
 [[package]]

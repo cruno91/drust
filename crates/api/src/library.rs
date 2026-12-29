@@ -39,7 +39,7 @@ pub(crate) async fn terms(
     Ok(Json(json!({ "data": data, "next_cursor": next_cursor })))
 }
 
-fn represent(media: &Media, details: &Details, styles: &[ImageStyle]) -> Value {
+pub(crate) fn represent(media: &Media, details: &Details, styles: &[ImageStyle]) -> Value {
     let (kind, alt, width, height) = match &media.file {
         MediaFile::Image { alt, width, height } => ("image", Some(alt), Some(width), Some(height)),
         MediaFile::Document => ("document", None, None, None),

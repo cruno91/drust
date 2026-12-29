@@ -14,6 +14,7 @@ use crate::{
     Api, BASE_PATH,
     caller::Caller,
     content::{load, local_id, respond},
+    include::Options,
     problem::{Problem, Result},
 };
 
@@ -158,7 +159,7 @@ async fn allowed_states(api: &Api, caller: &Caller, node: &Node) -> Result<Vec<S
 async fn saved(api: &Api, content_type: &ContentType, id: EntityId) -> Result<Response> {
     let node = api.content.load(id).await?.ok_or_else(Problem::not_found)?;
     let node = api.content.latest(node).await?;
-    respond(api, content_type, node).await
+    respond(api, content_type, node, &Options::default(), vec![]).await
 }
 
 async fn apply(

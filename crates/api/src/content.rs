@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use axum::{
     Json,
-    extract::{Path, Query, State, rejection::QueryRejection},
+    extract::{Path, Query, RawQuery, State, rejection::QueryRejection},
     http::header,
     response::{IntoResponse, Response},
 };
@@ -17,7 +17,9 @@ use sqlx::PgPool;
 
 use crate::{
     Api,
+    cache::Tags,
     caller::Caller,
+    include::{self, Options},
     problem::{Problem, Result},
 };
 
@@ -63,16 +65,26 @@ fn published() -> ContentState {
     ContentState::published()
 }
 
+/// The parts of the query string, decoded.
+pub(crate) fn pairs(raw: Option<String>) -> Vec<(String, String)> {
+    let raw = raw.unwrap_or_default();
+    url::form_urlencoded::parse(raw.as_bytes())
+        .into_owned()
+        .collect()
+}
+
 pub(crate) async fn list(
     State(api): State<Api>,
     caller: Caller,
     Path(content_type): Path<String>,
+    RawQuery(raw): RawQuery,
     page: Result<Query<Page>, QueryRejection>,
     filter: Result<Query<Filter>, QueryRejection>,
-) -> Result<Json<Value>> {
+) -> Result<Response> {
     caller.require(&ACCESS_CONTENT)?;
     let content_type = api.content.content_type(&content_type).await?;
     let (Query(page), Query(filter)) = (page?, filter?);
+    let options = Options::parse(&pairs(raw), &api.content.types().await?)?;
     let limit = page.limit();
     let mut ids = sqlx::query_scalar!(
         "SELECT entity.id FROM entity
@@ -91,11 +103,18 @@ pub(crate) async fn list(
     let next_cursor = cut(&mut ids, limit, |id| *id);
     let mut nodes = api.content.load_many(&ids).await?;
     nodes.retain(|node| can_view(&caller, node));
-    let data = represent(&api, &content_type, nodes).await?;
-    Ok(Json(json!({ "data": data, "next_cursor": next_cursor })))
+    let included = include::included(&api, &caller, &nodes, &options).await?;
+    let tags = Tags::of_nodes(&nodes).list();
+    let mut data = represent(&api, &content_type, nodes).await?;
+    data.iter_mut().for_each(|item| options.trim(item));
+    let mut body = json!({ "data": data, "next_cursor": next_cursor });
+    if !options.include.is_empty() {
+        body["included"] = json!(included);
+    }
+    Ok((tags, Json(body)).into_response())
 }
 
-fn can_view(caller: &Caller, node: &Node) -> bool {
+pub(crate) fn can_view(caller: &Caller, node: &Node) -> bool {
     node.access(Operation::View, &caller.account, &caller.permissions)
         .is_allowed()
 }
@@ -119,6 +138,7 @@ pub(crate) async fn show(
     State(api): State<Api>,
     caller: Caller,
     Path((content_type, id)): Path<(String, String)>,
+    RawQuery(raw): RawQuery,
     version: Result<Query<Version>, QueryRejection>,
 ) -> Result<Response> {
     let mut node = load(&api, &content_type, &id).await?;
@@ -129,7 +149,11 @@ pub(crate) async fn show(
         return Err(caller.denied());
     }
     let content_type = api.content.content_type(&content_type).await?;
-    respond(&api, &content_type, node).await
+    let options = Options::parse(&pairs(raw), &api.content.types().await?)?;
+    let included = include::included(&api, &caller, std::slice::from_ref(&node), &options).await?;
+    let tags = Tags::of_nodes(std::slice::from_ref(&node));
+    let response = respond(&api, &content_type, node, &options, included).await?;
+    Ok((tags, response).into_response())
 }
 
 pub(crate) async fn load(api: &Api, content_type: &str, uuid: &str) -> Result<Node> {
@@ -145,14 +169,25 @@ pub(crate) fn etag(node: &Node) -> String {
 }
 
 /// One node, with the version to send back when changing it.
-pub(crate) async fn respond(api: &Api, content_type: &ContentType, node: Node) -> Result<Response> {
+pub(crate) async fn respond(
+    api: &Api,
+    content_type: &ContentType,
+    node: Node,
+    options: &Options,
+    included: Vec<Value>,
+) -> Result<Response> {
     let version = etag(&node);
     let mut data = represent(api, content_type, vec![node]).await?;
+    let mut item = data.pop().unwrap_or(Value::Null);
+    options.trim(&mut item);
+    if !options.include.is_empty() {
+        item["included"] = json!(included);
+    }
     let headers = [
         (header::ETAG, version),
         (header::CACHE_CONTROL, "no-cache".to_owned()),
     ];
-    Ok((headers, Json(data.pop())).into_response())
+    Ok((headers, Json(item)).into_response())
 }
 
 /// The ID on this site of something that the API refers to by UUID.
@@ -219,7 +254,42 @@ pub(crate) async fn details(db: &PgPool, ids: &[EntityId]) -> Result<HashMap<Ent
     Ok(details.collect())
 }
 
-async fn represent(
+/// Like `represent`, for nodes of any type, with the ID of each. Nodes that
+/// cannot be shown are left out.
+pub(crate) async fn represent_any(api: &Api, nodes: Vec<Node>) -> Result<Vec<(EntityId, Value)>> {
+    let mut types: Vec<String> = vec![];
+    for node in &nodes {
+        if !types.contains(&node.content_type) {
+            types.push(node.content_type.clone());
+        }
+    }
+    let ids: Vec<_> = nodes.iter().filter_map(|node| node.id).collect();
+    let about = details(&api.db, &ids).await?;
+    let mut shown = HashMap::new();
+    for id in types {
+        let content_type = api.content.content_type(&id).await?;
+        let group: Vec<_> = nodes
+            .iter()
+            .filter(|node| node.content_type == id)
+            .cloned()
+            .collect();
+        for item in represent(api, &content_type, group).await? {
+            let node = about
+                .iter()
+                .find(|(_, details)| item["id"] == details.uuid.as_str())
+                .map(|(node, _)| *node);
+            if let Some(node) = node {
+                shown.insert(node, item);
+            }
+        }
+    }
+    Ok(ids
+        .into_iter()
+        .filter_map(|id| Some((id, shown.remove(&id)?)))
+        .collect())
+}
+
+pub(crate) async fn represent(
     api: &Api,
     content_type: &ContentType,
     mut nodes: Vec<Node>,

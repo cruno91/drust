@@ -47,6 +47,19 @@ impl Problem {
         }
     }
 
+    /// A query parameter that cannot be used. The text names it.
+    pub fn parameter(name: &str, detail: impl std::fmt::Display) -> Self {
+        let mut problem = Self::new(
+            StatusCode::BAD_REQUEST,
+            format!("The parameter `{name}` cannot be used: {detail}"),
+        );
+        problem.errors = vec![InvalidPart {
+            pointer: format!("/query/{name}"),
+            detail: detail.to_string(),
+        }];
+        problem
+    }
+
     pub fn not_found() -> Self {
         Self::new(StatusCode::NOT_FOUND, "This does not exist.")
     }
