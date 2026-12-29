@@ -64,6 +64,7 @@ impl AccountSettings {
     /// The content type that the profile fields are checked against.
     pub fn profile_type(&self) -> ContentType {
         ContentType {
+            preview_url: None,
             id: "account".into(),
             label: "Account".into(),
             workflow: None,

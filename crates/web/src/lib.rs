@@ -5,6 +5,7 @@ mod account_tasks;
 mod accounts;
 mod admin;
 mod assets;
+mod editorial;
 mod error;
 mod layout;
 mod media;
@@ -187,6 +188,7 @@ impl App {
         let module = module::WebModule {
             db: self.db.clone(),
             files: self.files.clone(),
+            content: Some(self.content.clone()),
             renderer: self.renderer.clone(),
             settings: reports::Settings {
                 secure_cookies: self.secure_cookies,
@@ -285,6 +287,24 @@ impl App {
             .route("/node/{id}/delete", post(node::delete))
             .route("/node/{id}/draft", get(node::show_draft))
             .route("/node/{id}/state", post(node::change_state))
+            .route(
+                "/node/{id}/schedule",
+                get(editorial::page).post(editorial::schedule),
+            )
+            .route(
+                "/node/{id}/schedule/{schedule}/cancel",
+                post(editorial::cancel),
+            )
+            .route("/node/{id}/preview-links", post(editorial::create_link))
+            .route("/node/{id}/open-preview", post(editorial::open_preview))
+            .route(
+                "/node/{id}/preview-links/{link}/revoke",
+                post(editorial::revoke_link),
+            )
+            .route("/node/{id}/preview", post(editorial::preview_edit))
+            .route("/node/add/{type}/preview", post(editorial::preview_new))
+            .route("/node/{id}/compare", get(editorial::versions))
+            .route("/preview/{token}", get(editorial::shared))
             .route("/node/{id}/history", get(node::history))
             .route("/node/{id}/history/{revision}", get(node::show_revision))
             .route("/node/{id}/history/{revision}/restore", post(node::restore))
@@ -388,7 +408,20 @@ impl App {
             .route("/files/{name}", get(media::file))
             .route("/files/styles/{style}/{name}", get(media::styled_file))
             .nest_service("/assets", ServeDir::new(dist.join("assets")))
-            .layer(TraceLayer::new_for_http())
+            .layer(
+                TraceLayer::new_for_http().make_span_with(|request: &axum::http::Request<_>| {
+                    // Preview links work for whoever has them: keep them out of logs.
+                    let path = request.uri().path();
+                    let path = if path.starts_with("/preview/") {
+                        "/preview/[token]"
+                    } else if path.starts_with("/api/v1/preview/") {
+                        "/api/v1/preview/[token]"
+                    } else {
+                        path
+                    };
+                    tracing::debug_span!("request", method = %request.method(), path = %path)
+                }),
+            )
             .with_state(self);
         Ok(router)
     }

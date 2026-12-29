@@ -106,6 +106,12 @@ async fn content_props(
         let id = kind.workflow.as_ref()?;
         workflows.iter().find(|workflow| workflow.id == *id)
     };
+    let ids: Vec<i64> = found
+        .nodes
+        .iter()
+        .filter_map(|node| node.id.map(|id| id.0))
+        .collect();
+    let scheduled = app.content.next_schedules(&ids).await?;
     let nodes: Vec<_> = found
         .nodes
         .iter()
@@ -162,6 +168,12 @@ async fn content_props(
                 .is_allowed()
             );
             props["transitions"] = json!(transitions);
+            props["scheduled"] = json!(
+                scheduled
+                    .iter()
+                    .find(|(id, _)| Some(*id) == node.id.map(|id| id.0))
+                    .map(|(_, at)| at)
+            );
             props
         })
         .collect();

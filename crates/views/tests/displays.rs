@@ -36,6 +36,7 @@ fn event() -> ContentType {
         ..field("venue", "content")
     };
     ContentType {
+        preview_url: None,
         id: "event".into(),
         label: "Event".into(),
         workflow: None,
@@ -59,6 +60,7 @@ fn event() -> ContentType {
 
 fn place() -> ContentType {
     ContentType {
+        preview_url: None,
         id: "place".into(),
         label: "Place".into(),
         workflow: None,
@@ -540,6 +542,7 @@ async fn a_thumbnail_style_made_later_changes_the_cached_table(db: PgPool) {
 #[test]
 fn a_referenced_column_is_named_after_the_types_the_reference_allows() {
     let labelled = |label: &str| ContentType {
+        preview_url: None,
         id: label.to_lowercase(),
         label: label.into(),
         workflow: None,

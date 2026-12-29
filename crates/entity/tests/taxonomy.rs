@@ -13,6 +13,7 @@ fn vocabulary(id: &str) -> Vocabulary {
 
 fn article() -> ContentType {
     ContentType {
+        preview_url: None,
         workflow: None,
         id: "article".into(),
         label: "Article".into(),

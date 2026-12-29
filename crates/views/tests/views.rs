@@ -21,6 +21,7 @@ fn event() -> ContentType {
         image_style: None,
     };
     ContentType {
+        preview_url: None,
         workflow: None,
         id: "event".into(),
         label: "Event".into(),

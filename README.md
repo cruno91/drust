@@ -326,6 +326,15 @@ sqlx migrate run --source crates/db/migrations
 cargo sqlx prepare --workspace -- --all-targets
 ```
 
+## Scheduling, preview links and comparing versions
+
+- **Scheduled changes.** On the content page, "Schedule and share" plans a change, such as publishing or archiving, for the newest version at a time you choose. A task that runs every 30 seconds makes it, so it happens within about a minute of the time. The change is tied to the version that was approved, so a draft saved later keeps waiting beside it. When it runs, the site checks again that the person who scheduled it still has an active account, may edit the content, and may use that transition. If not, nothing is changed and the reason shows on the page. Every outcome is written to the log, and a change that is made appears in the history with the note "(scheduled)".
+- **Preview links.** The same page makes a link, for 1 to 30 days, that shows the newest version to anyone who has it, including a draft. Only a hash of the link is stored, so it is shown once. Links can be stopped at any time. Their pages ask search engines to stay away, are never cached, and send no referrer. A link that is wrong, old or stopped gives the same "not found" page.
+- **Preview before saving.** The edit form has "Preview in a new tab". It checks and shows the page as it would be, and saves nothing.
+- **A takedown is for what is live.** A plan that publishes an approved version never replaces a version that was published after it: it fails and says why. A plan that takes the content offline (archive, unpublish) is made to whatever version is live when the time comes.
+- **Headless sites.** Set a "Preview address" on a content type, such as `https://www.example.com/preview/{token}?path={path}`. It must be `https://` (or `http://localhost`) and may only use `{token}` and `{path}`. The "Open preview" button on the schedule page makes a link that works for one hour and opens that address; the token and the path are URL-encoded, and `{path}` has no leading slash. The frontend reads the content with `GET /api/v1/preview/{token}`, which needs no access token, returns the newest version, is never cached, and gives the same 404 for wrong, old and stopped links. Planned changes are made with `POST /api/v1/content/{type}/{id}/schedule` (`If-Match` with the version, `transition`, and `run_at` as RFC 3339 with an offset) and cancelled with `DELETE .../schedule/{schedule}`. People who may change the content see `schedules` on the item. Preview tokens are left out of request logs (`/preview/[token]`) at every log level.
+- **Compare versions.** On the history page, choose an older and a newer version and compare them: the title, the path and every field, line by line.
+
 ## Themes
 
 A theme is a folder in `frontend/src/themes/`. Its `theme.css` only sets CSS variables, for

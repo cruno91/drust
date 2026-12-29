@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use object_store::ObjectStore;
+use rustpal_entity::Content;
 use rustpal_extend::{Module, Modules, Route, built_in_modules};
 use rustpal_system::{ScheduledTask, StatusCheck};
 use sqlx::PgPool;
@@ -11,6 +12,7 @@ use sqlx::PgPool;
 use crate::{
     Renderer, Result,
     account_tasks::DeleteStale,
+    editorial::{CleanUp, RunSchedules},
     reports::{Rendering, Settings, Uploads},
     search::{self, QueueReindex, SearchIndex},
 };
@@ -29,6 +31,7 @@ pub fn modules_with(
     let web: Arc<dyn Module> = Arc::new(WebModule {
         db: db.clone(),
         files,
+        content: None,
         renderer: None,
         settings: Settings {
             secure_cookies: true,
@@ -48,6 +51,8 @@ pub fn modules_with(
 pub(crate) struct WebModule {
     pub db: PgPool,
     pub files: Arc<dyn ObjectStore>,
+    /// Without it, scheduled changes are not made: set by `App`.
+    pub content: Option<Arc<Content>>,
     pub renderer: Option<Renderer>,
     pub settings: Settings,
 }
@@ -79,9 +84,14 @@ impl Module for WebModule {
     }
 
     fn scheduled_tasks(&self) -> Vec<Arc<dyn ScheduledTask>> {
-        vec![
+        let mut tasks: Vec<Arc<dyn ScheduledTask>> = vec![
             Arc::new(DeleteStale(self.db.clone())),
             Arc::new(QueueReindex(self.db.clone())),
-        ]
+        ];
+        if let Some(content) = &self.content {
+            tasks.push(Arc::new(RunSchedules(content.clone())));
+            tasks.push(Arc::new(CleanUp(content.clone())));
+        }
+        tasks
     }
 }

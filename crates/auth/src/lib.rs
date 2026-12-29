@@ -23,4 +23,4 @@ pub use permission::{
     PermissionRegistry, VIEW_PROFILES, permissions,
 };
 pub use role::{Grants, Role, RoleId, Roles};
-pub use user::{EmailChange, LogIn, NewUser, User, UserSummary};
+pub use user::{EmailChange, LogIn, NewUser, User, UserSummary, hash_token, new_token};

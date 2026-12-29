@@ -225,7 +225,9 @@ pub(crate) async fn show(
     let options = Options::parse(&pairs(raw), &api.content.types().await?)?;
     let included = include::included(&api, &caller, std::slice::from_ref(&node), &options).await?;
     let tags = Tags::of_nodes(std::slice::from_ref(&node));
-    let response = respond(&api, &content_type, node, &options, included).await?;
+    // Plans for the content are for those who may change it.
+    let schedules = crate::editorial::schedules_for(&api, &caller, &node).await?;
+    let response = respond_with(&api, &content_type, node, &options, included, schedules).await?;
     Ok((tags, response).into_response())
 }
 
@@ -249,12 +251,28 @@ pub(crate) async fn respond(
     options: &Options,
     included: Vec<Value>,
 ) -> Result<Response> {
+    respond_with(api, content_type, node, options, included, None).await
+}
+
+/// Like `respond`, with the planned changes of the node when there are some
+/// to show.
+pub(crate) async fn respond_with(
+    api: &Api,
+    content_type: &ContentType,
+    node: Node,
+    options: &Options,
+    included: Vec<Value>,
+    schedules: Option<Vec<Value>>,
+) -> Result<Response> {
     let version = etag(&node);
     let mut data = represent(api, content_type, vec![node]).await?;
     let mut item = data.pop().unwrap_or(Value::Null);
     options.trim(&mut item);
     if !options.include.is_empty() {
         item["included"] = json!(included);
+    }
+    if let Some(schedules) = schedules {
+        item["schedules"] = json!(schedules);
     }
     let headers = [
         (header::ETAG, version),

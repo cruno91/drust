@@ -36,7 +36,13 @@ async fn content_can_be_created_changed_and_deleted(db: PgPool) {
     assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
     let url = created.location.unwrap();
     let url = url.strip_prefix("/api/v1").unwrap();
-    assert_eq!(site.get(url).await.1, created.body);
+    // Whoever may change content also sees its planned changes.
+    let mut public = created.body.clone();
+    assert_eq!(
+        public.as_object_mut().unwrap().remove("schedules"),
+        Some(json!([]))
+    );
+    assert_eq!(site.get(url).await.1, public);
 
     // Sending everything back changes nothing, not even the image.
     let etag = created.etag.as_deref();

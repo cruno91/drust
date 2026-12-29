@@ -15,6 +15,7 @@ use sqlx::PgPool;
 
 fn kind(id: &str, workflow: bool) -> ContentType {
     ContentType {
+        preview_url: None,
         id: id.into(),
         label: id.into(),
         workflow: workflow.then(|| "editorial".to_owned()),
@@ -365,6 +366,7 @@ async fn history_is_paged_and_hides_versions_that_cannot_be_seen(db: PgPool) {
 
 fn referring(id: &str, field: FieldDefinition) -> ContentType {
     ContentType {
+        preview_url: None,
         id: id.into(),
         label: id.into(),
         workflow: None,

@@ -157,6 +157,7 @@ fn modules(db: &PgPool, runs: &Arc<AtomicUsize>) -> Modules {
 fn site() -> SiteDefinition {
     SiteDefinition {
         types: vec![ContentType {
+            preview_url: None,
             id: "article".into(),
             label: "Article".into(),
             workflow: None,

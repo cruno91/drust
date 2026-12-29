@@ -30,6 +30,7 @@ fn field(name: &str, field_type: &str) -> FieldDefinition {
 
 fn article(moderated: bool) -> ContentType {
     ContentType {
+        preview_url: None,
         id: "article".into(),
         label: "Article".into(),
         workflow: moderated.then(|| "editorial".to_owned()),

@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT entity_id, EXTRACT(EPOCH FROM min(run_at))::bigint AS \"at!\"\n            FROM scheduled_transition\n            WHERE state = 'waiting' AND entity_id = ANY($1)\n            GROUP BY entity_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "entity_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "scheduled_transition",
+            "name": "entity_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "at!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8Array"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "ea4c3c003f40b5293a0d5bb3dfe6eee0ea8260a1aa69074e18a0268fa66a291d"
+}

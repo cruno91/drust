@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE preview_link SET revoked_at = now()\n            WHERE id = $1 AND entity_id = $2 AND revoked_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "38e617e7875b971c91d87644d983931d77124131ae9bd2f7bf87451382525286"
+}

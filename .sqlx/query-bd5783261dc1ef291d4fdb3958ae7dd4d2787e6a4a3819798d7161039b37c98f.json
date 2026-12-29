@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM scheduled_transition\n            WHERE state <> 'waiting' AND finished_at < now() - $1 * interval '1 day'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "bd5783261dc1ef291d4fdb3958ae7dd4d2787e6a4a3819798d7161039b37c98f"
+}

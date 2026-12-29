@@ -9,6 +9,7 @@ use sqlx::PgPool;
 
 fn page(workflow: Option<&str>) -> ContentType {
     ContentType {
+        preview_url: None,
         id: "page".into(),
         label: "Page".into(),
         workflow: workflow.map(str::to_owned),

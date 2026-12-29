@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE scheduled_transition SET state = 'done', finished_at = now()\n                        WHERE id = $1 AND state = 'waiting'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7439b8316ac701bd598ab03e185377700fb00ea3aeebe242fcea0c0177c638f6"
+}

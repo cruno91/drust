@@ -82,7 +82,13 @@ async fn cached(request: Request, next: Next, limit: usize) -> Response {
     let with_token = request.headers().contains_key(header::AUTHORIZATION);
     let wanted = request.headers().get(header::IF_NONE_MATCH).cloned();
     let response = next.run(request).await;
-    if !is_read || response.status() != StatusCode::OK {
+    // Answers that say they are not to be stored, such as previews, stay so.
+    let no_store = response
+        .headers()
+        .get(header::CACHE_CONTROL)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.contains("no-store"));
+    if !is_read || response.status() != StatusCode::OK || no_store {
         return response;
     }
     let (mut parts, body) = response.into_parts();
