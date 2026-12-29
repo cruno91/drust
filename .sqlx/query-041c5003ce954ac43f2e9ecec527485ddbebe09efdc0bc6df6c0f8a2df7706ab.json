@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO jobs (kind, payload)\n        VALUES ($1, jsonb_build_object('after', $2::bigint, 'pass', $3::bigint))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "041c5003ce954ac43f2e9ecec527485ddbebe09efdc0bc6df6c0f8a2df7706ab"
+}

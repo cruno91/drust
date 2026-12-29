@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT revision_id FROM revision_translation\n            JOIN entity ON revision_id = current_revision WHERE entity.id = $1\n            FOR UPDATE OF revision_translation",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "revision_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "revision_translation",
+            "name": "revision_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "f07071a9913e80f17a2c7c7c14bd06f001c8a613fba3f1c22b34774fb75bcfe9"
+}

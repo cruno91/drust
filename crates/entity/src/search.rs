@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use rustpal_core::{EntityId, FieldType, FieldValue, PluginRegistry};
 use serde::{Deserialize, Serialize};
-use sqlx::{PgConnection, PgPool, types::Json};
+use sqlx::{Connection, PgConnection, PgPool, types::Json};
 
 use crate::{Content, ContentType, LANGCODE, Node, Result, node::Fields};
 
@@ -121,10 +121,12 @@ pub async fn enqueue_reindex_if_idle(db: &mut PgConnection) -> Result<()> {
 }
 
 async fn queue_pass(db: &mut PgConnection, restart_if_busy: bool) -> Result<()> {
-    // The row is locked until the transaction ends, so passes are not started
-    // twice by servers that ask at the same moment.
+    // One transaction, or a savepoint inside the caller's: the row stays
+    // locked from the first statement to the commit, so that passes are not
+    // started twice by servers that ask at the same moment.
+    let mut tx = db.begin().await?;
     let state = sqlx::query!("SELECT running FROM search_reindex_state FOR UPDATE")
-        .fetch_one(&mut *db)
+        .fetch_one(&mut *tx)
         .await?;
     // A pass whose jobs all failed for good is not running any more.
     let alive = sqlx::query_scalar!(
@@ -133,27 +135,62 @@ async fn queue_pass(db: &mut PgConnection, restart_if_busy: bool) -> Result<()> 
         ) AS "alive!""#,
         REINDEX_JOB
     )
-    .fetch_one(&mut *db)
+    .fetch_one(&mut *tx)
     .await?;
     if state.running && alive {
         if restart_if_busy {
             sqlx::query!("UPDATE search_reindex_state SET restart = true")
-                .execute(db)
+                .execute(&mut *tx)
                 .await?;
         }
-        return Ok(());
+    } else {
+        sqlx::query!("UPDATE search_reindex_state SET running = true, restart = false")
+            .execute(&mut *tx)
+            .await?;
+        let pass = next_pass(&mut tx).await?;
+        add_pass_job(&mut tx, 0, Some(pass)).await?;
     }
-    sqlx::query!("UPDATE search_reindex_state SET running = true, restart = false")
-        .execute(&mut *db)
-        .await?;
-    add_pass_job(db, 0).await
+    tx.commit().await?;
+    Ok(())
 }
 
-async fn add_pass_job(db: &mut PgConnection, after: i64) -> Result<()> {
+/// Numbers the passes, in a row of the settings table that export and import
+/// do not know. Batches of an older pass stop instead of going on.
+async fn next_pass(db: &mut PgConnection) -> Result<i64> {
+    Ok(sqlx::query_scalar!(
+        r#"INSERT INTO config (name, data) VALUES ('search_pass', '1'::jsonb)
+        ON CONFLICT (name) DO UPDATE SET data = to_jsonb((config.data #>> '{}')::bigint + 1)
+        RETURNING (data #>> '{}')::bigint AS "pass!""#
+    )
+    .fetch_one(db)
+    .await?)
+}
+
+async fn current_pass(db: &mut PgConnection) -> Result<i64> {
+    Ok(sqlx::query_scalar!(
+        r#"SELECT (data #>> '{}')::bigint AS "pass!" FROM config WHERE name = 'search_pass'"#
+    )
+    .fetch_optional(db)
+    .await?
+    .unwrap_or(0))
+}
+
+/// Whether a batch belongs to the pass that is running. Batches queued before
+/// passes were numbered have no number, and count as current.
+pub async fn is_current_pass(db: &PgPool, pass: Option<i64>) -> Result<bool> {
+    let Some(pass) = pass else {
+        return Ok(true);
+    };
+    Ok(current_pass(&mut *db.acquire().await?).await? == pass)
+}
+
+async fn add_pass_job(db: &mut PgConnection, after: i64, pass: Option<i64>) -> Result<()> {
     sqlx::query!(
-        "INSERT INTO jobs (kind, payload) VALUES ($1, jsonb_build_object('after', $2::bigint))",
+        "INSERT INTO jobs (kind, payload)
+        VALUES ($1, jsonb_build_object('after', $2::bigint, 'pass', $3::bigint))",
         REINDEX_JOB,
-        after
+        after,
+        pass
     )
     .execute(db)
     .await?;
@@ -161,17 +198,24 @@ async fn add_pass_job(db: &mut PgConnection, after: i64) -> Result<()> {
 }
 
 /// Called when the last batch of a pass is done: starts again if something
-/// asked for that meanwhile, and otherwise ends the pass.
-pub async fn finish_reindex(db: &PgPool) -> Result<()> {
+/// asked for that meanwhile, and otherwise ends the pass. Does nothing for a
+/// pass that is no longer the current one, such as a batch that ran twice.
+pub async fn finish_reindex(db: &PgPool, pass: Option<i64>) -> Result<()> {
     let mut tx = db.begin().await?;
     let state = sqlx::query!("SELECT restart FROM search_reindex_state FOR UPDATE")
         .fetch_one(&mut *tx)
         .await?;
+    if let Some(pass) = pass
+        && current_pass(&mut tx).await? != pass
+    {
+        return Ok(());
+    }
     if state.restart {
         sqlx::query!("UPDATE search_reindex_state SET restart = false")
             .execute(&mut *tx)
             .await?;
-        add_pass_job(&mut tx, 0).await?;
+        let pass = next_pass(&mut tx).await?;
+        add_pass_job(&mut tx, 0, Some(pass)).await?;
     } else {
         sqlx::query!("UPDATE search_reindex_state SET running = false")
             .execute(&mut *tx)
@@ -182,8 +226,12 @@ pub async fn finish_reindex(db: &PgPool) -> Result<()> {
 }
 
 /// The next batch of a pass.
-pub async fn enqueue_reindex_batch(db: &mut PgConnection, after: i64) -> Result<()> {
-    add_pass_job(db, after).await
+pub async fn enqueue_reindex_batch(
+    db: &mut PgConnection,
+    after: i64,
+    pass: Option<i64>,
+) -> Result<()> {
+    add_pass_job(db, after, pass).await
 }
 
 /// Asks for these nodes to be indexed again, in jobs of one batch each. For
@@ -273,10 +321,13 @@ pub(crate) async fn index_node(
             }
         }
     }
+    // Locked, so that a term that is being renamed is waited for: the rename
+    // then also finds this node among those that have the term.
     let terms = sqlx::query_scalar!(
         r#"SELECT title AS "title!" FROM entity
         JOIN revision_translation ON revision_id = current_revision AND langcode = $1
-        WHERE entity.id = ANY($2) AND entity_type = 'term'"#,
+        WHERE entity.id = ANY($2) AND entity_type = 'term'
+        FOR SHARE OF revision_translation"#,
         LANGCODE,
         &term_ids
     )

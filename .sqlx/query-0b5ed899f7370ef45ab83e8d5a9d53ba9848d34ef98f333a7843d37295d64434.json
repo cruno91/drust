@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT (data #>> '{}')::bigint AS \"pass!\" FROM config WHERE name = 'search_pass'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "pass!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "0b5ed899f7370ef45ab83e8d5a9d53ba9848d34ef98f333a7843d37295d64434"
+}

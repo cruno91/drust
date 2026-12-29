@@ -158,8 +158,24 @@ fn query_names(uri: &Uri) -> Vec<String> {
     query
         .split('&')
         .filter(|part| !part.is_empty())
-        .map(|part| part.split('=').next().unwrap_or_default().to_owned())
+        .map(name_of)
+        .filter(|name| !is_tracking(name))
+        .map(str::to_owned)
         .collect()
+}
+
+fn name_of(part: &str) -> &str {
+    part.split('=').next().unwrap_or_default()
+}
+
+/// Values that links carry for advertising and statistics. Pages do not read
+/// them, so they are not part of the address that a page is kept under.
+fn is_tracking(name: &str) -> bool {
+    const NAMES: [&str; 14] = [
+        "fbclid", "gclid", "dclid", "gbraid", "wbraid", "msclkid", "twclid", "ttclid", "yclid",
+        "igshid", "mc_cid", "mc_eid", "_ga", "_gl",
+    ];
+    name.starts_with("utm_") || NAMES.contains(&name)
 }
 
 /// The address a page is kept under. The values in the address change what
@@ -169,7 +185,13 @@ fn page_address(uri: &Uri) -> String {
     let Some(query) = uri.query() else {
         return uri.path().to_owned();
     };
-    let mut parts: Vec<_> = query.split('&').filter(|part| !part.is_empty()).collect();
+    let mut parts: Vec<_> = query
+        .split('&')
+        .filter(|part| !part.is_empty() && !is_tracking(name_of(part)))
+        .collect();
+    if parts.is_empty() {
+        return uri.path().to_owned();
+    }
     parts.sort_unstable();
     format!("{}?{}", uri.path(), parts.join("&"))
 }
@@ -260,5 +282,11 @@ mod tests {
         assert_eq!(address("/news?b=2&a=1"), address("/news?a=1&b=2"));
         assert_ne!(address("/search?q=cats"), address("/search?q=dogs"));
         assert_ne!(address("/news?a=1"), address("/news"));
+        // Tracking values are not part of it.
+        assert_eq!(
+            address("/news?utm_source=x&a=1&fbclid=2"),
+            address("/news?a=1")
+        );
+        assert_eq!(address("/news?gclid=1"), address("/news"));
     }
 }

@@ -101,6 +101,8 @@ struct Reindex(Arc<Content>, PgPool);
 #[derive(Deserialize)]
 struct After {
     after: i64,
+    /// Which pass the batch belongs to. Older jobs have none.
+    pass: Option<i64>,
 }
 
 impl Plugin for Reindex {
@@ -115,7 +117,15 @@ impl Plugin for Reindex {
 #[async_trait]
 impl JobHandler for Reindex {
     async fn run(&self, payload: Value) -> Result<(), JobError> {
-        let After { after } = serde_json::from_value(payload)?;
+        let After { after, pass } = serde_json::from_value(payload)?;
+        // A batch that is run again after its pass has ended or been replaced
+        // would start a second chain.
+        if !rustpal_entity::is_current_pass(&self.1, pass)
+            .await
+            .map_err(failed)?
+        {
+            return Ok(());
+        }
         let next = self.0.reindex_batch(after).await.map_err(failed)?;
         match next {
             Some(next) => {
@@ -124,11 +134,11 @@ impl JobHandler for Reindex {
                     .acquire()
                     .await
                     .map_err(|e| JobError::Failed(e.to_string()))?;
-                rustpal_entity::enqueue_reindex_batch(&mut db, next)
+                rustpal_entity::enqueue_reindex_batch(&mut db, next, pass)
                     .await
                     .map_err(failed)?;
             }
-            None => rustpal_entity::finish_reindex(&self.1)
+            None => rustpal_entity::finish_reindex(&self.1, pass)
                 .await
                 .map_err(failed)?,
         }
