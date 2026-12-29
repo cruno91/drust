@@ -29,6 +29,8 @@ pub enum Error {
     BadRedirect(String),
     #[error("Send the data as JSON.")]
     NotJson,
+    #[error("This job cannot be tried again. Repeat what caused it instead.")]
+    NotRetryable,
     #[error("Text cannot contain the NUL character.")]
     NulCharacter,
     #[error("database query failed")]
@@ -56,6 +58,7 @@ impl Error {
             }
             Self::NotJson => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             Self::NulCharacter => StatusCode::BAD_REQUEST,
+            Self::NotRetryable => StatusCode::UNPROCESSABLE_ENTITY,
             Self::Entity(Entity::Conflict) => StatusCode::CONFLICT,
             Self::Entity(Entity::Invalid(_)) => StatusCode::UNPROCESSABLE_ENTITY,
             Self::Auth(Auth::Password(_) | Auth::Task(_) | Auth::Database(_)) => {

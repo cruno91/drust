@@ -3993,3 +3993,44 @@ async fn text_with_the_nul_character_is_refused_instead_of_failing(db: PgPool) {
         .await;
     assert_eq!(backslash.status, StatusCode::SEE_OTHER);
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_failed_email_shows_who_and_what_and_cannot_be_retried(db: PgPool) {
+    let admin = Client::site(&db).await.log_in("admin").await;
+    let payload = json!({
+        "to": "ann@example.com",
+        "subject": "Reset your password",
+        "text": "",
+        "error": "no server",
+    });
+    let id = sqlx::query_scalar!(
+        "INSERT INTO jobs (kind, payload, attempts, max_attempts, last_error)
+        VALUES ('send_email', $1, 5, 5, 'no server') RETURNING id",
+        payload
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    let props = admin.get("/admin/reports/status").await.props();
+    let job = &props["failedJobs"][0];
+    assert_eq!(job["label"], "Email");
+    assert_eq!(
+        job["details"],
+        json!(["To: ann@example.com", "Subject: Reset your password"])
+    );
+    assert_eq!(job["retryable"], false);
+    assert!(!props.to_string().contains("\"text\""));
+    let retry = admin
+        .post(&format!("/admin/reports/jobs/{id}/retry"), json!({}))
+        .await;
+    assert_eq!(retry.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let attempts = sqlx::query_scalar!("SELECT attempts FROM jobs WHERE id = $1", id)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(attempts, 5);
+    let delete = admin
+        .post(&format!("/admin/reports/jobs/{id}/delete"), json!({}))
+        .await;
+    assert_eq!(delete.status, StatusCode::SEE_OTHER);
+}

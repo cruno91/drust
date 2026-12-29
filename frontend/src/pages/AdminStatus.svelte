@@ -9,7 +9,9 @@
   }
   interface FailedJob {
     id: number;
-    kind: string;
+    label: string;
+    details: string[];
+    retryable: boolean;
     attempts: number;
     last_error: string | null;
   }
@@ -43,10 +45,21 @@
   <ul class="cards plain">
     {#each failedJobs as job (job.id)}
       <li class="card">
-        <strong>{job.kind}</strong>
+        <strong>{job.label}</strong>
+        {#each job.details as line (line)}
+          <p>{line}</p>
+        {/each}
         <p class="muted">Tried {job.attempts} times. {job.last_error ?? ''}</p>
+        {#if !job.retryable}
+          <p class="muted">
+            This cannot be tried again. To send it, repeat what caused it, such as asking for a new
+            link.
+          </p>
+        {/if}
         <div class="row">
-          <button class="secondary" onclick={() => act(job, 'retry')}>Retry</button>
+          {#if job.retryable}
+            <button class="secondary" onclick={() => act(job, 'retry')}>Retry</button>
+          {/if}
           <button class="danger" onclick={() => act(job, 'delete')}>Delete</button>
         </div>
       </li>

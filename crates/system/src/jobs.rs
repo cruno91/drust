@@ -41,6 +41,23 @@ pub trait JobHandler: Plugin {
     fn redact(&self, _payload: &serde_json::Value, _error: &str) -> Option<serde_json::Value> {
         None
     }
+
+    /// What administrators see of a failed job. `None` shows the kind of job
+    /// and nothing else. It must not repeat anything that `redact` removed.
+    fn summarize(&self, _payload: &serde_json::Value) -> Option<JobDescription> {
+        None
+    }
+}
+
+/// How a failed job is shown on the status page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct JobDescription {
+    /// What the job is, in a few plain words, such as `Email`.
+    pub label: String,
+    /// Lines such as the recipient.
+    pub details: Vec<String>,
+    /// Whether trying again can work. A job whose data was removed cannot.
+    pub retryable: bool,
 }
 
 /// A job that is waiting, running or failed, for the status page.
@@ -50,6 +67,9 @@ pub struct JobSummary {
     pub kind: String,
     pub attempts: i32,
     pub last_error: Option<String>,
+    /// For the handler to describe. It is not sent to the browser.
+    #[serde(skip)]
+    pub payload: serde_json::Value,
 }
 
 /// Counts for the status page.
@@ -244,7 +264,7 @@ pub async fn counts(db: &PgPool) -> Result<JobCounts> {
 pub async fn failed(db: &PgPool) -> Result<Vec<JobSummary>> {
     Ok(sqlx::query_as!(
         JobSummary,
-        "SELECT id, kind, attempts, last_error FROM jobs
+        "SELECT id, kind, attempts, last_error, payload FROM jobs
         WHERE attempts >= max_attempts AND (locked_until IS NULL OR locked_until < now())
         ORDER BY id DESC LIMIT 100"
     )

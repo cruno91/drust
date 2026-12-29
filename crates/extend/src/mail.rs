@@ -11,7 +11,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use rustpal_core::Plugin;
 use rustpal_mail::{Mailer, Message};
-use rustpal_system::{JobError, JobHandler, describe, enqueue};
+use rustpal_system::{JobDescription, JobError, JobHandler, describe, enqueue};
 use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
 
@@ -82,6 +82,19 @@ impl JobHandler for SendEmail {
         payload.text.clear();
         payload.error = Some(error.to_owned());
         serde_json::to_value(payload).ok()
+    }
+
+    fn summarize(&self, payload: &serde_json::Value) -> Option<JobDescription> {
+        let payload: Payload = serde_json::from_value(payload.clone()).ok()?;
+        Some(JobDescription {
+            label: "Email".to_owned(),
+            details: vec![
+                format!("To: {}", payload.to),
+                format!("Subject: {}", payload.subject),
+            ],
+            // The text is gone, and the message has a one-time link in it.
+            retryable: !payload.text.is_empty(),
+        })
     }
 }
 
