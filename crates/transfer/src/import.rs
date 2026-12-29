@@ -18,7 +18,7 @@ use sqlx::{PgConnection, PgPool};
 use crate::{
     Change, Items, Report, Result, Snapshot,
     references::{Kind, replace_references},
-    snapshot::{fill_defaults, is_known},
+    snapshot::{EXPORT, FORMAT, fill_defaults, is_known},
 };
 
 /// Every site has these, so files without them are not a whole site.
@@ -46,6 +46,12 @@ pub async fn import(
     for (name, item) in &mut items {
         fill_defaults(name, item);
     }
+    // The version is about the file, not about the site.
+    let version = items.remove(EXPORT);
+    let format = match &version {
+        None => 1,
+        Some(item) => item["format"].as_u64().unwrap_or(0),
+    };
     // Every site has account settings, so files from before they existed mean
     // the defaults.
     items
@@ -56,7 +62,41 @@ pub async fn import(
     sqlx::query!("LOCK TABLE config, roles IN SHARE ROW EXCLUSIVE MODE")
         .execute(&mut *tx)
         .await?;
-    let current = Snapshot::take(&mut tx).await?.items;
+    let mut current = Snapshot::take(&mut tx).await?.items;
+    current.remove(EXPORT);
+    let mut notes = Vec::new();
+    // Files from before image styles were exported have none. They leave the
+    // site's own as they are, but the ones they do have are imported.
+    if (1..2).contains(&format) {
+        let own: Vec<_> = current
+            .iter()
+            .filter(|(name, _)| name.starts_with(IMAGE_STYLE_PREFIX))
+            .filter(|(name, _)| !items.contains_key(*name))
+            .map(|(name, item)| (name.clone(), item.clone()))
+            .collect();
+        if !own.is_empty() {
+            notes.push(format!(
+                "This file is from before image styles were exported, so the {} image styles \
+                 that the site has and the file does not are kept, not deleted.",
+                own.len()
+            ));
+        }
+        items.extend(own);
+    } else if !items
+        .keys()
+        .any(|name| name.starts_with(IMAGE_STYLE_PREFIX))
+    {
+        let count = current
+            .keys()
+            .filter(|name| name.starts_with(IMAGE_STYLE_PREFIX))
+            .count();
+        if count > 0 {
+            notes.push(format!(
+                "This file has no image styles, so all {count} image styles of the site will be \
+                 deleted. Images that use them will stop working."
+            ));
+        }
+    }
     // Files from before there were workflows have none. They leave the site's
     // own as they are.
     if !items.keys().any(|name| name.starts_with(WORKFLOW_PREFIX)) {
@@ -67,6 +107,13 @@ pub async fn import(
     }
     let items = &items;
     let mut report = compare(&mut tx, &current, items).await?;
+    report.notes.extend(notes);
+    if format == 0 || format > FORMAT {
+        report.problems.push(format!(
+            "{EXPORT}.json has a format this version of Rustpal does not know. \
+             Update Rustpal, or export the files again."
+        ));
+    }
     if report.problems.is_empty() && report.has_changes() {
         apply(
             &mut tx,

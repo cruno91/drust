@@ -656,3 +656,63 @@ async fn themes_are_moved_and_old_files_without_them_are_not_a_change(db: PgPool
     assert_eq!(site.items().await["site"]["theme"], "fjord");
     assert_eq!(site.items().await["site"]["admin_theme"], "default");
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn files_from_before_image_styles_keep_the_default_styles(db: PgPool) {
+    let site = Site::new(db).await;
+    let mut items = site.items().await;
+    // An old export has no image styles and does not say which format it is.
+    items.retain(|name, _| !name.starts_with("image_style.") && name != "export");
+    let report = site.check(&items).await;
+    assert!(report.deleted.is_empty(), "{report}");
+    assert!(
+        report
+            .notes
+            .iter()
+            .any(|note| note.contains("image styles") && note.contains("kept"))
+    );
+    site.import(&items).await;
+    let after = site.items().await;
+    for style in ["thumbnail", "medium", "large", "wide"] {
+        assert!(
+            after.contains_key(&format!("image_style.{style}")),
+            "{style}"
+        );
+    }
+
+    // Styles that an old file does have are still applied.
+    items.insert(
+        "image_style.banner".into(),
+        json!({ "id": "banner", "label": "Banner", "width": 1200, "height": 300, "crop": true }),
+    );
+    let report = site.check(&items).await;
+    assert_eq!(names(&report.added), ["image_style.banner"]);
+    assert!(report.deleted.is_empty());
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn new_files_without_image_styles_delete_them_and_say_so(db: PgPool) {
+    let site = Site::new(db).await;
+    let mut items = site.items().await;
+    assert!(items.contains_key("export"));
+    items.retain(|name, _| !name.starts_with("image_style."));
+    let report = site.check(&items).await;
+    assert_eq!(report.deleted.len(), 4, "{report}");
+    assert!(
+        report
+            .notes
+            .iter()
+            .any(|note| note.contains("image styles") && note.contains("deleted"))
+    );
+    site.import(&items).await;
+    assert!(
+        !site
+            .items()
+            .await
+            .keys()
+            .any(|name| name.starts_with("image_style."))
+    );
+    // Exporting a site without styles and importing it again is no change.
+    let again = site.items().await;
+    assert!(!site.check(&again).await.has_changes());
+}

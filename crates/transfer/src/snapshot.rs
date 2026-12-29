@@ -22,6 +22,16 @@ pub struct Snapshot {
     pub problems: Vec<String>,
 }
 
+/// The name of the item that says which version of the format a file is in.
+pub(crate) const EXPORT: &str = "export";
+
+/// The format that exports are written in now. Files without a version are
+/// from before image styles were exported, so they are version 1.
+///
+/// Raise this when a new kind of configuration is exported, and make files with
+/// an older version leave that kind alone.
+pub(crate) const FORMAT: u64 = 2;
+
 /// Whether this is the name of something that can be moved between sites.
 pub(crate) fn is_known(name: &str) -> bool {
     let prefixes = [
@@ -33,7 +43,7 @@ pub(crate) fn is_known(name: &str) -> bool {
         "vocabulary.",
         "workflow.",
     ];
-    matches!(name, "accounts" | "blocks" | "site")
+    matches!(name, "accounts" | "blocks" | "export" | "site")
         || prefixes.iter().any(|prefix| name.starts_with(prefix))
 }
 
@@ -121,6 +131,7 @@ impl Snapshot {
             });
             items.insert(format!("role.{}", role.id()), item);
         }
+        items.insert(EXPORT.to_owned(), json!({ "format": FORMAT }));
         Ok(Self { items, problems })
     }
 }
