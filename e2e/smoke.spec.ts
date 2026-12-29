@@ -110,10 +110,15 @@ async function visit(
   expect(layout.indented, `${path} has an indented plain list`).toBe(0);
 }
 
-/** Posts setup data, and fails at once if the site refuses it. */
+/**
+ * Posts setup data, and fails at once if the site refuses it. The runs share one site, so what an
+ * earlier run made is already there, which the site says as "already".
+ */
 async function send(page: Page, path: string, options: { headers: Record<string, string>; data: object }) {
   const response = await page.request.post(path, options);
-  expect(response.ok(), `${path}: ${response.status()} ${await response.text()}`).toBe(true);
+  const text = await response.text();
+  const there = response.status() === 422 && /already/.test(text);
+  expect(response.ok() || there, `${path}: ${response.status()} ${text.slice(0, 300)}`).toBe(true);
 }
 
 /** Adds a content type with a date and a date and time, and content that has them. */
