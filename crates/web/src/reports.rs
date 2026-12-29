@@ -21,13 +21,18 @@ impl StatusCheck for Uploads {
         let location = path::Path::from(format!(".status-check-{nonce}"));
         let written = self.0.put(&location, "ok".into()).await;
         let removed = self.0.delete(&location).await;
-        vec![if written.is_ok() && removed.is_ok() {
-            CheckResult::new("Uploads", Severity::Fine, "The uploads folder is writable.")
+        // The reason goes to the log, which only administrators read.
+        let fine = written.is_ok() && removed.is_ok();
+        for error in [written.err(), removed.err()].into_iter().flatten() {
+            tracing::warn!("The file storage did not accept a test file: {error}");
+        }
+        vec![if fine {
+            CheckResult::new("Uploads", Severity::Fine, "The file storage is writable.")
         } else {
             CheckResult::new(
                 "Uploads",
                 Severity::Problem,
-                "The site cannot write to the uploads folder.",
+                "The site cannot write to its file storage. The log says why.",
             )
         }]
     }

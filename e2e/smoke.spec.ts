@@ -216,3 +216,76 @@ for (const theme of themes) {
     await visitor.close();
   });
 }
+
+test('a list that allows several values shows checkboxes and keeps the ones ticked', async ({
+  browser,
+}) => {
+  const page = await browser.newPage();
+  await logIn(page);
+  // The type is made through the same address as the type form uses.
+  const kind = `survey${Date.now()}`;
+  const made = await page.evaluate(async (id) => {
+    const reply = await fetch('/admin/types', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id,
+        label: 'Survey',
+        fields: [
+          {
+            name: 'colours',
+            label: 'Colours',
+            field_type: 'list',
+            multiple: true,
+            options: [
+              { key: 'red', label: 'Red' },
+              { key: 'green', label: 'Green' },
+              { key: 'blue', label: 'Blue' },
+            ],
+          },
+        ],
+      }),
+    });
+    return reply.status;
+  }, kind);
+  expect(made).toBeLessThan(400);
+
+  await page.goto(`/node/add/${kind}`);
+  const group = page.getByRole('group', { name: 'Colours' });
+  await expect(group.getByRole('checkbox')).toHaveCount(3);
+  await expect(group.getByRole('combobox')).toHaveCount(0);
+  // Ticked out of order: they are stored in the order of the choices.
+  await group.getByLabel('Blue').check();
+  await group.getByLabel('Red').check();
+  await page.getByLabel('Title').fill('Two colours');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect(page).not.toHaveURL(/\/node\/add/);
+
+  await page.goto(`${new URL(page.url()).pathname}/edit`);
+  const again = page.getByRole('group', { name: 'Colours' });
+  await expect(again.getByLabel('Red')).toBeChecked();
+  await expect(again.getByLabel('Green')).not.toBeChecked();
+  await expect(again.getByLabel('Blue')).toBeChecked();
+  await page.close();
+});
+
+test('a page whose component has no file says that it cannot be shown', async ({ browser }) => {
+  const page = await browser.newPage();
+  const problems: string[] = [];
+  page.on('console', (message) => problems.push(message.text()));
+  // The server never names a missing component, so the answer to a move
+  // within the site is changed on its way.
+  await page.route('**/user/login', async (route) => {
+    if (!route.request().headers()['x-inertia']) return route.continue();
+    const reply = await route.fetch();
+    const data = await reply.json();
+    await route.fulfill({ response: reply, json: { ...data, component: 'NoSuchPage' } });
+  });
+  await page.goto('/');
+  await page.getByRole('link', { name: 'Log in' }).click();
+  await expect(page.getByRole('heading', { name: 'This page could not be shown.' })).toBeVisible();
+  // A live site does not tell visitors what is missing; the console does.
+  await expect(page.getByText('NoSuchPage')).toHaveCount(0);
+  expect(problems.join('\n')).toContain('There is no page component called NoSuchPage');
+  await page.close();
+});
