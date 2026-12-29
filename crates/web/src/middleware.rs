@@ -16,7 +16,7 @@ use serde_json::json;
 
 use crate::{
     App, Result,
-    error::Failure,
+    error::{Error, Failure},
     session::{client_address, session_token},
     visitor::{INERTIA, PageData, Visitor, document},
 };
@@ -54,6 +54,52 @@ pub(crate) async fn guard(State(app): State<App>, request: Request, next: Next) 
         HeaderValue::from_static(CONTENT_SECURITY_POLICY),
     );
     response
+}
+
+/// The most JSON that is looked through for the NUL character.
+const MAX_JSON: usize = 2 * 1024 * 1024;
+
+/// Whether JSON text has the NUL character, written as `\u0000`. A backslash
+/// that is itself escaped (`\\u0000`) is only the letters.
+fn has_nul_escape(json: &[u8]) -> bool {
+    const ESCAPE: &[u8] = b"\\u0000";
+    json.windows(ESCAPE.len()).enumerate().any(|(at, window)| {
+        window.eq_ignore_ascii_case(ESCAPE) && {
+            let slashes = json[..at]
+                .iter()
+                .rev()
+                .take_while(|byte| **byte == b'\\')
+                .count();
+            slashes % 2 == 0
+        }
+    })
+}
+
+/// Postgres cannot store the NUL character, so a request that has one would
+/// end in a server error. It is refused here, for every page, in the address
+/// and in JSON bodies.
+pub(crate) async fn reject_nul(request: Request, next: Next) -> Response {
+    let in_address = request
+        .uri()
+        .query()
+        .is_some_and(|query| query.to_ascii_lowercase().contains("%00"));
+    let is_json = text(request.headers(), "content-type")
+        .is_some_and(|kind| kind.starts_with("application/json"));
+    if in_address {
+        return Error::NulCharacter.into_response();
+    }
+    if !is_json || request.method().is_safe() {
+        return next.run(request).await;
+    }
+    let (parts, body) = request.into_parts();
+    let Ok(bytes) = to_bytes(body, MAX_JSON).await else {
+        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+    };
+    if has_nul_escape(&bytes) || bytes.contains(&0) {
+        return Error::NulCharacter.into_response();
+    }
+    next.run(Request::from_parts(parts, Body::from(bytes)))
+        .await
 }
 
 fn is_cross_site(headers: &HeaderMap) -> bool {
@@ -199,4 +245,17 @@ pub(crate) async fn add_client_address(
     let address = client_address(&app, request.headers(), peer);
     request.extensions_mut().insert(ClientAddress(address));
     next.run(request).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::has_nul_escape;
+
+    #[test]
+    fn the_nul_character_is_found_in_json_text() {
+        assert!(has_nul_escape(br#"{"title":"a\u0000b"}"#));
+        assert!(has_nul_escape(br#"{"title":"\\\u0000"}"#));
+        assert!(!has_nul_escape(br#"{"title":"a\\u0000b"}"#));
+        assert!(!has_nul_escape(br#"{"title":"plain \u00e9"}"#));
+    }
 }

@@ -29,6 +29,8 @@ pub enum Error {
     BadRedirect(String),
     #[error("Send the data as JSON.")]
     NotJson,
+    #[error("Text cannot contain the NUL character.")]
+    NulCharacter,
     #[error("database query failed")]
     Database(#[from] sqlx::Error),
     #[error("could not process JSON")]
@@ -53,6 +55,7 @@ impl Error {
                 StatusCode::NOT_FOUND
             }
             Self::NotJson => StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            Self::NulCharacter => StatusCode::BAD_REQUEST,
             Self::Entity(Entity::Conflict) => StatusCode::CONFLICT,
             Self::Entity(Entity::Invalid(_)) => StatusCode::UNPROCESSABLE_ENTITY,
             Self::Auth(Auth::Password(_) | Auth::Task(_) | Auth::Database(_)) => {

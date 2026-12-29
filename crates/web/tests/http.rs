@@ -3954,3 +3954,42 @@ async fn a_module_cannot_reuse_the_id_of_another(db: PgPool) {
         assert!(error.to_string().contains(id), "{error}");
     }
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn text_with_the_nul_character_is_refused_instead_of_failing(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    // Logged out, in a form and in the address.
+    let login = visitor
+        .post("/user/login", json!({ "name": "a\u{0}b", "password": "x" }))
+        .await;
+    assert_eq!(login.status, StatusCode::BAD_REQUEST);
+    assert!(
+        login
+            .body
+            .contains("Text cannot contain the NUL character.")
+    );
+    let raw = Request::post("/user/password")
+        .header("x-inertia", "true")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(r#"{"email":"a\u0000b@example.com"}"#))
+        .unwrap();
+    assert_eq!(visitor.send(raw).await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        admin.get("/admin/reports/logs?search=%00").await.status,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        admin.get("/admin/content-search?text=%00").await.status,
+        StatusCode::BAD_REQUEST
+    );
+    let created = admin
+        .post("/node/add/article", article("Has a \u{0} in it", None))
+        .await;
+    assert_eq!(created.status, StatusCode::BAD_REQUEST);
+    // A backslash and letters that only look like the character are text.
+    let backslash = admin
+        .post("/node/add/article", article(r"Looks like \u0000", None))
+        .await;
+    assert_eq!(backslash.status, StatusCode::SEE_OTHER);
+}

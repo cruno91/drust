@@ -26,7 +26,7 @@ use std::{path::Path, sync::Arc};
 use axum::{
     Router,
     extract::DefaultBodyLimit,
-    middleware::from_fn_with_state,
+    middleware::{from_fn, from_fn_with_state},
     routing::{get, post},
 };
 use module_routes::Routes;
@@ -331,6 +331,7 @@ impl App {
             .route("/files/{name}", get(media::file))
             .route("/files/styles/{style}/{name}", get(media::styled_file))
             .nest_service("/assets", ServeDir::new(dist.join("assets")))
+            .layer(from_fn(middleware::reject_nul))
             .layer(TraceLayer::new_for_http())
             .with_state(self);
         Ok(router)
