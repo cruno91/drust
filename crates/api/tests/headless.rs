@@ -32,6 +32,7 @@ fn field(name: &str, field_type: &str, multiple: bool) -> FieldDefinition {
 async fn site(db: PgPool) -> Site {
     let site = Site::new(db).await;
     let story = ContentType {
+        preview_url: None,
         id: "story".into(),
         label: "Story".into(),
         workflow: None,
@@ -44,6 +45,7 @@ async fn site(db: PgPool) -> Site {
     };
     site.content.create_type(&story).await.unwrap();
     let note = ContentType {
+        preview_url: None,
         id: "note".into(),
         label: "Note".into(),
         workflow: None,

@@ -32,6 +32,7 @@
       id: type?.id ?? '',
       label: type?.label ?? '',
       workflow: type?.workflow ?? '',
+      previewUrl: type?.preview_url ?? '',
       fields: editable(type?.fields ?? []),
     })),
   );
@@ -42,11 +43,12 @@
 
   function save(event: SubmitEvent) {
     event.preventDefault();
-    const { id, label, workflow, fields } = $state.snapshot(form);
+    const { id, label, workflow, previewUrl, fields } = $state.snapshot(form);
     onsave({
       id,
       label,
       ...(workflow ? { workflow } : {}),
+      ...(previewUrl.trim() ? { preview_url: previewUrl.trim() } : {}),
       // Settings that a field type does not use are left out.
       fields: toDefinitions(fields),
     });
@@ -66,6 +68,18 @@
         <option value={workflow.id}>{workflow.label}</option>
       {/each}
     </select>
+  </Field>
+  <Field label="Preview address" error={errors.preview_url}>
+    <input
+      type="url"
+      placeholder="https://www.example.com/preview?token={'{token}'}"
+      bind:value={form.previewUrl}
+    />
+    <p class="muted">
+      Where your separate frontend shows a preview. {'{token}'} is replaced by a link that works for
+      one hour, and {'{path}'} by the path of the content. Leave it empty if the site does not use
+      one.
+    </p>
   </Field>
   <FieldEditor
     bind:fields={form.fields}

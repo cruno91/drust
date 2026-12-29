@@ -81,6 +81,7 @@ async fn publish(db: &PgPool, modules: &Modules, kind: &str) {
     let content = modules.content(db.clone()).unwrap();
     content
         .create_type(&ContentType {
+            preview_url: None,
             id: kind.into(),
             label: kind.into(),
             workflow: None,

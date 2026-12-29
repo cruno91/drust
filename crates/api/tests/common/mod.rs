@@ -47,6 +47,7 @@ impl Site {
             image_style: None,
         };
         let article = ContentType {
+            preview_url: None,
             id: "article".into(),
             label: "Article".into(),
             workflow: None,

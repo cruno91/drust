@@ -33,6 +33,7 @@ fn event() -> ContentType {
         })
         .to_vec();
     ContentType {
+        preview_url: None,
         id: "event".into(),
         label: "Event".into(),
         workflow: None,

@@ -260,6 +260,7 @@ impl App {
                 post(editorial::cancel),
             )
             .route("/node/{id}/preview-links", post(editorial::create_link))
+            .route("/node/{id}/open-preview", post(editorial::open_preview))
             .route(
                 "/node/{id}/preview-links/{link}/revoke",
                 post(editorial::revoke_link),
@@ -369,9 +370,12 @@ impl App {
                 TraceLayer::new_for_http().make_span_with(|request: &axum::http::Request<_>| {
                     // Preview links work for whoever has them: keep them out of logs.
                     let path = request.uri().path();
-                    let path = match path.strip_prefix("/preview/") {
-                        Some(_) => "/preview/[token]",
-                        None => path,
+                    let path = if path.starts_with("/preview/") {
+                        "/preview/[token]"
+                    } else if path.starts_with("/api/v1/preview/") {
+                        "/api/v1/preview/[token]"
+                    } else {
+                        path
                     };
                     tracing::debug_span!("request", method = %request.method(), path = %path)
                 }),

@@ -28,6 +28,7 @@ fn article() -> ContentType {
         image_style: None,
     };
     ContentType {
+        preview_url: None,
         workflow: None,
         id: "article".into(),
         label: "Article".into(),

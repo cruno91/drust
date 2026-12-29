@@ -28,9 +28,10 @@
     schedules: Schedule[];
     links: PreviewLink[];
     newLink: string | null;
+    canOpenPreview: boolean;
     errors: Errors;
   }
-  let { node, revision, revisionTitle, changes, schedules, links, newLink, errors }: Props =
+  let { node, revision, revisionTitle, changes, schedules, links, newLink, canOpenPreview, errors }: Props =
     $props();
 
   let transition = $state('');
@@ -117,6 +118,18 @@
     </div>
   {/if}
 </section>
+
+{#if canOpenPreview}
+  <section class="card">
+    <h2>Open the preview</h2>
+    <p class="muted">
+      Shows the newest version on your website. The link works for one hour.
+    </p>
+    <form method="post" action={`/node/${node.id}/open-preview`} target="_blank">
+      <button>Open preview</button>
+    </form>
+  </section>
+{/if}
 
 <section class="card">
   <h2>Share a preview</h2>

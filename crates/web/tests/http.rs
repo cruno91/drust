@@ -5887,9 +5887,76 @@ async fn a_preview_request_logs_no_token_at_any_level(db: PgPool) {
         visitor.get("/preview/not-a-real-token").await.status,
         StatusCode::NOT_FOUND
     );
+    // The API has a preview of its own, and the token is as private there.
+    let api = format!("/api/v1/preview/{token}");
+    assert_eq!(visitor.get(&api).await.status, StatusCode::OK);
     drop(guard);
     let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
     assert!(log.contains("/preview/[token]"), "{log}");
+    assert!(log.contains("/api/v1/preview/[token]"), "{log}");
     assert!(!log.contains(&token), "{log}");
     assert!(!log.contains("not-a-real-token"), "{log}");
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn open_preview_sends_the_editor_to_the_frontend_with_a_link_for_an_hour(db: PgPool) {
+    let (visitor, _, ada, id) = live_with_draft(&db).await;
+    // Without an address for the type there is nothing to open.
+    assert_eq!(
+        ada.post(&format!("/node/{id}/open-preview"), json!({}))
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        ada.get(&format!("/node/{id}/schedule")).await.props()["canOpenPreview"],
+        false
+    );
+    sqlx::query(
+        "UPDATE config SET data = jsonb_set(data, '{preview_url}',
+            '\"https://front.example/preview/{token}?path={path}\"')
+        WHERE name = 'content_type.article'",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    assert_eq!(
+        ada.get(&format!("/node/{id}/schedule")).await.props()["canOpenPreview"],
+        true
+    );
+    let reply = ada
+        .post(&format!("/node/{id}/open-preview"), json!({}))
+        .await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    let location = reply.headers.get("location").unwrap().to_str().unwrap();
+    let rest = location
+        .strip_prefix("https://front.example/preview/")
+        .unwrap();
+    let (token, path) = rest.split_once("?path=").unwrap();
+    assert_eq!(path, "hello");
+    assert_eq!(
+        reply.headers.get("cache-control").unwrap(),
+        "private, no-store"
+    );
+    // The token works, for one hour, as a link for the frontend.
+    let (kind, hours): (String, f64) = sqlx::query_as(
+        "SELECT kind, (extract(epoch FROM expires_at - created_at) / 3600)::float8 FROM preview_link",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(kind, "headless");
+    assert!((hours - 1.0).abs() < 0.01);
+    assert_eq!(
+        visitor.get(&format!("/preview/{token}")).await.status,
+        StatusCode::OK
+    );
+    // People who may not edit cannot open it.
+    assert_eq!(
+        visitor
+            .post(&format!("/node/{id}/open-preview"), json!({}))
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
 }

@@ -59,6 +59,7 @@ impl Site {
         };
         content.create_vocabulary(&tags).await.unwrap();
         let page = ContentType {
+            preview_url: None,
             id: "page".into(),
             label: "Page".into(),
             workflow: None,
@@ -661,6 +662,7 @@ async fn workflows_are_exported_and_checked_on_import(db: PgPool) {
 async fn importing_cannot_change_what_a_state_with_content_means(db: PgPool) {
     let site = Site::new(db).await;
     let page = ContentType {
+        preview_url: None,
         id: "page".into(),
         label: "Page".into(),
         workflow: None,
@@ -1188,4 +1190,35 @@ async fn the_search_language_and_exposed_filters_move_between_sites(db: PgPool) 
     // A language that does not exist is refused.
     items.get_mut("site").unwrap()["search_language"] = json!("klingon");
     assert!(!site.check(&items).await.problems.is_empty());
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_preview_address_travels_with_the_content_type_and_is_checked(db: PgPool) {
+    let site = Site::new(db).await;
+    let mut items = site.items().await;
+    let mut page = json!({ "id": "page", "label": "Page", "fields": [] });
+    page["preview_url"] = json!("javascript:alert({token})");
+    items.insert("content_type.page".into(), page.clone());
+    let report = site.check(&items).await;
+    assert!(
+        report
+            .problems
+            .iter()
+            .any(|problem| problem.starts_with("content_type.page: Start with https://")),
+        "{report}"
+    );
+    page["preview_url"] = json!("https://www.example.com/preview?t={token}");
+    items.insert("content_type.page".into(), page);
+    site.import(&items).await;
+    let saved = site.content.content_type("page").await.unwrap();
+    assert_eq!(
+        saved.preview_url.as_deref(),
+        Some("https://www.example.com/preview?t={token}")
+    );
+    // Exported again, it is the same, and old files without it still work.
+    assert_eq!(
+        site.items().await["content_type.page"]["preview_url"],
+        "https://www.example.com/preview?t={token}"
+    );
+    assert!(!site.check(&items).await.has_changes());
 }

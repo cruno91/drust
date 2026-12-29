@@ -58,6 +58,7 @@ fn legal() -> Workflow {
 
 fn page() -> ContentType {
     ContentType {
+        preview_url: None,
         id: "page".into(),
         label: "Page".into(),
         workflow: Some("legal".into()),
@@ -82,6 +83,7 @@ async fn site(db: &PgPool) -> Content {
 /// Pages that are not moderated: every save is live.
 fn note() -> ContentType {
     ContentType {
+        preview_url: None,
         id: "note".into(),
         label: "Note".into(),
         workflow: None,
@@ -855,4 +857,62 @@ async fn deleting_the_node_while_its_schedule_runs_does_not_deadlock(db: PgPool)
     let (runs, ()) = tokio::join!(content.run_due_schedules(50), delete);
     // The run waited for the deletion, then found nothing left to do.
     assert!(runs.unwrap().iter().all(|run| run.result.is_err()));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_scheduled_publish_sends_a_published_event_and_a_failed_one_sends_none(db: PgPool) {
+    let mut content = site(&db).await;
+    content.presave.listen(0, std::sync::Arc::new(Refuse));
+    let (_, _, account, perms) = person(&db, "ada", &ALL).await;
+    let events = |db: PgPool| async move {
+        let payloads = sqlx::query_scalar::<_, serde_json::Value>(
+            "SELECT payload FROM jobs WHERE kind = $1 ORDER BY id",
+        )
+        .bind(rustpal_entity::CONTENT_EVENT_JOB)
+        .fetch_all(&db)
+        .await
+        .unwrap();
+        payloads
+            .into_iter()
+            .map(|payload| serde_json::from_value::<rustpal_core::ContentEvent>(payload).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let (id, node, revision) = in_review(&content).await;
+    content
+        .schedule(&node, revision, "approve", tomorrow(), &account, &perms)
+        .await
+        .unwrap();
+    let bad = save(&content, None, "Bad", "draft").await;
+    save(&content, Some(bad), "Bad", "legal_review").await;
+    let bad = content.load(bad).await.unwrap().unwrap();
+    let bad_revision = content.latest(bad.clone()).await.unwrap().revision.unwrap();
+    content
+        .schedule(&bad, bad_revision, "approve", tomorrow(), &account, &perms)
+        .await
+        .unwrap();
+    let before = events(db.clone()).await.len();
+    due(&db).await;
+    let runs = content.run_due_schedules(50).await.unwrap();
+    assert_eq!(runs.len(), 2);
+    let sent = events(db.clone()).await;
+    // One event, for the page that was published, and none for the refusal.
+    assert_eq!(sent.len(), before + 1);
+    let last = sent.last().unwrap();
+    assert_eq!(last.kind, rustpal_core::ContentEventKind::Published);
+    assert!(last.live);
+    assert_eq!(last.entity, id);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_content_type_refuses_a_preview_address_that_is_not_safe(db: PgPool) {
+    let content = site(&db).await;
+    let mut kind = page();
+    kind.id = "story".into();
+    kind.preview_url = Some("javascript:alert(1)".into());
+    assert!(matches!(
+        content.create_type(&kind).await,
+        Err(Error::Invalid(_))
+    ));
+    kind.preview_url = Some("https://site.example/preview/{token}".into());
+    content.create_type(&kind).await.unwrap();
 }

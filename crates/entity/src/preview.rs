@@ -207,3 +207,40 @@ impl Content {
         Ok(())
     }
 }
+
+/// The address of a preview on a separate frontend: `template` is the
+/// `preview_url` of the content type. The token and the path are encoded, so
+/// that neither can change the shape of the address.
+pub fn preview_address(template: &str, token: &str, path: &str) -> String {
+    fn encode(text: &str) -> String {
+        let mut encoded = String::new();
+        for byte in text.bytes() {
+            if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~' | b'/') {
+                encoded.push(char::from(byte));
+            } else {
+                encoded.push_str(&format!("%{byte:02X}"));
+            }
+        }
+        encoded
+    }
+    template
+        .replace("{token}", &encode(token))
+        .replace("{path}", &encode(path.trim_start_matches('/')))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::preview_address;
+
+    #[test]
+    fn the_token_and_the_path_are_encoded_into_a_preview_address() {
+        assert_eq!(
+            preview_address(
+                "https://site.example/{path}?t={token}",
+                "a b&c",
+                "/news/my page"
+            ),
+            "https://site.example/news/my%20page?t=a%20b%26c"
+        );
+    }
+}

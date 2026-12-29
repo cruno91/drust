@@ -12,7 +12,7 @@ use axum::{
 use rustpal_core::EntityId;
 use rustpal_entity::{
     Content, Error as EntityError, Node, Operation, PreviewKind, ScheduleState, compare,
-    referenced_ids,
+    preview_address, referenced_ids,
 };
 use rustpal_system::{Result as TaskResult, ScheduledTask};
 use serde::Deserialize;
@@ -170,6 +170,7 @@ async fn props(
         "schedules": schedules,
         "links": links,
         "newLink": new_link,
+        "canOpenPreview": content_type.preview_url.is_some(),
     }))
 }
 
@@ -273,6 +274,32 @@ pub(crate) async fn create_link(
         }
         Err(error) => again(&app, &visitor, &node, error).await,
     }
+}
+
+/// Makes a link that works for an hour and sends the editor to the preview
+/// address of the content type, on the separate frontend.
+pub(crate) async fn open_preview(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+    Path(id): Path<i64>,
+) -> Result<Response> {
+    let node = node::load_for(&app, &visitor, id, Operation::Update).await?;
+    let content_type = app.content.content_type(&node.content_type).await?;
+    let Some(template) = content_type.preview_url.as_deref() else {
+        return Err(Error::NotFound);
+    };
+    let token = app
+        .content
+        .create_preview_link(
+            &node,
+            1,
+            PreviewKind::Headless,
+            &visitor.account,
+            &visitor.permissions,
+        )
+        .await?;
+    let address = preview_address(template, &token, &node.url());
+    Ok(private(Redirect::to(&address).into_response()))
 }
 
 pub(crate) async fn revoke_link(

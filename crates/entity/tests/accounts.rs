@@ -267,6 +267,7 @@ async fn a_profile_can_have_a_decimal_number(db: PgPool) {
 
 fn page() -> ContentType {
     ContentType {
+        preview_url: None,
         id: "page".into(),
         label: "Page".into(),
         workflow: None,

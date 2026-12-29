@@ -264,6 +264,71 @@ fn add_changes(content_type: &ContentType, list: &mut Value, item: &mut Value) {
     });
 }
 
+fn schedule_operations(content_type: &ContentType) -> Value {
+    let (id, label) = (&content_type.id, &content_type.label);
+    let mut created = responses("It was planned", &reference("Schedule"));
+    if let Some(response) = created.as_object_mut().and_then(|map| map.remove("200")) {
+        created["201"] = response;
+    }
+    json!({
+        "parameters": [id_parameter()],
+        "post": {
+            "operationId": format!("schedule_{id}"),
+            "summary": format!("Plan a change of state: {label}"),
+            "description": "The version in `If-Match` changes to the state of the transition at \
+                `run_at`. The caller needs the right to change the content and to use the \
+                transition. This is checked again when the time comes, with the rights the \
+                caller has then. A version that was published after this one was approved is \
+                never replaced: that plan fails, and says why in its `outcome`. A change that \
+                takes the content offline is made to the version that is live at the time.",
+            "security": [{ "token": [] }],
+            "parameters": [{
+                "name": "If-Match",
+                "in": "header",
+                "required": true,
+                "description": "The ETag of the version to change, or `*` for the newest one.",
+                "schema": { "type": "string" },
+            }],
+            "requestBody": body("application/json", &json!({
+                "type": "object",
+                "required": ["transition", "run_at"],
+                "properties": {
+                    "transition": {
+                        "type": "string",
+                        "description": "The ID of a transition of the workflow, or `published` or `draft` without one.",
+                    },
+                    "run_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "description": "RFC 3339, with the offset or Z, in the future and less than two years ahead.",
+                    },
+                },
+            })),
+            "responses": created,
+        },
+    })
+}
+
+fn cancel_operation(content_type: &ContentType) -> Value {
+    let (id, label) = (&content_type.id, &content_type.label);
+    json!({
+        "parameters": [
+            id_parameter(),
+            { "name": "schedule", "in": "path", "required": true, "schema": { "type": "integer" } },
+        ],
+        "delete": {
+            "operationId": format!("unschedule_{id}"),
+            "summary": format!("Cancel a planned change: {label}"),
+            "description": "Only a change that is still waiting can be cancelled.",
+            "security": [{ "token": [] }],
+            "responses": {
+                "204": { "description": "It was cancelled" },
+                "default": { "$ref": "#/components/responses/Problem" },
+            },
+        },
+    })
+}
+
 fn content_schema(content_type: &ContentType) -> Value {
     let fields: Map<_, _> = content_type
         .fields
@@ -290,6 +355,11 @@ fn content_schema(content_type: &ContentType) -> Value {
             "updated_at": { "type": "string", "format": "date-time" },
             "fields": { "type": "object", "required": names, "properties": fields },
             "included": included_property(),
+            "schedules": {
+                "type": "array",
+                "description": "Planned changes of state. Only there for those who may change the content.",
+                "items": reference("Schedule"),
+            },
         },
     })
 }
@@ -376,6 +446,14 @@ fn build(types: &[ContentType], vocabularies: &[Vocabulary], workflows: &[Workfl
         });
         let mut item = json!({ "parameters": [id_parameter()], "get": get });
         add_changes(content_type, &mut list, &mut item);
+        paths.insert(
+            format!("/content/{id}/{{id}}/schedule"),
+            schedule_operations(content_type),
+        );
+        paths.insert(
+            format!("/content/{id}/{{id}}/schedule/{{schedule}}"),
+            cancel_operation(content_type),
+        );
         paths.insert(format!("/content/{id}"), list);
         paths.insert(format!("/content/{id}/{{id}}"), item);
         schemas.insert(name, content_schema(content_type));
@@ -456,6 +534,23 @@ fn build(types: &[ContentType], vocabularies: &[Vocabulary], workflows: &[Workfl
         "responses": responses("What is there", &reference("Route")),
     });
     paths.insert("/route".into(), json!({ "get": route }));
+    let preview = json!({
+        "operationId": "get_preview",
+        "summary": "Read the newest version with a preview link",
+        "description": "Editors make the link on the site. It works without an access token, for \
+            as long as it was made for, and shows the newest version, which can be a draft. \
+            Links that are wrong, old or stopped all give the same 404. Answers are never \
+            kept by caches and search engines are asked to leave them out. Anyone with the \
+            link can read the content, so keep it out of logs and pages.",
+        "parameters": [{
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string" },
+        }],
+        "responses": responses("The content", &content_items(types)),
+    });
+    paths.insert("/preview/{token}".into(), json!({ "get": preview }));
 
     let link = json!({
         "type": "object",
@@ -579,6 +674,25 @@ fn build(types: &[ContentType], vocabularies: &[Vocabulary], workflows: &[Workfl
                     "type": "object",
                     "description": "Where the image is in each image style, by the ID of the style. Empty for documents.",
                     "additionalProperties": { "type": "string" },
+                },
+            },
+        }),
+    );
+    schemas.insert(
+        "Schedule".into(),
+        json!({
+            "type": "object",
+            "required": ["id", "transition", "label", "run_at", "version", "state", "outcome"],
+            "properties": {
+                "id": { "type": "integer" },
+                "transition": { "type": "string" },
+                "label": { "type": "string" },
+                "run_at": { "type": "string", "format": "date-time" },
+                "version": { "type": "string", "description": "The ETag of the version that was approved." },
+                "state": { "type": "string", "enum": ["waiting", "done", "failed"] },
+                "outcome": {
+                    "type": ["string", "null"],
+                    "description": "Why a plan failed. Null while it waits or when it worked.",
                 },
             },
         }),

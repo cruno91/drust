@@ -31,7 +31,7 @@ pub use compare::{DiffKind, DiffLine, FieldDiff, compare};
 pub use config::IMAGE_STYLE_PREFIX;
 pub use content::{CONTENT_EVENT_JOB, Content, LANGCODE, NodePresave, Revision};
 pub use content_type::{
-    ContentType, FieldDefinition, ListOption, TypeContext, id_error, path_error,
+    ContentType, FieldDefinition, ListOption, TypeContext, id_error, path_error, preview_url_error,
 };
 pub use error::{Error, Result};
 pub use field_types::{built_in as built_in_field_types, is_email};
@@ -39,7 +39,7 @@ pub use listing::{
     Clause, ContentPage, ContentQuery, PAGE_SIZE, Visible, push_title_match, visible_filter,
 };
 pub use node::{Fields, NODE_LIST_TAG, Node, WaitingDraft};
-pub use preview::{PreviewKind, PreviewLink};
+pub use preview::{PreviewKind, PreviewLink, preview_address};
 pub use references::{References, index_references, referenced_ids};
 pub use schedule::{Schedule, ScheduleRun, ScheduleState};
 pub use search::{
