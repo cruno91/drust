@@ -10,6 +10,8 @@ pub(crate) const TERM: &str = "term";
 pub(crate) const MEDIA: &str = "media";
 pub(crate) const LIST: &str = "list";
 /// Refers to nodes, which are the entities of type `node`.
+/// Holds a page's title, description and noindex overrides.
+pub(crate) const META: &str = "meta";
 pub(crate) const CONTENT: &str = "content";
 
 /// Whether the text looks like one email address. Only mail servers can say
@@ -198,6 +200,13 @@ pub fn built_in() -> Vec<Arc<dyn FieldType>> {
                 FieldValue::Int(_) => true,
                 _ => false,
             },
+        },
+        BuiltIn {
+            id: META,
+            label: "Search and sharing",
+            widget: "MetaInput",
+            formatter: "Hidden",
+            accepts: |value| matches!(value, FieldValue::Meta(meta) if meta.is_valid()),
         },
         BuiltIn {
             id: CONTENT,

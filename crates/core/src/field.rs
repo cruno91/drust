@@ -22,6 +22,8 @@ pub enum FieldValue {
     /// A moment in UTC, as `2026-12-04T10:30:00Z`.
     DateTime(String),
     Link(LinkValue),
+    /// What search engines and social sites are told about a page.
+    Meta(MetaValue),
 }
 
 /// An address, and the words to show for it.
@@ -29,6 +31,32 @@ pub enum FieldValue {
 pub struct LinkValue {
     pub url: String,
     pub title: String,
+}
+
+/// Overrides for a page's title and description, for search engines and
+/// social sites. Empty parts fall back to the content's own.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MetaValue {
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    /// Asks search engines to leave the page out, and keeps it out of the sitemap.
+    #[serde(default)]
+    pub noindex: bool,
+}
+
+impl MetaValue {
+    pub const MAX_TITLE: usize = 70;
+    pub const MAX_DESCRIPTION: usize = 200;
+
+    /// Whether the texts are short enough and on one line.
+    pub fn is_valid(&self) -> bool {
+        self.title.chars().count() <= Self::MAX_TITLE
+            && self.description.chars().count() <= Self::MAX_DESCRIPTION
+            && !self.title.contains(['\n', '\r'])
+            && !self.description.contains(['\n', '\r'])
+    }
 }
 
 /// Whether the text is a real day, written exactly as `2026-12-04`. Because
@@ -66,6 +94,9 @@ impl FieldValue {
             Self::Html(html) => html.is_blank(),
             Self::Date(text) | Self::DateTime(text) => text.trim().is_empty(),
             Self::Link(link) => link.url.trim().is_empty(),
+            Self::Meta(meta) => {
+                meta.title.trim().is_empty() && meta.description.trim().is_empty() && !meta.noindex
+            }
             _ => false,
         }
     }

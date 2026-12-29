@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT (EXISTS (SELECT FROM path_alias WHERE alias = $1)\n                OR EXISTS (SELECT FROM redirect WHERE source = $1)) AS \"used!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "used!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "1173dce7f150c4fc9b55e76ebdb846780a52c929411d24a1fd14c7ef155aeeea"
+}

@@ -162,6 +162,7 @@ fn site() -> SiteDefinition {
             label: "Article".into(),
             workflow: None,
             fields: vec![],
+            ..Default::default()
         }],
         vocabularies: vec![Vocabulary {
             id: "tags".into(),

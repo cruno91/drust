@@ -3,10 +3,17 @@ export interface LinkValue {
   title: string;
 }
 
+export interface MetaValue {
+  title: string;
+  description: string;
+  noindex: boolean;
+}
+
 export type FieldValue =
   | { type: 'text' | 'html'; value: string }
   | { type: 'date' | 'date_time'; value: string }
   | { type: 'link'; value: LinkValue }
+  | { type: 'meta'; value: MetaValue }
   | { type: 'int' | 'float' | 'ref'; value: number | null }
   | { type: 'bool'; value: boolean };
 
@@ -120,6 +127,9 @@ export interface ContentType {
   /** Where a separate frontend shows a preview, with `{token}` and `{path}`. */
   preview_url?: string | null;
   fields: FieldDefinition[];
+  /** How paths are made, such as `/blog/[year]/[title]`. */
+  path_pattern?: string | null;
+  seo?: { description_field?: string | null; image_field?: string | null; in_sitemap: boolean };
 }
 
 export interface Role {

@@ -1,15 +1,16 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 use axum::{
     Extension, Json,
     extract::{Path, Query, State},
-    http::{Method, Uri},
+    http::{HeaderValue, Method, StatusCode, Uri, header},
     response::{IntoResponse, Redirect, Response},
 };
 use rustpal_core::{Access, CacheMetadata, Entity, EntityId, FieldValue, Renderable};
 use rustpal_entity::{
-    ACCESS_CONTENT, ContentType, Error as EntityError, Fields, NODE_LIST_TAG, Node, Operation,
-    References, Revision, State as ContentState, Term, Workflow, referenced_ids,
+    ACCESS_CONTENT, ContentType, Error as EntityError, Fields, Head, NODE_LIST_TAG, Node,
+    Operation, References, Resolved, Revision, State as ContentState, Term, Workflow, image_of,
+    referenced_ids,
 };
 use rustpal_layout::LinkTarget;
 use rustpal_media::{ImageStyle, Media};
@@ -353,6 +354,7 @@ async fn show_node(app: &App, visitor: &Visitor, node: Node) -> Result<Response>
         };
         can_view_in(visitor, &draft, workflow.as_ref())
     });
+    let head = head_of(app, visitor, &content_type, &node).await?;
     let mut page = node_page(app, visitor, &content_type, node).await?;
     if let (Some(draft), false) = (draft, page.moderation.is_null()) {
         page.moderation["draft"] = json!(draft.state);
@@ -360,11 +362,44 @@ async fn show_node(app: &App, visitor: &Visitor, node: Node) -> Result<Response>
             page.moderation["draftLabel"] = json!(state_label(&workflow, &draft.state));
         }
     }
+    let tag = content_type.cache_tag();
     let visitor = Visitor {
         content_type: Some(content_type.id),
+        head: Some(Arc::new(head)),
         ..visitor.clone()
     };
-    visitor.show(&page)
+    let mut response = visitor.show(&page)?;
+    // The search settings of the type are part of the page.
+    if let Some(cache) = response.extensions_mut().get_mut::<CacheMetadata>() {
+        cache.tags.insert(tag);
+    }
+    Ok(response)
+}
+
+/// What search engines and social sites are told about the node.
+async fn head_of(
+    app: &App,
+    visitor: &Visitor,
+    content_type: &ContentType,
+    node: &Node,
+) -> Result<Head> {
+    let image = match image_of(node, content_type) {
+        Some(id) => app
+            .media
+            .by_ids(&[id])
+            .await?
+            .first()
+            .filter(|item| item.html().is_some())
+            .map(Media::url),
+        None => None,
+    };
+    Ok(Head::for_node(
+        node,
+        content_type,
+        &visitor.site.name,
+        &app.site_url,
+        image,
+    ))
 }
 
 /// The version that waits beside the live one.
@@ -538,10 +573,50 @@ pub(crate) async fn show_alias(
     if method != Method::GET && method != Method::HEAD {
         return Err(Error::NotFound);
     }
-    match app.content.load_by_alias(uri.path()).await? {
-        Some(node) => show_node(&app, &visitor, node).await,
-        None => views::show(&app, &visitor, app.views.at_path(uri.path()).await?, &uri).await,
+    if let Some(node) = app.content.load_by_alias(uri.path()).await? {
+        return show_node(&app, &visitor, node).await;
     }
+    match app.views.at_path(uri.path()).await {
+        Ok(view) => views::show(&app, &visitor, view, &uri).await,
+        // Last, so that a redirect never hides a page.
+        Err(EntityError::NotFound) => match app.content.redirect_at(uri.path()).await? {
+            Some(found) => {
+                // The old path answers as if it did not exist when the
+                // visitor may not see where it leads.
+                if let Some(id) = found.content {
+                    // With the workflow, as the API does.
+                    let visible = match app.content.load(id).await? {
+                        Some(node) => {
+                            let kind = app.content.content_type(&node.content_type).await?;
+                            let workflow = app.content.workflow_of(&kind).await?;
+                            can_view_in(&visitor, &node, workflow.as_ref())
+                        }
+                        None => false,
+                    };
+                    if !visible {
+                        return Err(Error::NotFound);
+                    }
+                }
+                redirect(&found)
+            }
+            None => Err(Error::NotFound),
+        },
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn redirect(found: &Resolved) -> Result<Response> {
+    let status = StatusCode::from_u16(found.status).unwrap_or(StatusCode::MOVED_PERMANENTLY);
+    // An address that cannot be a header makes no redirect, rather than one
+    // without a place to go.
+    let location = HeaderValue::try_from(found.location.as_str()).map_err(|_| Error::NotFound)?;
+    let mut response = (status, [(header::LOCATION, location)]).into_response();
+    // Search engines and browsers may keep a permanent redirect for long. The
+    // page cache has no tags for it, so it is not stored there.
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    Ok(response)
 }
 
 #[derive(Deserialize)]
@@ -549,6 +624,9 @@ pub(crate) struct NodeForm {
     title: String,
     state: ContentState,
     alias: String,
+    /// Make the path from the type's pattern instead of using `alias`.
+    #[serde(default)]
+    auto_alias: bool,
     fields: Fields,
     /// The revision that was being edited.
     revision: Option<i64>,
@@ -567,6 +645,15 @@ impl NodeForm {
         node.revision = self.revision;
         self.note
     }
+}
+
+/// Gives the node the path that its type's pattern makes. Without a pattern,
+/// or when it gives nothing, the typed path stays.
+async fn generate_alias(app: &App, content_type: &ContentType, node: &mut Node) -> Result<()> {
+    if let Some(alias) = app.content.pattern_alias(content_type, node).await? {
+        node.alias = Some(alias);
+    }
+    Ok(())
 }
 
 /// Where the form for a node is, and where it is sent.
@@ -632,8 +719,16 @@ async fn form_props(
             "contentTypes": field.content_types,
         }));
     }
+    // Paths are made by the pattern for new content, and for content whose path
+    // is what the pattern would make now.
+    let auto_alias = content_type.path_pattern.is_some()
+        && (node.id.is_none()
+            || node.alias.is_none()
+            || app.content.pattern_alias(content_type, node).await? == node.alias);
     Ok(json!({
         "action": form_url(node),
+        "pattern": content_type.path_pattern,
+        "autoAlias": auto_alias,
         "type": { "id": content_type.id, "label": content_type.label, "fields": fields },
         "states": states,
         "media": chosen,
@@ -759,9 +854,13 @@ pub(crate) async fn create(
     Path(type_id): Path<String>,
     Json(form): Json<NodeForm>,
 ) -> Result<Response> {
-    creatable(&app, &visitor, &type_id).await?;
+    let content_type = creatable(&app, &visitor, &type_id).await?;
     let mut node = Node::new(type_id, visitor.account.id());
+    let auto = form.auto_alias;
     let note = form.apply(&mut node);
+    if auto {
+        generate_alias(&app, &content_type, &mut node).await?;
+    }
     save(&app, &visitor, node, &note).await
 }
 
@@ -821,8 +920,12 @@ pub(crate) async fn update(
     Path(id): Path<i64>,
     Json(form): Json<NodeForm>,
 ) -> Result<Response> {
-    let (_, mut node) = load_version(&app, &visitor, id, Operation::Update).await?;
+    let (content_type, mut node) = load_version(&app, &visitor, id, Operation::Update).await?;
+    let auto = form.auto_alias;
     let note = form.apply(&mut node);
+    if auto {
+        generate_alias(&app, &content_type, &mut node).await?;
+    }
     save(&app, &visitor, node, &note).await
 }
 

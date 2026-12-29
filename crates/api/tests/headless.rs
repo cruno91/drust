@@ -42,6 +42,7 @@ async fn site(db: PgPool) -> Site {
             field("related", "content", true),
             field("cover", "media", false),
         ],
+        ..Default::default()
     };
     site.content.create_type(&story).await.unwrap();
     let note = ContentType {
@@ -50,6 +51,7 @@ async fn site(db: PgPool) -> Site {
         label: "Note".into(),
         workflow: None,
         fields: vec![field("related", "content", true)],
+        ..Default::default()
     };
     site.content.create_type(&note).await.unwrap();
     site
@@ -687,4 +689,78 @@ async fn a_view_takes_the_filters_that_it_exposes_and_ignores_other_parameters(d
     assert_eq!(apples["total"], 2);
     let (_, other) = site.get("/views/food?unknown=apple").await;
     assert_eq!(other["total"], 3);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn an_old_path_is_a_redirect_that_follows_who_may_see_the_target(db: PgPool) {
+    let site = site(db).await;
+    let mut node = Node::new("story", None);
+    node.title = "About".into();
+    node.state = State::published();
+    node.alias = Some("/about".into());
+    let about = site.content.save(node, None).await.unwrap();
+    let mut moved = site.content.load(about).await.unwrap().unwrap();
+    moved.alias = Some("/about-us".into());
+    site.content.save(moved, None).await.unwrap();
+
+    let (status, found) = site.get("/route?path=/about").await;
+    assert_eq!(status, StatusCode::OK);
+    site.check("/route", &found).await;
+    assert_eq!(
+        found,
+        json!({ "kind": "redirect", "url": "/about-us", "status": 301 })
+    );
+
+    // A redirect that was made by hand may lead to another site.
+    site.content
+        .add_redirect("/partner", "https://partner.example/offer", 302, None, true)
+        .await
+        .unwrap();
+    let (_, outside) = site.get("/route?path=/partner").await;
+    site.check("/route", &outside).await;
+    assert_eq!(
+        outside,
+        json!({ "kind": "redirect", "url": "https://partner.example/offer", "status": 302 })
+    );
+
+    // Content that visitors may not see is renamed: the old path says nothing.
+    let mut node = Node::new("story", None);
+    node.title = "Secret".into();
+    node.alias = Some("/launch".into());
+    let secret = site.content.save(node, None).await.unwrap();
+    let mut moved = site.content.load(secret).await.unwrap().unwrap();
+    moved.alias = Some("/secret-acquisition".into());
+    site.content.save(moved, None).await.unwrap();
+    let old = site.fetch("/route?path=/launch", None, &[]).await;
+    let unknown = site.fetch("/route?path=/nothing-here", None, &[]).await;
+    assert_eq!(old.status, StatusCode::NOT_FOUND);
+    assert_eq!(old.raw, unknown.raw);
+    let editor = site.token("editor", &EDITOR, true).await;
+    let reply = site.fetch("/route?path=/launch", Some(&editor), &[]).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    let text = String::from_utf8_lossy(&reply.raw);
+    assert!(text.contains("/secret-acquisition"), "{text}");
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn content_carries_the_meta_tags_that_the_page_has(db: PgPool) {
+    let site = site(db).await;
+    let mut node = Node::new("story", None);
+    node.title = "About".into();
+    node.state = State::published();
+    node.alias = Some("/about".into());
+    node.fields.insert(
+        "headline".into(),
+        vec![FieldValue::Text("Who we are".into())],
+    );
+    let about = site.content.save(node, None).await.unwrap();
+    let uuid = site.uuid(about).await;
+    let (status, item) = site.get(&format!("/content/story/{uuid}")).await;
+    assert_eq!(status, StatusCode::OK);
+    site.check("/content/story/{id}", &item).await;
+    let meta = &item["meta"];
+    assert_eq!(meta["title"], "About");
+    assert_eq!(meta["canonical"], "http://localhost/about");
+    assert_eq!(meta["noindex"], false);
+    assert_eq!(meta["image"], Value::Null);
 }

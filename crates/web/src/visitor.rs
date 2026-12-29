@@ -7,6 +7,7 @@ use axum::{
 };
 use rustpal_auth::{Account, AccountPermissions, PermissionId, User};
 use rustpal_core::{CacheMetadata, Renderable};
+use rustpal_entity::Head;
 use rustpal_extend::Modules;
 use rustpal_layout::{BuiltBlock, Site};
 use serde_json::{Value, json};
@@ -34,6 +35,8 @@ pub(crate) struct Visitor {
     pub blocks: Option<Arc<(Vec<BuiltBlock>, CacheMetadata)>>,
     /// Type of the content that the page shows.
     pub content_type: Option<String>,
+    /// What search engines and social sites are told about the page.
+    pub head: Option<Arc<Head>>,
     /// Whether the page is already open in the browser and only needs new data.
     pub inertia: bool,
 }
@@ -103,6 +106,8 @@ impl Visitor {
         sensitive: bool,
     ) -> Response {
         props["errors"] = json!(errors);
+        // For the browser, which changes the tags when it opens another page.
+        props["head"] = json!(self.head.as_deref().map(crate::seo::head_json));
         props["site"] = json!({ "name": self.site.name });
         // Pages with blocks are the public ones.
         props["theme"] = json!(if self.blocks.is_some() {
@@ -128,6 +133,7 @@ impl Visitor {
         let page = json!({
             "component": component,
             "props": props,
+            "head": self.head.as_deref().map(crate::seo::head_json),
             "url": self.url,
             "version": self.assets.version(),
             "flash": {},
@@ -167,6 +173,12 @@ pub(crate) fn document(page: &Value, assets: &Assets, rendered: Option<&Rendered
             (String::new(), format!(r#"{data}<div id="app"></div>"#))
         }
     };
+    // The tags are written by the server, so crawlers that do not run scripts
+    // get them too. The one title that the render server made is dropped.
+    let head = match page.get("head").filter(|head| head.is_object()) {
+        Some(tags) => format!("{}{}", crate::seo::head_tags(tags), without_title(&head)),
+        None => head,
+    };
     let styles: String = assets
         .styles
         .iter()
@@ -189,6 +201,16 @@ pub(crate) fn document(page: &Value, assets: &Assets, rendered: Option<&Rendered
         script = assets.script,
         theme = escape(page["props"]["theme"].as_str().unwrap_or("default")),
     )
+}
+
+/// The head from the render server, without its `<title>`.
+fn without_title(head: &str) -> String {
+    match (head.find("<title"), head.find("</title>")) {
+        (Some(start), Some(end)) if start < end => {
+            format!("{}{}", &head[..start], &head[end + "</title>".len()..])
+        }
+        _ => head.to_owned(),
+    }
 }
 
 /// For text in an attribute.

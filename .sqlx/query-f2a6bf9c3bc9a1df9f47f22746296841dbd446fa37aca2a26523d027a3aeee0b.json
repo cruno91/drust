@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"count!\" FROM entity\n            JOIN revision_translation AS live\n                ON live.revision_id = current_revision AND live.langcode = $1\n            WHERE entity_type = 'node' AND bundle = ANY($2) AND live.published\n            AND NOT jsonb_path_exists(live.fields,\n                '$.*[*] ? (@.type == \"meta\" && @.value.noindex == true)')",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "f2a6bf9c3bc9a1df9f47f22746296841dbd446fa37aca2a26523d027a3aeee0b"
+}

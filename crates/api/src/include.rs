@@ -24,7 +24,7 @@ pub(crate) const MAX_INCLUDED: usize = 50;
 const MAX_LOOKED_AT: usize = 4 * MAX_INCLUDED;
 
 /// What an item has besides its fields.
-const OWN: [&str; 5] = ["title", "state", "path", "created_at", "updated_at"];
+const OWN: [&str; 6] = ["title", "state", "path", "created_at", "updated_at", "meta"];
 /// Always sent, so that a client can tell what an item is and where it is.
 const ALWAYS: [&str; 3] = ["id", "type", "url"];
 

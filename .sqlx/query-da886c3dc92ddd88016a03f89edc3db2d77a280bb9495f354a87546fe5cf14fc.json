@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE redirect SET target_entity = $2, target_path = NULL WHERE target_path = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "da886c3dc92ddd88016a03f89edc3db2d77a280bb9495f354a87546fe5cf14fc"
+}

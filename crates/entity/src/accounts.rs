@@ -69,6 +69,7 @@ impl AccountSettings {
             label: "Account".into(),
             workflow: None,
             fields: self.fields.clone(),
+            ..Default::default()
         }
     }
 

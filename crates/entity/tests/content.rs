@@ -36,6 +36,7 @@ fn article() -> ContentType {
             field("body", "long_text", true),
             field("rating", "integer", false),
         ],
+        ..Default::default()
     }
 }
 

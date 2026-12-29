@@ -6,7 +6,7 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use rustpal_core::{EntityId, FieldValue, LinkValue};
+use rustpal_core::{EntityId, FieldValue, LinkValue, MetaValue};
 use rustpal_entity::{ContentType, FieldDefinition, Node, Operation, State as ContentState};
 use serde_json::{Map, Value};
 
@@ -20,7 +20,15 @@ use crate::{
 
 /// Parts of content that the API returns but that cannot be changed. Clients
 /// may send them back.
-const READ_ONLY: [&str; 6] = ["id", "type", "url", "created_at", "updated_at", "schedules"];
+const READ_ONLY: [&str; 7] = [
+    "id",
+    "type",
+    "url",
+    "created_at",
+    "updated_at",
+    "schedules",
+    "meta",
+];
 
 const IMAGE_ID: &str = "data-media=\"";
 
@@ -283,6 +291,9 @@ pub(crate) async fn parse(
         ("date" | "date_time", _) => None,
         ("link", Value::Object(link)) => parse_link(link),
         ("link", _) => None,
+        ("meta", value) => serde_json::from_value::<MetaValue>(value)
+            .ok()
+            .map(FieldValue::Meta),
         ("decimal", Value::Number(number)) => number.as_f64().map(FieldValue::Float),
         ("decimal", _) => None,
         ("rich_text", Value::String(html)) => {

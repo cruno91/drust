@@ -86,6 +86,7 @@ async fn publish(db: &PgPool, modules: &Modules, kind: &str) {
             label: kind.into(),
             workflow: None,
             fields: vec![],
+            ..Default::default()
         })
         .await
         .unwrap();

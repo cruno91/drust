@@ -1479,6 +1479,30 @@ async fn a_live_page_can_be_archived_while_a_draft_waits(db: PgPool) {
 }
 
 #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn the_old_path_of_archived_content_is_only_followed_by_those_who_may_see_it(db: PgPool) {
+    let (visitor, admin, ada) = moderated_site(&db).await;
+    admin.post("/node/add/article", article("Live", None)).await;
+    let page = admin.get("/hello").await.props();
+    let id = page["node"]["id"].as_i64().unwrap();
+    // The path changes, and then the page is archived.
+    let mut moved = article("Live", page["moderation"]["revision"].as_i64());
+    moved["alias"] = json!("/hello-again");
+    let reply = admin.post(&format!("/node/{id}/edit"), moved).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+    let page = admin.get("/hello-again").await.props();
+    let archive = json!({ "state": "archived", "revision": page["moderation"]["revision"] });
+    let reply = admin.post(&format!("/node/{id}/state"), archive).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+
+    // Anyone may ask: only those who may see it are sent on.
+    assert_eq!(html(&visitor, "/hello").await.status, StatusCode::NOT_FOUND);
+    // Ada holds a transition out of the archive, so she may see the page.
+    let reply = html(&ada, "/hello").await;
+    assert_eq!(reply.status, StatusCode::MOVED_PERMANENTLY);
+    assert_eq!(reply.location.as_deref(), Some("/hello-again"));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
 async fn a_role_that_may_only_archive_can_archive_but_not_edit(db: PgPool) {
     let (visitor, admin, _ada) = moderated_site(&db).await;
     admin.post("/node/add/article", article("Live", None)).await;
@@ -2809,6 +2833,7 @@ async fn administration_links_come_from_the_modules_and_respect_permissions(db: 
             "Image styles",
             "Content types",
             "Workflows",
+            "Redirects",
             "Taxonomy",
             "Views",
             "Menus",
@@ -2823,7 +2848,7 @@ async fn administration_links_come_from_the_modules_and_respect_permissions(db: 
     );
     let props = admin.get("/").await.props();
     assert_eq!(
-        props["user"]["adminLinks"][5],
+        props["user"]["adminLinks"][6],
         json!({ "label": "Taxonomy", "url": "/admin/taxonomy" })
     );
 

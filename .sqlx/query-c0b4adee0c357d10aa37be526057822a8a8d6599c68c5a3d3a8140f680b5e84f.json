@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT FROM redirect WHERE target_path = $1) AS \"leads!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "leads!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "c0b4adee0c357d10aa37be526057822a8a8d6599c68c5a3d3a8140f680b5e84f"
+}

@@ -6,7 +6,7 @@ use axum::{
     extract::{Path, Query, RawQuery, State, rejection::QueryRejection},
     response::{IntoResponse, Response},
 };
-use rustpal_entity::{ACCESS_CONTENT, Error as EntityError, Node};
+use rustpal_entity::{ACCESS_CONTENT, Error as EntityError, Node, REDIRECT_TAG};
 use rustpal_layout::{Link, LinkTarget, Viewer};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -90,9 +90,34 @@ pub(crate) async fn route(
             "url": view.path,
         }))
         .into_response()),
-        Ok(_) | Err(EntityError::NotFound) => Err(Problem::not_found()),
+        Ok(_) => Err(Problem::not_found()),
+        // Last, as on the site, so that a redirect never hides a page.
+        Err(EntityError::NotFound) => redirect(&api, &caller, trimmed).await,
         Err(error) => Err(error.into()),
     }
+}
+
+/// An old path that leads on. As on the site, it is a 404 when the caller may
+/// not see where it leads.
+async fn redirect(api: &Api, caller: &Caller, path: &str) -> Result<Response> {
+    let Some(found) = api.content.redirect_at(path).await? else {
+        return Err(Problem::not_found());
+    };
+    let mut tags = Tags::of(&rustpal_core::CacheMetadata::default().with_tag(REDIRECT_TAG));
+    if let Some(id) = found.content {
+        let Some(node) = api.content.load(id).await? else {
+            return Err(Problem::not_found());
+        };
+        if !can_view(api, caller, &node).await? {
+            return Err(Problem::not_found());
+        }
+        tags = Tags::of_nodes(&[node]).list();
+    }
+    Ok((
+        tags,
+        Json(json!({ "kind": "redirect", "url": found.location, "status": found.status })),
+    )
+        .into_response())
 }
 
 fn links(links: &[Link]) -> Vec<Value> {

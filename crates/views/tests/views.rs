@@ -31,6 +31,7 @@ fn event() -> ContentType {
             field("free", "boolean", None),
             field("tags", "term", Some("tags")),
         ],
+        ..Default::default()
     }
 }
 

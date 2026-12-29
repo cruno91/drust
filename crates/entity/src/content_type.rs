@@ -6,10 +6,11 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Error, Fields, Node, Result, Vocabulary,
     field_types::{CONTENT, LIST, MEDIA, TERM},
+    path_pattern::{PathPattern, TEXT_KINDS},
 };
 
 /// A kind of node, and the fields it has.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "StoredContentType")]
 pub struct ContentType {
     pub id: String,
@@ -23,6 +24,47 @@ pub struct ContentType {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub preview_url: Option<String>,
     pub fields: Vec<FieldDefinition>,
+    /// How the paths of content of this type are made, such as
+    /// `/blog/[year]/[title]`. Without one, paths are typed in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path_pattern: Option<String>,
+    /// What search engines and social sites are told about content of this type.
+    #[serde(skip_serializing_if = "SeoSettings::is_default")]
+    pub seo: SeoSettings,
+}
+
+/// Where a page's description and image come from, and whether the type is in
+/// the sitemap.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeoSettings {
+    /// A text field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description_field: Option<String>,
+    /// An image field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_field: Option<String>,
+    #[serde(default = "yes")]
+    pub in_sitemap: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl Default for SeoSettings {
+    fn default() -> Self {
+        Self {
+            description_field: None,
+            image_field: None,
+            in_sitemap: true,
+        }
+    }
+}
+
+impl SeoSettings {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// What is read from storage and files: content types from before there were
@@ -38,6 +80,10 @@ struct StoredContentType {
     #[serde(default)]
     preview_url: Option<String>,
     fields: Vec<FieldDefinition>,
+    #[serde(default)]
+    path_pattern: Option<String>,
+    #[serde(default)]
+    seo: SeoSettings,
 }
 
 impl From<StoredContentType> for ContentType {
@@ -50,6 +96,8 @@ impl From<StoredContentType> for ContentType {
                 .or_else(|| stored.moderated.then(|| "editorial".to_owned())),
             preview_url: stored.preview_url,
             fields: stored.fields,
+            path_pattern: stored.path_pattern,
+            seo: stored.seo,
         }
     }
 }
@@ -210,10 +258,60 @@ impl ContentType {
                 error("content_types", "Choose content types that exist.");
             }
         }
+        self.check_urls(&mut errors);
         if errors.is_empty() {
             Ok(())
         } else {
             Err(Error::Invalid(errors))
+        }
+    }
+
+    /// The path pattern and the search settings, against the fields.
+    fn check_urls(&self, errors: &mut BTreeMap<String, String>) {
+        let kind = |name: &str| {
+            self.fields
+                .iter()
+                .find(|field| field.name == name)
+                .map(|field| field.field_type.as_str())
+        };
+        if let Some(text) = &self.path_pattern {
+            match PathPattern::parse(text) {
+                Err(message) => {
+                    errors.insert("path_pattern".into(), message);
+                }
+                Ok(pattern) => {
+                    if let Some(start) = pattern.fixed_start()
+                        && is_own_path(&start)
+                    {
+                        errors.insert(
+                            "path_pattern".into(),
+                            "The site answers paths that start like this itself. Start the pattern with another word, such as /blog.".into(),
+                        );
+                    }
+                    for name in pattern.fields() {
+                        if !kind(name).is_some_and(|kind| TEXT_KINDS.contains(&kind)) {
+                            errors.insert(
+                                "path_pattern".into(),
+                                format!("The field `{name}` does not exist or has no single value to use."),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        let text_kinds = ["text", "long_text", "rich_text"];
+        let description = self.seo.description_field.as_deref();
+        if description
+            .is_some_and(|name| !kind(name).is_some_and(|kind| text_kinds.contains(&kind)))
+        {
+            errors.insert(
+                "seo.description_field".into(),
+                "Choose a text field.".into(),
+            );
+        }
+        let image = self.seo.image_field.as_deref();
+        if image.is_some_and(|name| kind(name) != Some(MEDIA)) {
+            errors.insert("seo.image_field".into(), "Choose an image field.".into());
         }
     }
 
@@ -403,6 +501,31 @@ fn is_reserved(alias: &str) -> bool {
         alias.split('/').nth(1),
         Some("admin" | "api" | "assets" | "files" | "node" | "taxonomy" | "user")
     )
+}
+
+/// The first parts of the paths that the site answers itself. Content or a
+/// redirect there would never be reached.
+const OWN_PATHS: [&str; 8] = [
+    "/admin",
+    "/user",
+    "/node",
+    "/taxonomy",
+    "/files",
+    "/assets",
+    "/api",
+    "/sitemap",
+];
+
+/// Whether the site answers the path itself, or a path that starts like it:
+/// `/admin`, `/admin/x`, `/admin-x` and `/robots.txt`.
+pub fn is_own_path(path: &str) -> bool {
+    path == "/robots.txt"
+        || OWN_PATHS.iter().any(|own| {
+            path == *own
+                || path
+                    .strip_prefix(own)
+                    .is_some_and(|rest| rest.starts_with(['/', '-', '.']))
+        })
 }
 
 fn is_alias(alias: &str) -> bool {

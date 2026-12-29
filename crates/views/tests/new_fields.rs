@@ -35,6 +35,7 @@ fn gig() -> ContentType {
             field("contact", "email"),
             kind,
         ],
+        ..Default::default()
     }
 }
 

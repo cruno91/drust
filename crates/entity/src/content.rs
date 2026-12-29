@@ -7,10 +7,11 @@ use rustpal_core::{
 use sqlx::{PgConnection, PgPool, types::Json};
 
 use crate::{
-    ContentType, Error, FieldDefinition, NODE_LIST_TAG, Node, Operation, Result, State,
-    TypeContext, WORKFLOW_PREFIX, WaitingDraft, Workflow, config,
+    ADMINISTER_REDIRECTS, ContentType, Error, FieldDefinition, NODE_LIST_TAG, Node, Operation,
+    Result, State, TypeContext, WORKFLOW_PREFIX, WaitingDraft, Workflow, config,
     field_types::{self, CONTENT},
     node::Fields,
+    redirect,
     references::{References, index_references},
     search::{SearchLanguage, enqueue_reindex, index_node},
     workflow::set_published,
@@ -897,6 +898,18 @@ impl Content {
         )
         .execute(&mut *tx)
         .await?;
+        let may_replace = permissions.is_some_and(|rules| rules.has(&ADMINISTER_REDIRECTS));
+        // A draft that waits only checks: the path is not the content's yet, so
+        // the redirect stays until the version with the path goes live.
+        redirect::claim(
+            &mut tx,
+            node.alias.as_deref(),
+            id,
+            may_replace,
+            !waits,
+            author,
+        )
+        .await?;
         if waits {
             check_alias(&mut tx, node.alias.as_deref(), id).await?;
         } else {
@@ -1033,11 +1046,15 @@ async fn check_alias(db: &mut PgConnection, alias: Option<&str>, node: i64) -> R
     Ok(())
 }
 
-async fn set_alias(db: &mut PgConnection, alias: Option<&str>, node: i64) -> Result<()> {
+pub(crate) async fn set_alias(db: &mut PgConnection, alias: Option<&str>, node: i64) -> Result<()> {
     check_alias(db, alias, node).await?;
+    let old = sqlx::query_scalar!("SELECT alias FROM path_alias WHERE entity_id = $1", node)
+        .fetch_optional(&mut *db)
+        .await?;
     sqlx::query!("DELETE FROM path_alias WHERE entity_id = $1", node)
         .execute(&mut *db)
         .await?;
+    redirect::path_changed(db, node, old.as_deref(), alias).await?;
     if let Some(alias) = alias {
         let added = sqlx::query!(
             "INSERT INTO path_alias (alias, entity_id) VALUES ($1, $2)
@@ -1061,7 +1078,7 @@ fn values_of<'a>(node: &'a Node, field: &FieldDefinition) -> impl Iterator<Item 
     node.fields.get(&field.name).into_iter().flatten()
 }
 
-fn changed_tags(node: &Node) -> Vec<String> {
+pub(crate) fn changed_tags(node: &Node) -> Vec<String> {
     node.cache_tag()
         .into_iter()
         .chain([NODE_LIST_TAG.to_owned()])

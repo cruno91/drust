@@ -13,9 +13,12 @@ mod middleware;
 mod module;
 mod module_routes;
 mod node;
+mod path_job;
+mod redirects;
 mod renderer;
 mod reports;
 mod search;
+mod seo;
 mod session;
 mod setup;
 mod sso;
@@ -70,6 +73,8 @@ pub struct App {
     behind_proxy: bool,
     site_url: String,
     modules: Arc<Modules>,
+    /// The most addresses in one sitemap file.
+    sitemap_size: i64,
     secret_key: Option<Arc<rustpal_core::SecretKey>>,
 }
 
@@ -122,6 +127,7 @@ impl App {
             renderer: None,
             behind_proxy: false,
             site_url: "http://localhost".to_owned(),
+            sitemap_size: seo::SITEMAP_LIMIT,
             secret_key: None,
         };
         // Until `with_mail`, email is written to the log.
@@ -156,6 +162,14 @@ impl App {
     pub fn with_renderer(mut self, renderer: Renderer) -> Self {
         self.renderer = Some(renderer);
         self.update_web_module();
+        self
+    }
+
+    /// Splits the sitemap into files of this many addresses. Search engines
+    /// accept 50,000, which is the default.
+    #[must_use]
+    pub fn with_sitemap_size(mut self, size: i64) -> Self {
+        self.sitemap_size = size.max(1);
         self
     }
 
@@ -218,6 +232,7 @@ impl App {
     /// Fails if a page of a module has the path of a page of the site.
     pub fn router(self, dist: &Path) -> Result<Router> {
         let api = Api::new(self.db.clone(), self.content.clone(), self.media.clone())
+            .with_site_url(&self.site_url)
             .router()
             .layer(from_fn_with_state(
                 self.clone(),
@@ -384,6 +399,15 @@ impl App {
                 "/admin/people/settings",
                 get(admin::account_settings).post(admin::save_account_settings),
             )
+            .route("/sitemap.xml", get(seo::sitemap))
+            .route("/sitemap/{file}", get(seo::sitemap_file))
+            .route("/robots.txt", get(seo::robots))
+            .route(
+                "/admin/config/redirects",
+                get(redirects::list).post(redirects::create),
+            )
+            .route("/admin/config/redirects/delete", post(redirects::delete))
+            .route("/admin/types/{id}/paths", post(admin::regenerate_paths))
             .route("/admin/people/sso", get(sso::admin).post(sso::save))
             .route("/admin/people/sso/{id}/delete", post(sso::delete))
             .route(

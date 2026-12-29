@@ -8,8 +8,8 @@ use axum::{
 };
 use rustpal_core::{EntityId, FieldValue};
 use rustpal_entity::{
-    ACCESS_CONTENT, ContentType, LANGCODE, Node, Operation, State as ContentState, Workflow,
-    referenced_ids,
+    ACCESS_CONTENT, ContentType, Head, LANGCODE, Node, Operation, State as ContentState, Workflow,
+    image_of, referenced_ids,
 };
 use rustpal_media::Media;
 use rustpal_views::Selection;
@@ -395,6 +395,7 @@ pub(crate) async fn represent(
     let saved_at = saved_at(&api.db, &revisions).await?;
     let details = details(&api.db, &ids).await?;
     let media = api.media.by_ids(&ids).await?;
+    let site_name = api.layout.site().await?.name;
 
     let data = nodes.iter().filter_map(|node| {
         let about = details.get(&node.id?)?;
@@ -422,6 +423,14 @@ pub(crate) async fn represent(
         } else {
             node.url()
         };
+        let image = image_of(node, content_type).and_then(|id| {
+            media
+                .iter()
+                .find(|item| item.id == id)
+                .filter(|item| item.html().is_some())
+                .map(Media::url)
+        });
+        let head = Head::for_node(node, content_type, &site_name, &api.site_url, image);
         Some(json!({
             "id": about.uuid,
             "type": node.content_type,
@@ -432,6 +441,13 @@ pub(crate) async fn represent(
             "created_at": about.created_at,
             "updated_at": saved_at.get(&node.revision?)?,
             "fields": fields,
+            "meta": {
+                "title": head.share_title,
+                "description": head.description,
+                "canonical": head.canonical,
+                "image": head.image,
+                "noindex": head.noindex,
+            },
         }))
     });
     Ok(data.collect())
@@ -453,6 +469,11 @@ fn plain(
         FieldValue::Date(date) => json!(date),
         FieldValue::DateTime(time) => json!(time),
         FieldValue::Link(link) => json!({ "url": link.url, "title": link.title }),
+        FieldValue::Meta(meta) => json!({
+            "title": meta.title,
+            "description": meta.description,
+            "noindex": meta.noindex,
+        }),
         FieldValue::Html(html) => json!(html.fill_images(|id| {
             let html = media.iter().find(|item| item.id == id)?.html()?;
             // Clients can send this back to keep the image.

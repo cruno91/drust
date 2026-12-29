@@ -64,6 +64,7 @@ impl Site {
             label: "Page".into(),
             workflow: None,
             fields: vec![],
+            ..Default::default()
         };
         content.create_type(&page).await.unwrap();
         let admin = RoleId::new("administrator").unwrap();
@@ -710,6 +711,7 @@ async fn importing_cannot_change_what_a_state_with_content_means(db: PgPool) {
         label: "Page".into(),
         workflow: None,
         fields: vec![],
+        ..Default::default()
     };
     let moderated = ContentType {
         workflow: Some("editorial".into()),
@@ -1101,6 +1103,37 @@ async fn a_view_cannot_be_imported_at_the_path_of_a_page_of_a_module(db: PgPool)
     .await
     .unwrap();
     assert!(!saved);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn path_patterns_and_search_settings_move_between_sites(db: PgPool) {
+    let site = Site::new(db).await;
+    let mut items = site.items().await;
+    // A file from before patterns has neither, and imports without a change.
+    assert!(!site.check(&items).await.has_changes());
+    items.insert(
+        "content_type.page".into(),
+        json!({ "id": "page", "label": "Page", "fields": [
+            { "name": "summary", "label": "Summary", "field_type": "long_text",
+              "required": false, "multiple": false, "vocabulary": null }
+        ], "path_pattern": "/pages/[year]/[title]",
+        "seo": { "description_field": "summary", "in_sitemap": false } }),
+    );
+    site.import(&items).await;
+    let page = site.content.content_type("page").await.unwrap();
+    assert_eq!(page.path_pattern.as_deref(), Some("/pages/[year]/[title]"));
+    assert_eq!(page.seo.description_field.as_deref(), Some("summary"));
+    assert!(!page.seo.in_sitemap);
+    assert_eq!(site.items().await, items);
+
+    let mut wrong = items.clone();
+    wrong.get_mut("content_type.page").unwrap()["path_pattern"] = json!("/[field:missing]");
+    let report = site.check(&wrong).await;
+    assert_eq!(report.problems.len(), 1, "{report}");
+    assert!(
+        report.problems[0].starts_with("content_type.page"),
+        "{report}"
+    );
 }
 
 #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]

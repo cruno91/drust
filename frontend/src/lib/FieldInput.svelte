@@ -94,6 +94,21 @@
             placeholder="Text to show"
             bind:value={item.value.title}
           />
+        {:else if item.type === 'meta'}
+          <div class="field">
+            <label>
+              Page title for search engines
+              <input type="text" maxlength="70" bind:value={item.value.title} />
+            </label>
+            <label>
+              Description for search engines
+              <textarea rows="3" maxlength="200" bind:value={item.value.description}></textarea>
+            </label>
+            <label class="check">
+              <input type="checkbox" bind:checked={item.value.noindex} />
+              Ask search engines to leave this page out
+            </label>
+          </div>
         {:else if item.type === 'bool'}
           <input type="checkbox" aria-label={field.label} bind:checked={item.value} />
         {:else if item.type === 'html'}

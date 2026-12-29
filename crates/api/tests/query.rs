@@ -47,6 +47,7 @@ async fn site(db: PgPool) -> Site {
             field("rating", "decimal", false),
             field("tags", "term", true),
         ],
+        ..Default::default()
     };
     site.content.create_type(&gig).await.unwrap();
     site

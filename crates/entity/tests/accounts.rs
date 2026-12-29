@@ -277,6 +277,7 @@ fn page() -> ContentType {
         label: "Page".into(),
         workflow: None,
         fields: vec![],
+        ..Default::default()
     }
 }
 

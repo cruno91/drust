@@ -27,6 +27,7 @@ impl Site {
             id: "page".into(),
             label: "Page".into(),
             fields: vec![],
+            ..Default::default()
         };
         content.create_type(&page).await.unwrap();
         let mut defined = PermissionRegistry::default();

@@ -154,6 +154,28 @@ curl http://127.0.0.1:3000/api/v1/content/article \
   -d '{"title": "Hello", "fields": {"body": "<p>Hi</p>"}}'
 ```
 
+## Paths, redirects, sitemap and search tags
+
+- **Redirects.** When the path of published content changes, the old path redirects (301) to the content, wherever
+  it is then. Under Redirects (`/admin/config/redirects`, permission "Manage redirects") administrators also add
+  redirects by hand. A redirect cannot loop or lead to another redirect, cannot take the path of a page of the site,
+  a view or content, and only leaves the site when an administrator enters an `https://` address. Redirects are
+  looked up last, after content, views and the pages of modules, and are not part of an export. A redirect to content is only followed by visitors who may view that content; for everyone else the old path is a 404. Editors cannot give content a path that a redirect uses; only people who manage redirects can, and that replaces the redirect and is logged. The API follows the same rules: `/api/v1/route` answers an old path with `{"kind": "redirect", "url", "status"}`, and every content item has a `meta` object (title, description, canonical, image, noindex) with what the page head has.
+- **Path patterns.** A content type can have a pattern such as `/blog/[year]/[title]`. Tokens: `[title]`, `[type]`,
+  `[year]`, `[month]`, `[day]` (from the date the content was made) and `[field:field_id]` (the first value of a
+  text, list, number or date field). Parts are made lower case with hyphens, accents removed (`Ærø café!` becomes
+  `aero-cafe`), and a number is added when the path is taken (`-2`, `-3`). The content form offers "Make the path
+  from the title". On the content type, "Update all paths" queues a job that gives existing content its pattern
+  path in batches; the old paths redirect.
+- **Sitemap.** `/sitemap.xml` lists published content that anonymous visitors may view, with its last change, using
+  `SITE_URL`. Past 50,000 addresses it becomes a list of `/sitemap/1.xml`, `/sitemap/2.xml` and so on. Content
+  types can be left out, and so can single pages ("Ask search engines to leave this page out"). `/robots.txt` names
+  the sitemap. Both are cached and change with the content.
+- **Tags for search engines and sharing.** The server writes the title, description, canonical link, Open Graph and
+  Twitter card tags into the head of every content page, with or without server-side rendering. A content type picks
+  a text field for the description and an image field for the shared image, and can have a field of the type
+  "Search and sharing" for a title, a description and "leave out of search engines" on each page.
+
 Lists take `filter[field][op]=value` (`eq`, `gte`, `lte`, `contains`), `sort=-created,title`, `q=words` (the same
 search as the search page, best matches first), `page[offset]=`, `fields=title,body` and `include=tags,related.author`
 (two levels, at most 50 items, only what the caller may see; the rest stays an ID). Other routes: `/api/v1/route?path=/about`

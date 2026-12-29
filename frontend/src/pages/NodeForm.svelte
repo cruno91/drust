@@ -17,6 +17,9 @@
 
   interface Props {
     action: string;
+    /** How the type makes paths, if it does. */
+    pattern?: string | null;
+    autoAlias?: boolean;
     type: { id?: string; label: string; fields: FormField[] };
     node: {
       id: number | null;
@@ -34,7 +37,8 @@
     content: LinkedContent[];
     errors: Errors;
   }
-  let { action, type, node, states, media, content, errors }: Props = $props();
+  let { action, pattern, autoAlias, type, node, states, media, content, errors }: Props =
+    $props();
 
   const empty = (field: FormField) => (field.multiple ? [] : [emptyValue(field)]);
   // The form keeps what the person typed, so it only reads the props once.
@@ -43,6 +47,7 @@
       title: node.title,
       state: node.state,
       alias: node.alias,
+      auto_alias: autoAlias ?? false,
       revision: node.revision,
       note: '',
       fields: Object.fromEntries(
@@ -113,9 +118,23 @@
       error={errors[`fields.${field.name}`]}
     />
   {/each}
+  {#if pattern}
+    <label class="check">
+      <input type="checkbox" bind:checked={form.auto_alias} />
+      Make the path from the title
+    </label>
+  {/if}
   <Field label="Path (optional)" error={errors.alias}>
-    <input type="text" placeholder="/about" bind:value={form.alias} />
+    <input
+      type="text"
+      placeholder="/about"
+      disabled={form.auto_alias}
+      bind:value={form.alias}
+    />
   </Field>
+  {#if form.auto_alias}
+    <p class="muted">The path is made when you save, from the pattern {pattern}.</p>
+  {/if}
   {#if node.id || states}
     <Field label="Note for the team (optional)">
       <input type="text" placeholder="Please check the dates" bind:value={form.note} />

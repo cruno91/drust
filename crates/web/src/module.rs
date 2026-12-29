@@ -6,13 +6,14 @@ use std::sync::Arc;
 use object_store::ObjectStore;
 use rustpal_entity::Content;
 use rustpal_extend::{Module, Modules, Route, built_in_modules};
-use rustpal_system::{ScheduledTask, StatusCheck};
+use rustpal_system::{JobHandler, ScheduledTask, StatusCheck};
 use sqlx::PgPool;
 
 use crate::{
     Renderer, Result,
     account_tasks::DeleteStale,
     editorial::{CleanUp, RunSchedules},
+    path_job::RegeneratePaths,
     reports::{Rendering, Settings, Uploads},
     search::{self, QueueReindex, SearchIndex},
 };
@@ -51,7 +52,7 @@ pub fn modules_with(
 pub(crate) struct WebModule {
     pub db: PgPool,
     pub files: Arc<dyn ObjectStore>,
-    /// Without it, scheduled changes are not made: set by `App`.
+    /// Without it, scheduled changes and path jobs do not run: set by `App`.
     pub content: Option<Arc<Content>>,
     pub renderer: Option<Renderer>,
     pub settings: Settings,
@@ -77,6 +78,18 @@ impl Module for WebModule {
             }),
             Arc::new(SearchIndex(self.db.clone())),
         ]
+    }
+
+    fn job_handlers(&self) -> Vec<Arc<dyn JobHandler>> {
+        self.content
+            .iter()
+            .map(|content| -> Arc<dyn JobHandler> {
+                Arc::new(RegeneratePaths {
+                    db: self.db.clone(),
+                    content: content.clone(),
+                })
+            })
+            .collect()
     }
 
     fn routes(&self) -> Vec<Route> {

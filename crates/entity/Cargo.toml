@@ -14,7 +14,10 @@ serde.workspace = true
 similar.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
+deunicode.workspace = true
 thiserror.workspace = true
+time.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 async-trait.workspace = true

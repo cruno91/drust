@@ -9,7 +9,7 @@
 
 {#each fields as field}
   <!-- Content that the visitor may not view is left out, label included. -->
-  {#if field.formatter !== 'ContentLinks' || field.nodes.length}
+  {#if field.formatter !== 'Hidden' && (field.formatter !== 'ContentLinks' || field.nodes.length)}
   <section>
     {#if !['Paragraphs', 'Html'].includes(field.formatter)}<h2 class="label">{field.label}</h2>{/if}
     {#if field.terms.length}

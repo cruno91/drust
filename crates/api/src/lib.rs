@@ -44,6 +44,8 @@ pub struct Api {
     views: Views,
     layout: Layout,
     limiter: rate_limit::Limiter,
+    /// The address of the site, for the links in `meta`.
+    site_url: String,
 }
 
 impl Api {
@@ -64,7 +66,15 @@ impl Api {
             views,
             layout,
             limiter: rate_limit::Limiter::default(),
+            site_url: "http://localhost".to_owned(),
         }
+    }
+
+    /// The address that canonical links and images are made from.
+    #[must_use]
+    pub fn with_site_url(mut self, site_url: &str) -> Self {
+        self.site_url = site_url.to_owned();
+        self
     }
 
     /// Requests need a [`ClientAddress`] extension.

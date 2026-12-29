@@ -1,0 +1,89 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT source, target_entity, target_path, status, automatic,\n                path_alias.alias AS \"alias?\"\n            FROM redirect\n            LEFT JOIN path_alias ON path_alias.entity_id = redirect.target_entity\n            ORDER BY created_at DESC, source LIMIT $1 OFFSET $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "source",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "redirect",
+            "name": "source"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "target_entity",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "redirect",
+            "name": "target_entity"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "target_path",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "redirect",
+            "name": "target_path"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "status",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "redirect",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "automatic",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "redirect",
+            "name": "automatic"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "alias?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "path_alias",
+            "name": "alias"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "3661608708ee3ec1f04ad2c79a25908f60b5f36033a5dde31e0c6ca3b2315ce2"
+}

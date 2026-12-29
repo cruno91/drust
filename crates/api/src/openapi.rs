@@ -339,7 +339,7 @@ fn content_schema(content_type: &ContentType) -> Value {
     json!({
         "type": "object",
         "required": [
-            "id", "type", "title", "state", "path", "url", "created_at", "updated_at", "fields"
+            "id", "type", "title", "state", "path", "url", "created_at", "updated_at", "fields", "meta"
         ],
         "properties": {
             "id": { "type": "string", "format": "uuid" },
@@ -354,6 +354,18 @@ fn content_schema(content_type: &ContentType) -> Value {
             "created_at": { "type": "string", "format": "date-time" },
             "updated_at": { "type": "string", "format": "date-time" },
             "fields": { "type": "object", "required": names, "properties": fields },
+            "meta": {
+                "type": "object",
+                "description": "What search engines and sharing sites are told about it, as the server puts in the page head.",
+                "required": ["title", "description", "canonical", "image", "noindex"],
+                "properties": {
+                    "title": { "type": "string" },
+                    "description": { "type": ["string", "null"] },
+                    "canonical": { "type": "string", "description": "An absolute address, from the address of the site." },
+                    "image": { "type": ["string", "null"] },
+                    "noindex": { "type": "boolean" },
+                },
+            },
             "included": included_property(),
             "schedules": {
                 "type": "array",
@@ -522,7 +534,7 @@ fn build(types: &[ContentType], vocabularies: &[Vocabulary], workflows: &[Workfl
     let route = json!({
         "operationId": "get_route",
         "summary": "Find what is at a path",
-        "description": "Content, or a view. Content that is not published, that the caller may \
+        "description": "Content, a view, or a redirect from an old path. Content that is not published, that the caller may \
             not see, and paths where nothing is, all give the same 404.",
         "parameters": [{
             "name": "path",
@@ -596,12 +608,20 @@ fn build(types: &[ContentType], vocabularies: &[Vocabulary], workflows: &[Workfl
         "Route".into(),
         json!({
             "type": "object",
-            "required": ["kind", "id", "url"],
+            "required": ["kind", "url"],
             "properties": {
-                "kind": { "type": "string", "enum": ["content", "view"] },
+                "kind": { "type": "string", "enum": ["content", "view", "redirect"] },
                 "type": { "type": "string", "description": "The content type, for content." },
-                "id": { "type": "string" },
-                "url": { "type": "string" },
+                "id": { "type": "string", "description": "For content and views." },
+                "url": {
+                    "type": "string",
+                    "description": "Where it is. For a redirect, where to go: a path of the site, or an address on another site.",
+                },
+                "status": {
+                    "type": "integer",
+                    "enum": [301, 302, 307, 308],
+                    "description": "For a redirect, how the redirect works.",
+                },
             },
         }),
     );
@@ -771,7 +791,7 @@ fn build(types: &[ContentType], vocabularies: &[Vocabulary], workflows: &[Workfl
                     "name": "fields",
                     "in": "query",
                     "description": "Only these, separated by commas: `title`, `state`, `path`, \
-                        `created_at`, `updated_at` and the names of fields. `id`, `type` and `url` \
+                        `created_at`, `updated_at`, `meta` and the names of fields. `id`, `type` and `url` \
                         are always sent, and the items then have only what was asked for.",
                     "schema": { "type": "string" },
                 },

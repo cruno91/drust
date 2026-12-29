@@ -101,6 +101,14 @@ fn render(value: &FieldValue, reference: &dyn Fn(i64) -> String) -> String {
         FieldValue::Ref(id) => reference(id.0),
         FieldValue::Link(link) if link.title.is_empty() => link.url.clone(),
         FieldValue::Link(link) => format!("{} ({})", link.title, link.url),
+        FieldValue::Meta(meta) => {
+            let hidden = if meta.noindex {
+                "\nLeft out of search engines"
+            } else {
+                ""
+            };
+            format!("{}\n{}{hidden}", meta.title, meta.description)
+        }
     }
 }
 

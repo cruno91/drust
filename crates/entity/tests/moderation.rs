@@ -11,6 +11,7 @@ fn page(moderated: bool) -> ContentType {
         label: "Page".into(),
         workflow: moderated.then(|| "editorial".to_owned()),
         fields: vec![],
+        ..Default::default()
     }
 }
 

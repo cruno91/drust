@@ -20,6 +20,7 @@ fn kind(id: &str, workflow: bool) -> ContentType {
         label: id.into(),
         workflow: workflow.then(|| "editorial".to_owned()),
         fields: vec![],
+        ..Default::default()
     }
 }
 
@@ -371,6 +372,7 @@ fn referring(id: &str, field: FieldDefinition) -> ContentType {
         label: id.into(),
         workflow: None,
         fields: vec![field],
+        ..Default::default()
     }
 }
 

@@ -40,6 +40,7 @@ fn article(moderated: bool) -> ContentType {
             field("tags", "term"),
             field("size", "list"),
         ],
+        ..Default::default()
     }
 }
 

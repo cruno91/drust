@@ -74,6 +74,7 @@ async fn site(db: &PgPool) -> Site {
             field("start", "date_time"),
             field("seats", "integer"),
         ],
+        ..Default::default()
     };
     content.create_type(&kind).await.unwrap();
     Site {

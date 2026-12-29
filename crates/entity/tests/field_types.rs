@@ -50,6 +50,7 @@ fn event() -> ContentType {
             related,
             field("any", "content"),
         ],
+        ..Default::default()
     }
 }
 
@@ -60,6 +61,7 @@ fn page() -> ContentType {
         label: "Page".into(),
         workflow: None,
         fields: vec![],
+        ..Default::default()
     }
 }
 

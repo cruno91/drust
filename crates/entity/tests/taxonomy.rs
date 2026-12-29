@@ -28,6 +28,7 @@ fn article() -> ContentType {
             content_types: vec![],
             image_style: None,
         }],
+        ..Default::default()
     }
 }
 

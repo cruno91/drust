@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO config (name, data)\n        VALUES ($1, jsonb_build_object('pass', 1, 'after', 0))\n        ON CONFLICT (name) DO UPDATE SET data = jsonb_build_object(\n            'pass', (config.data->>'pass')::bigint + 1, 'after', 0)\n        RETURNING (data->>'pass')::bigint AS \"pass!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "pass!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "53d47880f9fadc609eb7aa27859efc05ee13692db38dd1b63702475842d7c6b7"
+}

@@ -69,6 +69,7 @@ fn page() -> ContentType {
             multiple: true,
             ..Default::default()
         }],
+        ..Default::default()
     }
 }
 
@@ -88,6 +89,7 @@ fn note() -> ContentType {
         label: "Note".into(),
         workflow: None,
         fields: vec![],
+        ..Default::default()
     }
 }
 
