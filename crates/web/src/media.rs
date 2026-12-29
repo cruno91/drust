@@ -52,6 +52,12 @@ pub(crate) async fn styled_file(
     Ok(send(file))
 }
 
+/// The focal point is stored as `f32`, which would show as 0.8999999761581421
+/// when it is 0.9.
+fn rounded(coordinate: f32) -> f64 {
+    (f64::from(coordinate) * 10_000.0).round() / 10_000.0
+}
+
 /// What pages need to show the media.
 pub(crate) fn props(media: &Media) -> Value {
     props_in(media, None)
@@ -78,7 +84,7 @@ pub(crate) fn props_in(media: &Media, style: Option<&ImageStyle>) -> Value {
         "width": width,
         "height": height,
         "bytes": media.bytes,
-        "focalPoint": media.focal_point,
+        "focalPoint": [rounded(media.focal_point.0), rounded(media.focal_point.1)],
     })
 }
 
@@ -166,6 +172,13 @@ pub(crate) async fn upload(
             )])));
         }
     };
+    // The database cannot store the NUL character in text.
+    let nul = Error::NulCharacter.to_string();
+    for (field, text) in [("alt", &upload.alt), ("file", &upload.file_name)] {
+        if text.contains('\0') {
+            return Ok(refuse(BTreeMap::from([(field.to_owned(), nul)])));
+        }
+    }
     match app.media.upload(upload, visitor.account.id()).await {
         Ok(id) => Ok(Json(props(&app.media.get(id).await?)).into_response()),
         Err(MediaError::Entity(EntityError::Invalid(errors))) => Ok(refuse(errors)),
@@ -248,7 +261,7 @@ pub(crate) async fn delete(
     State(app): State<App>,
     Extension(visitor): Extension<Visitor>,
     Path(id): Path<i64>,
-) -> Result<Redirect> {
+) -> Result<Response> {
     let media = app.media.get(EntityId(id)).await?;
     if !media
         .delete_access(&visitor.account, &visitor.permissions)
@@ -256,8 +269,64 @@ pub(crate) async fn delete(
     {
         return Err(Error::Denied);
     }
-    app.media.delete(&media).await?;
-    Ok(Redirect::to("/admin/media"))
+    // Deleting a file that pages show would take it out of them without anyone
+    // noticing, so it is refused until it is not used.
+    let refuse = async |message: String| -> Result<Response> {
+        let props = item_props(&app, &visitor, &media).await?;
+        let errors = BTreeMap::from([("form".to_owned(), message)]);
+        Ok(visitor.invalid("AdminMediaItem", props, &errors))
+    };
+    if let Some(message) = in_use(&app, &visitor, &media).await? {
+        return refuse(message).await;
+    }
+    // Checked again where nobody can start using the file in the meantime.
+    if !app.media.delete(&media).await? {
+        let message = "This file is used by content. Remove it from there first.";
+        return refuse(message.to_owned()).await;
+    }
+    Ok(Redirect::to("/admin/media").into_response())
+}
+
+/// Says what uses the file, if anything does.
+async fn in_use(app: &App, visitor: &Visitor, media: &Media) -> Result<Option<String>> {
+    let used_by = app.media.used_by(media).await?;
+    let in_blocks = app.layout.uses_image(media.id).await?;
+    let mut nodes = app.content.load_many(&used_by).await?;
+    nodes.retain(|node| {
+        node.access(Operation::View, &visitor.account, &visitor.permissions)
+            .is_allowed()
+    });
+    let mut names: Vec<String> = nodes
+        .iter()
+        .take(3)
+        .map(|node| format!("\u{201c}{}\u{201d}", node.title))
+        .collect();
+    if in_blocks {
+        names.push("a block".to_owned());
+    }
+    let others = (used_by.len() + usize::from(in_blocks)).saturating_sub(names.len());
+    if others > 0 && names.is_empty() {
+        // Only content that the visitor cannot see uses the file.
+        let message = if others == 1 {
+            "This file is used by content that you cannot see. Ask someone who can to remove it from there first."
+        } else {
+            "This file is used by several pieces of content that you cannot see. Ask someone who can to remove it from there first."
+        };
+        return Ok(Some(message.to_owned()));
+    }
+    if others > 0 {
+        names.push(format!("{others} more"));
+    }
+    Ok(match names.as_slice() {
+        [] => None,
+        [only] => Some(format!(
+            "This file is used by {only}. Remove it from there first."
+        )),
+        [first @ .., last] => Some(format!(
+            "This file is used by {} and {last}. Remove it from there first.",
+            first.join(", ")
+        )),
+    })
 }
 
 #[derive(Deserialize)]

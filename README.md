@@ -17,7 +17,8 @@ cargo run                  # http://127.0.0.1:3000
 To send search engines and slow connections finished HTML, also run `docker compose up -d ssr` and
 set `SSR_URL` in `.env`. Restart `ssr` after rebuilding the frontend.
 
-Uploads are kept in the `media` folder. Back it up together with the database.
+Uploads are kept in the `media` folder. Back it up together with the database. To keep them in S3
+instead, see "File storage" below.
 
 ## Email and accounts
 
@@ -52,15 +53,51 @@ docker rm -f rustpal-mailpit
 
 Without the two variables, the test uses ports 51025 and 58025. It is skipped by `scripts/check.sh`.
 It sends one message through `smtp://` (no encryption, no password) and reads it back from
-Mailpit's web interface. It does not cover `smtps://` or `?tls=required`.
+Mailpit's web interface.
+
+`crates/mail/tests/tls.rs` covers `smtps://` and `?tls=required`. Mailpit needs a certificate, which
+the real transport must not trust, so the test checks that `Mailer` refuses it and that a message
+does arrive when the test authority is trusted for one connection. Make a test authority and a
+certificate for `localhost`, then run Mailpit twice, once for each kind of encryption:
+
+```sh
+mkdir tls && cd tls
+openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.pem -days 30 -subj "/CN=Test CA" \
+  -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign"
+openssl req -newkey rsa:2048 -nodes -keyout key.pem -out leaf.csr -subj "/CN=localhost"
+printf 'subjectAltName=DNS:localhost,IP:127.0.0.1\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n' > ext.cnf
+openssl x509 -req -in leaf.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out cert.pem -days 30 -extfile ext.cnf
+cd ..
+# STARTTLS required (use MP_SMTP_REQUIRE_TLS=true instead for TLS on the whole connection)
+docker run -d --name rustpal-mailpit-tls -p 127.0.0.1:51027:1025 -p 127.0.0.1:58027:8025 \
+  -v "$PWD/tls:/tls:ro" -e MP_SMTP_TLS_CERT=/tls/cert.pem -e MP_SMTP_TLS_KEY=/tls/key.pem \
+  -e MP_SMTP_REQUIRE_STARTTLS=true axllent/mailpit
+MAILPIT_CA_FILE=$PWD/tls/ca.pem cargo test -p rustpal-mail --test tls -- --ignored starttls
+docker rm -f rustpal-mailpit-tls   # then start it again with MP_SMTP_REQUIRE_TLS=true and run `smtps`
+```
+
+`MAILPIT_TLS_PORT` and `MAILPIT_API_URL` change the ports (51027 and 58027 by default).
 
 Under People, then Account settings, choose whether visitors can register (and whether an
 administrator approves them first) and which profile fields people can fill in.
 
+A profile field that has been saved keeps its ID and type, because people's answers depend on them.
+Removing one deletes everybody's answers to it, which the form asks you to confirm, and an import
+says how many answers it would delete.
+The people list can be searched and is paged. Click a name to see the person's profile fields, read
+only, if your role has "See the profile fields of people on their page" as well as "Manage users",
+or to delete the account. You choose each
+time whether the content they own is kept without an owner or deleted with the account; media they
+uploaded always stays. Sessions, tokens, pending links and waiting emails of the account are deleted,
+and the audit log keeps the event with the account's number. The last administrator cannot be
+deleted. Give a role "Close your own account" to let its people close their own accounts with their
+password; their content stays. No role has it by default.
+
 ## Use the API
 
 `/api/v1/openapi.json` describes the API for your content types. Published content can be read
-without a token. For the rest, create a token on your account page.
+without a token. For the rest, create a token on your account page. Lists take a `limit` from 1 to
+100; a larger one is refused with 400.
 
 ```sh
 curl http://127.0.0.1:3000/api/v1/content/article
@@ -68,6 +105,22 @@ curl http://127.0.0.1:3000/api/v1/content/article \
   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"title": "Hello", "fields": {"body": "<p>Hi</p>"}}'
 ```
+
+## Search
+
+Published content can be searched at `/search` (needs the permission to view content). The index holds the live version of
+published content only: title (most weight), text fields and list labels, and term names. Drafts, unpublished content and a
+draft waiting beside a live page are never in it, so everyone, administrators included, sees the same results and counts. It is
+kept up to date when content is saved, and rebuilt by the background job `search.reindex` (queued by the migration, by an
+import, and when a term, content type or the search language changes). Words are matched as the site's **Language of search**
+says (Settings): `simple` matches exact words, `english` also finds "running" for "run". The status page shows how much of the
+published content can be found.
+
+Views can have filters that visitors choose (words, a term, a field value, a range of dates or numbers). The values are in the
+address, such as `/news?q=tide&day_from=2026-01-01`. A bad value is ignored. Pages that depend on typed words are not cached. A view can sort by
+**best match**, if it has a filter on words, or one that visitors fill in. Words that say nothing to search for (only signs, or only very common words) filter nothing.
+
+`/search` is the path of a page of the site. Content or a view that already has this path is hidden by it after an upgrade (the server logs a warning at start), and new content and views cannot use it.
 
 ## Move a site's setup
 
@@ -86,8 +139,97 @@ Files made by older versions of Rustpal are still accepted. Exports now include 
 format they are in. A file without it is from before image styles, account settings and themes were exported, so
 the site's image styles, account settings and themes that the file does not have are kept, and `--dry-run` says so.
 Permissions to publish and archive in such a file are changed into the editorial workflow's transitions, as the
-update that added workflows did. A file that has `export.json` is exact: with no image styles it deletes them all,
-and with no account settings they go back to the defaults. `--dry-run` warns about image styles being deleted.
+update that added workflows did. A file that has `export.json` is exact for image styles and account settings: with no image styles it
+deletes them all, and with no account settings they go back to the defaults. `--dry-run` warns about image
+styles being deleted. Workflows are the exception, whatever the format: a file with no workflow at all keeps
+the site's own workflows, and a file with at least one workflow makes the site's workflows the same as the
+file's (and refuses to delete one that content types still use).
+
+## File storage
+
+By default uploads go to the folder in `MEDIA_DIR` (`media`), which only works for a single server. To share
+them between servers, or to keep them off the server's disk, set `STORAGE_URL` to a bucket in S3 or in anything
+that speaks S3, such as Cloudflare R2 or MinIO:
+
+```sh
+STORAGE_URL=s3://my-bucket/rustpal   # the folder after the bucket is optional
+AWS_ACCESS_KEY_ID=...
+AWS_SECRET_ACCESS_KEY=...
+AWS_REGION=eu-west-1                 # R2 wants "auto"
+AWS_ENDPOINT=https://<account>.r2.cloudflarestorage.com   # leave out for Amazon S3
+# AWS_ALLOW_HTTP=true                # only for a MinIO on your own network without TLS
+```
+
+The usual `AWS_*` variables of the AWS tools are read (and on Amazon, an instance role works too). The bucket must
+already exist. At start-up the program writes and removes a small file there, and stops with the reason (the bucket,
+the endpoint and the answer, never the keys) if it cannot. The status page repeats the check and the log says why it failed. Files that
+are already in `media` are not moved: copy them into the bucket with the tool of your choice (the file names are
+the same) before switching. Without `STORAGE_URL`, nothing changes.
+
+The test of this runs against a MinIO server that the script starts and removes again, on port 59000
+(`MINIO_PORT` changes it): `scripts/test-s3.sh`. It is skipped by `scripts/check.sh`, because it needs Docker to
+pull an image. (MinIO no longer publishes images of its own, so the script uses Chainguard's build.)
+
+## Running in production
+
+The `Dockerfile` builds the program (with the browser files in it) and, as a second target, the page renderer.
+`deploy/compose.yaml` runs a whole site on one server: Postgres, Rustpal, the renderer, and
+[Caddy](https://caddyserver.com), which gets a TLS certificate from Let's Encrypt and takes the traffic.
+It is separate from `compose.yaml`, which is for developing.
+
+```sh
+cp deploy/.env.example deploy/.env    # then edit it: domain, passwords, SECRET_KEY, email
+alias site='docker compose -f deploy/compose.yaml --env-file deploy/.env'
+site up -d --build
+site run --rm rustpal setup admin     # asks for a password
+```
+
+Point the domain's DNS at the server first, and keep ports 80 and 443 open. A setting that `deploy/.env` leaves
+empty counts as not set. The program has no health check (the image has no shell), so for the seconds that
+migrations take, Caddy answers 502; this stops by itself. The image is about 95 MB, runs as
+a user that is not root (uid 65532) and has no shell. Only Caddy publishes ports; Postgres and the renderer are
+not reachable from outside.
+
+What each setting does:
+
+| Setting | In production |
+|---|---|
+| `SITE_URL` | The compose file builds it from `SITE_DOMAIN` (`https://example.com`). Links in email and redirects start with it, so it must be the address people really use. |
+| `BEHIND_PROXY` | Set it (the compose file does) only when every request comes through a proxy that sets `X-Forwarded-For`, as Caddy does. It makes login limits count the visitor's address, not the proxy's. If the program is reachable directly as well, anyone can fake their address: do not set it then. |
+| `SECRET_KEY` | A long random value (`openssl rand -hex 32`) that never changes. It is for what the site must be able to read back, such as the secrets of webhooks, which the headless API work adds; until then it is not used, but set it now and keep it with your backups. Losing it makes what it encrypted unreadable. |
+| Secure cookies | On by default: the session cookie is marked `Secure`, so it only works over HTTPS. Never set `INSECURE_COOKIES` in production. |
+| `SMTP_URL`, `MAIL_FROM` | Your mail server; see "Email and accounts". Without them email is only written to the log, and nobody can reset a password. |
+| Storage | The `media` volume, or S3 with `STORAGE_URL`; see "File storage". |
+
+**Backups.** Everything is in the database and the uploads. Make a copy of the database every night, and keep
+`SECRET_KEY` and `deploy/.env` somewhere safe as well:
+
+```sh
+site exec -T db pg_dump -U rustpal -Fc rustpal > rustpal-$(date +%F).dump
+```
+
+To restore into an empty database: `site exec -T db pg_restore -U rustpal -d rustpal --clean --if-exists < rustpal-2026-12-28.dump`.
+Uploads in the `media` volume are copied with
+`docker run --rm -v deploy_media:/media -v "$PWD:/backup" alpine tar czf /backup/media.tgz -C /media .`
+(the volume's name starts with the folder that holds the compose file); in S3, use the bucket's own versioning
+or copies. Try a restore on another machine now and then, because a backup that was never restored is a guess.
+
+**Pinned images.** Every base image in the `Dockerfile` and `deploy/compose.yaml` is named by its digest, so a
+rebuild of the same commit gives the same image. To update one, pull the tag and read its digest
+(`docker buildx imagetools inspect node:24-slim`), then replace the part after `@` in every place the image appears,
+build, and run the checks. The GitHub actions are pinned to commits in the same way, with the version in a comment.
+
+**Upgrading.** Pull the new code, then `site up -d --build`. The program brings the database up to date every time
+it starts (migrations run in one go before it listens), so take a backup first: migrations are not undone by
+going back to older code. Rebuild the renderer together with the program, because they share the pages. The log page and the status page show whether the start went well.
+
+## Checks on every push
+
+`.github/workflows/check.yml` runs `scripts/check.sh` against a Postgres service and then the browser test
+(`scripts/e2e.sh`), on every pull request and every push to `main`, and fails if the commit left `.sqlx` (new files too) or formatting out of
+date. To switch it on, put the repository on GitHub (nothing else is needed: the workflow uses no secrets). The
+first run takes a while, because the build is not cached yet. Screenshots of a failed browser test are kept as
+an artifact of the run.
 
 ## Work on it
 
@@ -209,7 +351,9 @@ async fn show(request: Request) -> Result<Reply, RouteError> {
   with "This path is used by the site itself.", in the forms, the API and on import. When a module is added whose
   path an existing alias or view already has, the server logs a warning for each one that it now hides.
 - **Frontend:** the component named in the reply is a Svelte file in `frontend/src/pages`, as for any page. A module
-  crate cannot bring its own frontend files, and a name with no file shows a blank page.
+  crate cannot bring its own frontend files, and a name with no file shows a page that says which file is missing
+  (in the browser's console). Only a development build shows visitors which file; on a live site they read
+  "This page could not be shown."
 - Only `GET` and `POST`, JSON bodies (a body with another `Content-Type` gets status 415) and no file uploads
   are supported. For those, add a route to `lib.rs` as before.
   `GET /admin/reports/logs` is an example: it is served by the `system` module in `crates/extend/src/built_in.rs`.

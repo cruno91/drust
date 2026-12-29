@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"total!\" FROM search_index AS si\n            JOIN entity ON entity.id = si.entity_id AND entity.current_revision = si.revision_id\n            JOIN revision_translation AS live\n                ON live.revision_id = si.revision_id AND live.langcode = si.langcode\n            WHERE entity.entity_type = 'node' AND live.published AND si.langcode = $1\n                AND si.document @@ websearch_to_tsquery($2::text::regconfig, $3)\n                AND (cardinality($4::text[]) = 0 OR si.bundle = ANY($4))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "total!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "6f9b9b437d8023d96d5e61d71e7b9d48ea150e56aefca682defc1262d9a87bc3"
+}

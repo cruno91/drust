@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM jobs WHERE kind = 'send_email'\n            AND lower(payload->>'to') = ANY(SELECT lower(address) FROM unnest($1::text[]) AS address)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9828886a78cc1cddf5e258ef33acd31ef7b2fa7ce9ed72b4de7152e3a022cce0"
+}
