@@ -261,6 +261,11 @@ async fn serve(db: sqlx::PgPool) -> anyhow::Result<()> {
     for handler in modules.job_handlers() {
         system.register_job(handler)?;
     }
+    // Needs the field types of every module, so it is not one of theirs.
+    let content = Arc::new(modules.content(db.clone())?);
+    for handler in rustpal_web::reindex_jobs(content, db.clone()) {
+        system.register_job(handler)?;
+    }
     let work = tokio::spawn(system.run(work_stopped));
     let result = axum::serve(listener, router)
         .with_graceful_shutdown(async { drop(tokio::signal::ctrl_c().await) })

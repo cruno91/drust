@@ -5,7 +5,7 @@ use rustpal_cache::invalidate;
 use rustpal_entity::{Content, Error, Result, config};
 use sqlx::PgPool;
 
-use crate::{Known, View};
+use crate::{ExposedKind, Known, View};
 
 pub const ADMINISTER_VIEWS: PermissionId = PermissionId::new("administer views");
 
@@ -52,7 +52,11 @@ impl Views {
     }
 
     /// Loads what the view can use, and passes it to `check`.
-    async fn with_known<T>(&self, view: &View, check: impl FnOnce(&Known<'_>) -> T) -> Result<T> {
+    pub(crate) async fn with_known<T>(
+        &self,
+        view: &View,
+        check: impl FnOnce(&Known<'_>) -> T,
+    ) -> Result<T> {
         let terms: Vec<_> = view.terms().map(|term| term.0).collect();
         let terms = self.content.terms_by_id(&terms).await?;
         Ok(check(&Known {
@@ -85,6 +89,14 @@ impl Views {
         let mut errors = self
             .with_known(view, |known| view.errors(known, permissions))
             .await?;
+        let vocabularies = self.content.vocabularies().await?;
+        for (index, exposed) in view.exposed.iter().enumerate() {
+            if let ExposedKind::Term { vocabulary } = &exposed.kind
+                && !vocabularies.iter().any(|known| known.id == *vocabulary)
+            {
+                errors.insert(format!("exposed.{index}"), "Choose a vocabulary.".into());
+            }
+        }
         if original.is_some_and(|original| original.id != view.id) {
             errors.insert("id".into(), "The ID cannot be changed.".into());
         }

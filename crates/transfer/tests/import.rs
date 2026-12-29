@@ -131,6 +131,7 @@ fn view(term: Value) -> Value {
         "content_type": "page",
         "display": { "type": "teasers" },
         "group_by": null,
+        "exposed": [],
         "filters": [{ "test": "tagged", "term": term }],
         "sort": { "by": "created", "descending": true },
         "page_size": 10,
@@ -1162,4 +1163,29 @@ async fn importing_without_a_profile_field_says_how_many_answers_go_and_deletes_
     assert!(site.content.profile_answers().await.unwrap().is_empty());
     let (_, fields) = rustpal_auth::User::profile(&db, ann).await.unwrap();
     assert_eq!(fields, json!({}));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn the_search_language_and_exposed_filters_move_between_sites(db: PgPool) {
+    let site = Site::new(db).await;
+    let mut items = site.items().await;
+    assert_eq!(items["site"]["search_language"], "simple");
+    items.get_mut("site").unwrap()["search_language"] = json!("german");
+    site.import(&items).await;
+    assert_eq!(site.items().await["site"]["search_language"], "german");
+
+    // A file from before search leaves the language alone.
+    let mut old = site.items().await;
+    old.get_mut("site")
+        .unwrap()
+        .as_object_mut()
+        .unwrap()
+        .remove("search_language");
+    assert!(!site.check(&old).await.has_changes());
+    site.import(&old).await;
+    assert_eq!(site.items().await["site"]["search_language"], "german");
+
+    // A language that does not exist is refused.
+    items.get_mut("site").unwrap()["search_language"] = json!("klingon");
+    assert!(!site.check(&items).await.problems.is_empty());
 }

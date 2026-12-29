@@ -94,6 +94,7 @@ fn view(filters: Vec<Filter>) -> View {
         page_size: 10,
         display: Default::default(),
         group_by: None,
+        exposed: vec![],
     }
 }
 
