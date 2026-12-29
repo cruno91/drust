@@ -30,6 +30,30 @@ Set these in `.env`:
 | `SMTP_URL` | The mail server, such as `smtps://user:password@mail.example.com:465`, or `smtp://user:password@mail.example.com:587?tls=required`. A password is refused unless the connection is encrypted (or the host is `localhost`). Without it, email is written to the log instead of being sent. |
 | `MAIL_FROM` | The address that email comes from. |
 
+Email is sent by background jobs, so a message that the mail server refuses is tried again up to
+five times, with longer waits between tries. A message that never gets through shows up as a failed
+job on the status page, where an administrator can see the recipient, the subject and the error.
+Messages hold one-time links, so the text of a message waits in the job only until it is sent:
+the job is deleted as soon as the mail server accepts the message, and after the last failed try
+the text is removed, so a failed job keeps only the recipient, the subject and the error. To send
+a failed message again, repeat the action that caused it (for example, ask for a new reset link).
+Without `SMTP_URL`, messages are written to the log in full, with their links, which is only meant
+for development.
+
+To check that your settings work with a real mail server, run the test that sends through
+[Mailpit](https://mailpit.axllent.org), a mail server for development:
+
+```sh
+docker run -d --name rustpal-mailpit -p 127.0.0.1:1025:1025 -p 127.0.0.1:8025:8025 axllent/mailpit
+MAILPIT_SMTP_URL=smtp://127.0.0.1:1025 MAILPIT_API_URL=http://127.0.0.1:8025 \
+  cargo test -p rustpal-mail --test smtp -- --ignored
+docker rm -f rustpal-mailpit
+```
+
+Without the two variables, the test uses ports 51025 and 58025. It is skipped by `scripts/check.sh`.
+It sends one message through `smtp://` (no encryption, no password) and reads it back from
+Mailpit's web interface. It does not cover `smtps://` or `?tls=required`.
+
 Under People, then Account settings, choose whether visitors can register (and whether an
 administrator approves them first) and which profile fields people can fill in.
 

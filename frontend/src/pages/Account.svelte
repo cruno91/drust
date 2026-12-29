@@ -6,7 +6,7 @@
   import FieldInput from '../lib/FieldInput.svelte';
   import { emptyValue } from '../lib/fields';
   import Title from '../lib/Title.svelte';
-  import type { Errors, FieldValue, FormField } from '../lib/types';
+  import type { Errors, FieldValue, FormField, LinkedContent } from '../lib/types';
 
   interface Token {
     id: number;
@@ -19,7 +19,12 @@
     tokens: Token[];
     days: number[];
     email: string | null;
-    profile: { fields: FormField[]; values: Record<string, FieldValue[]> };
+    profile: {
+      fields: FormField[];
+      values: Record<string, FieldValue[]>;
+      /** Titles of the content that the profile refers to, if you may view it. */
+      content: LinkedContent[];
+    };
     errors: Errors;
     emailNotice?: string;
   }
@@ -102,6 +107,7 @@
     <FieldInput
       {field}
       media={[]}
+      content={profile.content}
       bind:values={details.fields[field.name]}
       error={saved[`fields.${field.name}`]}
     />

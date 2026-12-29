@@ -33,6 +33,14 @@ pub enum JobError {
 #[async_trait]
 pub trait JobHandler: Plugin {
     async fn run(&self, payload: serde_json::Value) -> Result<(), JobError>;
+
+    /// What a job that failed for the last time keeps as its data. Return
+    /// `None` to keep it all. A handler whose data holds a secret removes it
+    /// here, because failed jobs stay in the database and are shown to
+    /// administrators.
+    fn redact(&self, _payload: &serde_json::Value) -> Option<serde_json::Value> {
+        None
+    }
 }
 
 /// A job that is waiting, running or failed, for the status page.
@@ -104,7 +112,13 @@ async fn claim(db: &PgPool) -> Result<Option<Claimed>> {
 
 /// Records how a try went. Does nothing if the job was claimed again since,
 /// which can happen if this try ran longer than the lock lasts.
-async fn finish(db: &PgPool, id: i64, attempts: i32, result: Result<(), JobError>) -> Result<()> {
+async fn finish(
+    db: &PgPool,
+    id: i64,
+    attempts: i32,
+    result: Result<(), JobError>,
+    redacted: Option<serde_json::Value>,
+) -> Result<()> {
     match result {
         Ok(()) => {
             sqlx::query!(
@@ -120,12 +134,15 @@ async fn finish(db: &PgPool, id: i64, attempts: i32, result: Result<(), JobError
             // `attempts` already counts this try, so the wait grows 60, 120, ...
             sqlx::query!(
                 "UPDATE jobs SET last_error = $2, locked_until = NULL,
-                    run_at = now() + $3 * interval '1 second' * power(2, attempts)
+                    run_at = now() + $3 * interval '1 second' * power(2, attempts),
+                    payload = CASE WHEN attempts >= max_attempts
+                        THEN COALESCE($5, payload) ELSE payload END
                 WHERE id = $1 AND attempts = $4",
                 id,
                 describe(&error),
                 f64::from(BACKOFF_SECONDS),
-                attempts
+                attempts,
+                redacted
             )
             .execute(db)
             .await?;
@@ -143,13 +160,16 @@ pub async fn run_due(
     limit: Duration,
     shutdown: &watch::Receiver<bool>,
 ) -> Result<usize> {
+    redact_abandoned(db, handlers).await?;
     let mut ran = 0;
     while !*shutdown.borrow() {
         let Some(job) = claim(db).await? else { break };
         ran += 1;
+        let mut redacted = None;
         let result = match handlers.get(&job.kind) {
             None => Err(JobError::UnknownKind(job.kind)),
             Some(handler) => {
+                redacted = handler.redact(&job.payload);
                 let handler: Arc<dyn JobHandler> = handler.clone();
                 // A separate task, so that a panic fails the job and nothing else.
                 let task = tokio::spawn(async move { handler.run(job.payload).await });
@@ -165,9 +185,36 @@ pub async fn run_due(
                 }
             }
         };
-        finish(db, job.id, job.attempts, result).await?;
+        finish(db, job.id, job.attempts, result, redacted).await?;
     }
     Ok(ran)
+}
+
+/// A server that stops during a job's last try never records its failure, so
+/// the job would keep its data for good. Such jobs are failed here, with the
+/// data their handler keeps for failures.
+async fn redact_abandoned(db: &PgPool, handlers: &PluginRegistry<dyn JobHandler>) -> Result<()> {
+    let abandoned = sqlx::query!(
+        "SELECT id, kind, payload FROM jobs
+        WHERE attempts >= max_attempts AND locked_until < now() LIMIT 100"
+    )
+    .fetch_all(db)
+    .await?;
+    for job in abandoned {
+        let redacted = handlers
+            .get(&job.kind)
+            .and_then(|handler| handler.redact(&job.payload));
+        sqlx::query!(
+            "UPDATE jobs SET locked_until = NULL, payload = COALESCE($2, payload),
+                last_error = 'the server stopped during the last try'
+            WHERE id = $1 AND attempts >= max_attempts AND locked_until < now()",
+            job.id,
+            redacted
+        )
+        .execute(db)
+        .await?;
+    }
+    Ok(())
 }
 
 pub async fn counts(db: &PgPool) -> Result<JobCounts> {

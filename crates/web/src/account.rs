@@ -9,16 +9,22 @@ use axum::{
 use rustpal_auth::{
     ApiToken, EmailChange as AuthEmailChange, Error as AuthError, TOKEN_DAYS, User, UserId,
 };
-use rustpal_entity::Fields;
+use rustpal_entity::{Fields, referenced_ids};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
     App, Error, Result,
     accounts::{clean_profile, profile_errors},
+    node::can_view,
     session::{client_address, session_token},
     visitor::Visitor,
 };
+
+/// The profile as it is stored. Values that cannot be read count as missing.
+fn stored_fields(stored: &Value) -> Fields {
+    serde_json::from_value(stored.clone()).unwrap_or_default()
+}
 
 fn user_id(visitor: &Visitor) -> Result<UserId> {
     visitor.account.id().ok_or(Error::Denied)
@@ -41,6 +47,20 @@ async fn props(app: &App, visitor: &Visitor) -> Result<Value> {
         .collect();
     let (email, fields) = User::profile(&app.db, id).await?;
     let settings = app.content.account_settings().await?;
+    // The titles of the content that the profile refers to, for those who may
+    // view it. Others only get the ID, which they already have.
+    let wanted: Vec<_> = referenced_ids(&stored_fields(&fields))
+        .iter()
+        .map(|id| id.0)
+        .collect();
+    let linked: Vec<_> = app
+        .content
+        .load_many(&wanted)
+        .await?
+        .iter()
+        .filter(|other| can_view(visitor, other))
+        .map(|other| json!({ "id": other.id, "title": other.title }))
+        .collect();
     let form_fields: Vec<_> = settings
         .fields
         .iter()
@@ -53,6 +73,8 @@ async fn props(app: &App, visitor: &Visitor) -> Result<Value> {
                 "multiple": field.multiple,
                 "widget": field_type.widget(),
                 "options": [],
+                "choices": field.options,
+                "contentTypes": field.content_types,
             }))
         })
         .collect();
@@ -60,7 +82,7 @@ async fn props(app: &App, visitor: &Visitor) -> Result<Value> {
         "tokens": tokens,
         "days": TOKEN_DAYS,
         "email": email,
-        "profile": { "fields": form_fields, "values": fields },
+        "profile": { "fields": form_fields, "values": fields, "content": linked },
     }))
 }
 
@@ -129,7 +151,8 @@ pub(crate) async fn change_profile(
     let id = user_id(&visitor)?;
     let settings = app.content.account_settings().await?;
     let fields = clean_profile(&settings, form.fields);
-    let errors = profile_errors(&app, &settings, &fields);
+    let (_, saved) = User::profile(&app.db, id).await?;
+    let errors = profile_errors(&app, &visitor, &settings, &fields, &stored_fields(&saved)).await?;
     if errors.is_empty() {
         User::set_fields(&app.db, id, &json!(fields)).await?;
         return Ok(Redirect::to("/user/account").into_response());

@@ -378,7 +378,7 @@ async fn apply(
         add_errors("site".into(), site.errors(&known));
     }
     if let Some(accounts) = &accounts {
-        add_errors("accounts".into(), accounts.errors(content));
+        add_errors("accounts".into(), accounts.errors(content, &types));
     }
     let roles = read_roles(&items, &permissions, problems)?;
     if !report.problems.is_empty() {

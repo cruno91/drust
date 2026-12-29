@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE jobs SET locked_until = NULL, payload = COALESCE($2, payload),\n                last_error = 'the server stopped during the last try'\n            WHERE id = $1 AND attempts >= max_attempts AND locked_until < now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6ed2e57cc489dbfca37c46504cee3698a4124750cde0c05d109159c3f951ccbc"
+}

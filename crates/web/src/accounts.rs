@@ -10,6 +10,7 @@ use axum::{
 };
 use rustpal_auth::{AccountLink, Error as AuthError, NewUser, Purpose, User, Verified};
 use rustpal_entity::{AccountSettings, Fields, Registration};
+use rustpal_extend::mail::send_later;
 use rustpal_mail::Message;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -35,13 +36,27 @@ impl App {
         format!("{}{path}", self.site_url.trim_end_matches('/'))
     }
 
-    /// Sends an email in the background. The request never waits for the mail
-    /// server, so how long it takes does not show whether an email was sent.
+    /// Queues an email as a job, after the reply was sent. The request never
+    /// waits for the database or the mail server, so how long it takes does not
+    /// show whether an email was sent. The link tokens are created before this,
+    /// in `rustpal_auth`'s own transactions, so the job cannot share them;
+    /// an unsent email then leaves a token that expires unused.
     pub(crate) fn send_mail(&self, to: &str, subject: &str, text: String) {
-        self.mailer.send_in_background(Message {
+        let db = self.db.clone();
+        let message = Message {
             to: to.to_owned(),
             subject: subject.to_owned(),
             text,
+        };
+        tokio::spawn(async move {
+            let queued = async {
+                let mut connection = db.acquire().await?;
+                send_later(&mut connection, message).await?;
+                Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+            };
+            if let Err(error) = queued.await {
+                tracing::error!(?error, "could not queue an email");
+            }
         });
     }
 
@@ -436,12 +451,21 @@ pub(crate) fn clean_profile(settings: &AccountSettings, mut fields: Fields) -> F
 }
 
 /// Errors in the profile fields, by `fields.<name>`.
-pub(crate) fn profile_errors(
+pub(crate) async fn profile_errors(
     app: &App,
+    visitor: &Visitor,
     settings: &AccountSettings,
     fields: &Fields,
-) -> BTreeMap<String, String> {
-    settings
-        .profile_type()
-        .check_fields(fields, &app.content.field_types, None)
+    saved: &Fields,
+) -> Result<BTreeMap<String, String>> {
+    Ok(app
+        .content
+        .profile_errors(
+            settings,
+            fields,
+            saved,
+            &visitor.account,
+            &visitor.permissions,
+        )
+        .await?)
 }
