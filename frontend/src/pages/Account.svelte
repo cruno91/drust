@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { router, useForm } from '@inertiajs/svelte';
+  import { Link, router, useForm } from '@inertiajs/svelte';
   import { untrack } from 'svelte';
   import { formatDate } from '../lib/date';
   import Field from '../lib/Field.svelte';
@@ -133,6 +133,9 @@
   </Field>
   <button disabled={emailChange.processing}>Change email address</button>
 </form>
+
+<h2>Two-factor login</h2>
+<p><Link href="/user/account/two-factor">Set up or change two-factor login</Link></p>
 
 <h2>Change your password</h2>
 <form onsubmit={changePassword}>

@@ -32,6 +32,7 @@ pub fn modules_with(
         settings: Settings {
             secure_cookies: true,
             behind_proxy: false,
+            secret_key: false,
         },
     });
     // Through `new`, so that a module of the site cannot take the place of

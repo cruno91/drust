@@ -117,7 +117,9 @@ impl User {
         )
         .fetch_optional(db)
         .await?;
-        Ok(sealed.map(|sealed| key.open(PURPOSE, &sealed)).transpose()?)
+        Ok(sealed
+            .map(|sealed| key.open(PURPOSE, &sealed))
+            .transpose()?)
     }
 
     /// Finishes setting up, if `code` is right for the pending secret. Returns

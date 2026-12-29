@@ -219,7 +219,10 @@ fn now_code(secret: &[u8], offset: i64) -> String {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_secs();
-    totp::code(secret, totp::step_at(now).checked_add_signed(offset).unwrap())
+    totp::code(
+        secret,
+        totp::step_at(now).checked_add_signed(offset).unwrap(),
+    )
 }
 
 /// Sets up an app for a new person and returns the secret and recovery codes.

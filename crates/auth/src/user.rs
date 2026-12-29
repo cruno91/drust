@@ -44,6 +44,8 @@ pub struct UserSummary {
     /// Registered themselves and has not confirmed their email address.
     pub unverified: bool,
     pub roles: Vec<RoleId>,
+    /// Logging in needs a code from an authenticator app.
+    pub two_factor: bool,
 }
 
 /// The outcome of asking to change an email address.
@@ -231,12 +233,25 @@ impl User {
         }
     }
 
+    /// The ID of the person with this name or email address.
+    pub async fn find_id(db: &PgPool, name: &str) -> Result<Option<UserId>> {
+        Ok(sqlx::query_scalar!(
+            "SELECT id FROM users WHERE lower(name) = lower($1) OR lower(email) = lower($1)
+            ORDER BY lower(name) = lower($1) DESC LIMIT 1",
+            name.trim()
+        )
+        .fetch_optional(db)
+        .await?
+        .map(UserId))
+    }
+
     /// All users by name.
     pub async fn list(db: &PgPool) -> Result<Vec<UserSummary>> {
         let rows = sqlx::query!(
             r#"SELECT id, name, email, active, coalesce(signup = 'pending', false) AS "awaiting_approval!",
                 coalesce(signup = 'unverified', false) AS "unverified!",
-                ARRAY(SELECT role_id FROM user_roles WHERE user_id = users.id) AS "roles!"
+                ARRAY(SELECT role_id FROM user_roles WHERE user_id = users.id) AS "roles!",
+                EXISTS(SELECT 1 FROM user_totp WHERE user_id = users.id AND confirmed_at IS NOT NULL) AS "two_factor!"
             FROM users ORDER BY lower(name)"#
         )
         .fetch_all(db)
@@ -250,6 +265,7 @@ impl User {
                     active: row.active,
                     awaiting_approval: row.awaiting_approval,
                     unverified: row.unverified,
+                    two_factor: row.two_factor,
                     roles: row
                         .roles
                         .into_iter()

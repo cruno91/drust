@@ -8,6 +8,7 @@ use std::{
 
 use anyhow::{Context, bail};
 use object_store::{local::LocalFileSystem, memory::InMemory};
+use rustpal_auth::User;
 use rustpal_layout::Layout;
 use rustpal_mail::Mailer;
 use rustpal_media::MediaLibrary;
@@ -53,12 +54,23 @@ async fn run(db: &sqlx::PgPool) -> anyhow::Result<()> {
             eprintln!("Created {name}.");
             Ok(())
         }
+        ["reset-two-factor", name] => {
+            let id = User::find_id(db, name)
+                .await?
+                .context("no one has this name")?;
+            User::remove_two_factor(db, id).await?;
+            tracing::info!(target: "audit", user = "command line", affected = id.0, "two-factor login removed");
+            eprintln!("Two-factor login was removed for {name}.");
+            Ok(())
+        }
         ["export", folder] => export(db, Path::new(folder)).await,
         ["import", folder] => import(db, Path::new(folder), Mode::Ask).await,
         ["import", folder, "--dry-run"] => import(db, Path::new(folder), Mode::DryRun).await,
         ["import", folder, "--yes"] => import(db, Path::new(folder), Mode::Yes).await,
         _ => {
-            bail!("usage: rustpal [setup NAME | export FOLDER | import FOLDER [--dry-run | --yes]]")
+            bail!(
+                "usage: rustpal [setup NAME | reset-two-factor NAME | export FOLDER | import FOLDER [--dry-run | --yes]]"
+            )
         }
     }
 }
@@ -158,6 +170,9 @@ async fn serve(db: sqlx::PgPool) -> anyhow::Result<()> {
     });
     if env::var("SMTP_URL").is_err() {
         tracing::warn!("SMTP_URL is not set, so email is written to the log instead of sent");
+    }
+    if let Some(key) = rustpal_core::SecretKey::from_env()? {
+        app = app.with_secret_key(key);
     }
     app = app.with_mail(Mailer::from_env()?, &site_url);
     if env::var("BEHIND_PROXY").is_ok() {

@@ -3,7 +3,7 @@
   import { Link, router } from '@inertiajs/svelte';
   import { untrack } from 'svelte';
   import Field from '../lib/Field.svelte';
-  import type { Errors, ListOption } from '../lib/types';
+  import type { Errors, ListOption, Role } from '../lib/types';
 
   interface ProfileField {
     name: string;
@@ -17,16 +17,19 @@
   }
   interface Settings {
     registration: 'admins_only' | 'visitors' | 'visitors_with_approval';
+    two_factor_roles?: string[];
     fields: ProfileField[];
   }
   interface Props {
     settings: Settings;
+    roles: Role[];
+    secretKeySet: boolean;
     fieldTypes: { id: string; label: string }[];
     /** The content types that content references may be limited to. */
     contentTypes: { id: string; label: string }[];
     errors: Errors;
   }
-  let { settings, fieldTypes, contentTypes, errors }: Props = $props();
+  let { settings, roles, secretKeySet, fieldTypes, contentTypes, errors }: Props = $props();
 
   // Kept as it was when the form opened, so that the server can tell whether
   // someone else has changed it since.
@@ -35,6 +38,7 @@
     untrack(() => {
       const copy = $state.snapshot(settings);
       // Settings that a field type does not use are not saved, so they are missing.
+      copy.two_factor_roles = copy.two_factor_roles ?? [];
       copy.fields = copy.fields.map((field) => ({
         ...field,
         options: field.options ?? [],
@@ -94,6 +98,32 @@
         {label}
       </label>
     {/each}
+  </fieldset>
+
+  <fieldset class="field">
+    <legend>Roles that must use two-factor login</legend>
+    {#each roles.filter((role) => role.id !== 'anonymous') as role (role.id)}
+      <label class="check">
+        <input
+          type="checkbox"
+          value={role.id}
+          bind:group={form.two_factor_roles}
+          disabled={!secretKeySet && !form.two_factor_roles?.includes(role.id)}
+        />
+        {role.label}
+      </label>
+    {/each}
+    {#if errors.two_factor_roles}
+      <span class="error" role="alert">{errors.two_factor_roles}</span>
+    {/if}
+    {#if !secretKeySet}
+      <p class="muted">Set SECRET_KEY on the server to turn this on.</p>
+    {:else}
+      <p class="muted">
+        People with these roles are asked to set up an authenticator app, and cannot do anything
+        else until they have.
+      </p>
+    {/if}
   </fieldset>
 
   <h2>Profile fields</h2>

@@ -9,7 +9,7 @@ use axum::{
     http::{HeaderMap, header},
     response::{IntoResponse, Redirect, Response},
 };
-use rustpal_auth::{Error as AuthError, User};
+use rustpal_auth::{Error as AuthError, LogIn, User};
 use serde::Deserialize;
 
 use crate::{
@@ -30,11 +30,21 @@ pub(crate) fn session_token(headers: &HeaderMap) -> Option<&str> {
         .find_map(|cookie| cookie.strip_prefix(COOKIE)?.strip_prefix('='))
 }
 
-fn set_cookie(app: &App, token: &str, max_age: u32) -> [(header::HeaderName, String); 1] {
+pub(crate) fn set_cookie(
+    app: &App,
+    token: &str,
+    max_age: u32,
+) -> [(header::HeaderName, String); 1] {
     let secure = if app.secure_cookies { "; Secure" } else { "" };
     let cookie =
         format!("{COOKIE}={token}; Path=/; Max-Age={max_age}; HttpOnly; SameSite=Lax{secure}");
     [(header::SET_COOKIE, cookie)]
+}
+
+/// The header that starts a session in the browser.
+pub(crate) fn session_cookie(app: &App, token: &str) -> (header::HeaderName, String) {
+    let [cookie] = set_cookie(app, token, TWO_WEEKS);
+    cookie
 }
 
 #[derive(Deserialize)]
@@ -80,8 +90,12 @@ pub(crate) async fn log_in(
     Json(form): Json<Credentials>,
 ) -> Result<Response> {
     let address = client_address(&app, &headers, peer);
-    let error = match User::log_in(&app.db, &form.name, &form.password, address).await {
-        Ok(Some(token)) => {
+    let error = match User::log_in_step(&app.db, &form.name, &form.password, address).await {
+        Ok(Some(LogIn::Challenge(token))) => {
+            tracing::info!(target: "audit", user = %audit_name(&form.name), "password accepted, waiting for a code");
+            return Ok(crate::two_factor::ask_for_code(&app, &token));
+        }
+        Ok(Some(LogIn::Session(token))) => {
             tracing::info!(target: "audit", user = %audit_name(&form.name), "logged in");
             return Ok((set_cookie(&app, &token, TWO_WEEKS), Redirect::to("/")).into_response());
         }
