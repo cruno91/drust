@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use axum::{
     Json,
-    extract::{Path, Query, State, rejection::QueryRejection},
+    extract::{Path, Query, RawQuery, State, rejection::QueryRejection},
     http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
@@ -12,14 +12,18 @@ use rustpal_entity::{
     referenced_ids,
 };
 use rustpal_media::Media;
+use rustpal_views::Selection;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 use crate::{
     Api,
+    cache::Tags,
     caller::Caller,
+    include::{self, Options},
     problem::{Problem, Result},
+    query::ListQuery,
 };
 
 const DEFAULT_LIMIT: u32 = 20;
@@ -70,49 +74,122 @@ fn published() -> ContentState {
     ContentState::published()
 }
 
+/// The parts of the query string, decoded.
+pub(crate) fn pairs(raw: Option<String>) -> Vec<(String, String)> {
+    let raw = raw.unwrap_or_default();
+    url::form_urlencoded::parse(raw.as_bytes())
+        .into_owned()
+        .collect()
+}
+
 pub(crate) async fn list(
     State(api): State<Api>,
     caller: Caller,
     Path(content_type): Path<String>,
+    RawQuery(raw): RawQuery,
     page: Result<Query<Page>, QueryRejection>,
     filter: Result<Query<Filter>, QueryRejection>,
-) -> Result<Json<Value>> {
+) -> Result<Response> {
     caller.require(&ACCESS_CONTENT)?;
     let content_type = api.content.content_type(&content_type).await?;
     let (Query(page), Query(filter)) = (page?, filter?);
+    let pairs = pairs(raw);
+    let options = Options::parse(&pairs, &api.content.types().await?)?;
     let limit = page.limit()?;
-    let mut ids = sqlx::query_scalar!(
-        "SELECT entity.id FROM entity
-        JOIN revision_translation ON revision_id = current_revision AND langcode = $1
-        WHERE entity_type = 'node' AND bundle = $2 AND state = $3
-            AND ($4::bigint IS NULL OR entity.id < $4)
-        ORDER BY entity.id DESC LIMIT $5",
-        LANGCODE,
-        content_type.id,
-        &filter.state as &ContentState,
-        page.cursor(),
-        limit as i64 + 1
-    )
-    .fetch_all(&api.db)
-    .await?;
-    let next_cursor = cut(&mut ids, limit, |id| *id);
-    let mut nodes = api.content.load_many(&ids).await?;
-    let workflow = api.content.workflow_of(&content_type).await?;
-    nodes.retain(|node| can_view(&caller, node, workflow.as_ref()));
-    let data = represent(&api, &content_type, nodes).await?;
-    Ok(Json(json!({ "data": data, "next_cursor": next_cursor })))
+    let query = ListQuery::parse(&api, &content_type, &pairs).await?;
+    let mut next_offset = None;
+    let (ids, next_cursor) = if query.is_plain() || filter.state != ContentState::published() {
+        if let Some(name) = &query.first {
+            return Err(Problem::parameter(
+                name,
+                "It only works for published content.",
+            ));
+        }
+        let mut ids = sqlx::query_scalar!(
+            "SELECT entity.id FROM entity
+            JOIN revision_translation ON revision_id = current_revision AND langcode = $1
+            WHERE entity_type = 'node' AND bundle = $2 AND state = $3
+                AND ($4::bigint IS NULL OR entity.id < $4)
+            ORDER BY entity.id DESC LIMIT $5",
+            LANGCODE,
+            content_type.id,
+            &filter.state as &ContentState,
+            page.cursor(),
+            limit as i64 + 1
+        )
+        .fetch_all(&api.db)
+        .await?;
+        let next_cursor = cut(&mut ids, limit, |id| *id);
+        (ids, next_cursor)
+    } else {
+        if page.cursor().is_some() && !query.uses_cursor() {
+            let detail =
+                "A cursor only works in the order of the IDs, newest first. Use page[offset].";
+            return Err(Problem::parameter("cursor", detail));
+        }
+        let selection = Selection {
+            content_type: Some(&content_type.id),
+            filters: &query.filters,
+            sort: &query.sort,
+            before: page.cursor().filter(|_| query.uses_cursor()),
+        };
+        let offset = query.offset.unwrap_or(0);
+        let mut ids = api.views.ids(&selection, limit as i64 + 1, offset).await?;
+        if query.uses_cursor() {
+            let next_cursor = cut(&mut ids, limit, |id| *id);
+            (ids, next_cursor)
+        } else {
+            let more = ids.len() > limit;
+            ids.truncate(limit);
+            next_offset = more.then_some(offset + limit as i64);
+            (ids, None)
+        }
+    };
+    let nodes = api.content.load_many(&ids).await?;
+    let nodes = viewable(&api, &caller, nodes).await?;
+    let included = include::included(&api, &caller, &nodes, &options).await?;
+    let tags = Tags::of_nodes(&nodes).list();
+    let mut data = represent(&api, &content_type, nodes).await?;
+    data.iter_mut().for_each(|item| options.trim(item));
+    let mut body = json!({ "data": data, "next_cursor": next_cursor });
+    if query.offset.is_some() || !query.sort.is_empty() {
+        body["next_offset"] = json!(next_offset);
+    }
+    if !options.include.is_empty() {
+        body["included"] = json!(included);
+    }
+    Ok((tags, Json(body)).into_response())
 }
 
-/// `workflow` is that of the node's content type: whoever holds a transition
-/// out of the node's state may view it.
-fn can_view(caller: &Caller, node: &Node, workflow: Option<&Workflow>) -> bool {
-    node.access_in(
-        Operation::View,
-        &caller.account,
-        &caller.permissions,
-        workflow,
-    )
-    .is_allowed()
+/// The nodes that the caller may view. Whoever holds a transition out of the
+/// state of a node may view it, so the workflow of each type is read, once.
+pub(crate) async fn viewable(api: &Api, caller: &Caller, nodes: Vec<Node>) -> Result<Vec<Node>> {
+    let mut workflows: HashMap<String, Option<Workflow>> = HashMap::new();
+    let mut kept = Vec::with_capacity(nodes.len());
+    for node in nodes {
+        if !workflows.contains_key(&node.content_type) {
+            let content_type = api.content.content_type(&node.content_type).await?;
+            let workflow = api.content.workflow_of(&content_type).await?;
+            workflows.insert(node.content_type.clone(), workflow);
+        }
+        let workflow = workflows.get(&node.content_type).and_then(Option::as_ref);
+        let allowed = node
+            .access_in(
+                Operation::View,
+                &caller.account,
+                &caller.permissions,
+                workflow,
+            )
+            .is_allowed();
+        if allowed {
+            kept.push(node);
+        }
+    }
+    Ok(kept)
+}
+
+pub(crate) async fn can_view(api: &Api, caller: &Caller, node: &Node) -> Result<bool> {
+    Ok(!viewable(api, caller, vec![node.clone()]).await?.is_empty())
 }
 
 #[derive(Deserialize)]
@@ -134,6 +211,7 @@ pub(crate) async fn show(
     State(api): State<Api>,
     caller: Caller,
     Path((content_type, id)): Path<(String, String)>,
+    RawQuery(raw): RawQuery,
     version: Result<Query<Version>, QueryRejection>,
 ) -> Result<Response> {
     let mut node = load(&api, &content_type, &id).await?;
@@ -141,11 +219,14 @@ pub(crate) async fn show(
         node = api.content.latest(node).await?;
     }
     let content_type = api.content.content_type(&content_type).await?;
-    let workflow = api.content.workflow_of(&content_type).await?;
-    if !can_view(&caller, &node, workflow.as_ref()) {
+    if !can_view(&api, &caller, &node).await? {
         return Err(caller.denied());
     }
-    respond(&api, &content_type, node).await
+    let options = Options::parse(&pairs(raw), &api.content.types().await?)?;
+    let included = include::included(&api, &caller, std::slice::from_ref(&node), &options).await?;
+    let tags = Tags::of_nodes(std::slice::from_ref(&node));
+    let response = respond(&api, &content_type, node, &options, included).await?;
+    Ok((tags, response).into_response())
 }
 
 pub(crate) async fn load(api: &Api, content_type: &str, uuid: &str) -> Result<Node> {
@@ -161,14 +242,25 @@ pub(crate) fn etag(node: &Node) -> String {
 }
 
 /// One node, with the version to send back when changing it.
-pub(crate) async fn respond(api: &Api, content_type: &ContentType, node: Node) -> Result<Response> {
+pub(crate) async fn respond(
+    api: &Api,
+    content_type: &ContentType,
+    node: Node,
+    options: &Options,
+    included: Vec<Value>,
+) -> Result<Response> {
     let version = etag(&node);
     let mut data = represent(api, content_type, vec![node]).await?;
+    let mut item = data.pop().unwrap_or(Value::Null);
+    options.trim(&mut item);
+    if !options.include.is_empty() {
+        item["included"] = json!(included);
+    }
     let headers = [
         (header::ETAG, version),
         (header::CACHE_CONTROL, "no-cache".to_owned()),
     ];
-    Ok((headers, Json(data.pop())).into_response())
+    Ok((headers, Json(item)).into_response())
 }
 
 /// The ID on this site of something that the API refers to by UUID.
@@ -235,7 +327,42 @@ pub(crate) async fn details(db: &PgPool, ids: &[EntityId]) -> Result<HashMap<Ent
     Ok(details.collect())
 }
 
-async fn represent(
+/// Like `represent`, for nodes of any type, with the ID of each. Nodes that
+/// cannot be shown are left out.
+pub(crate) async fn represent_any(api: &Api, nodes: Vec<Node>) -> Result<Vec<(EntityId, Value)>> {
+    let mut types: Vec<String> = vec![];
+    for node in &nodes {
+        if !types.contains(&node.content_type) {
+            types.push(node.content_type.clone());
+        }
+    }
+    let ids: Vec<_> = nodes.iter().filter_map(|node| node.id).collect();
+    let about = details(&api.db, &ids).await?;
+    let mut shown = HashMap::new();
+    for id in types {
+        let content_type = api.content.content_type(&id).await?;
+        let group: Vec<_> = nodes
+            .iter()
+            .filter(|node| node.content_type == id)
+            .cloned()
+            .collect();
+        for item in represent(api, &content_type, group).await? {
+            let node = about
+                .iter()
+                .find(|(_, details)| item["id"] == details.uuid.as_str())
+                .map(|(node, _)| *node);
+            if let Some(node) = node {
+                shown.insert(node, item);
+            }
+        }
+    }
+    Ok(ids
+        .into_iter()
+        .filter_map(|id| Some((id, shown.remove(&id)?)))
+        .collect())
+}
+
+pub(crate) async fn represent(
     api: &Api,
     content_type: &ContentType,
     mut nodes: Vec<Node>,

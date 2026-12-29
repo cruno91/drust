@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO webhook_delivery (webhook_id, event, status)\n        SELECT $1, '{}', 500 FROM generate_series(1, 5)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6776ff2a676f1d9ab69cef9da0ced5a4968f80fd05cd06f7a7ce398b8cb0f3f7"
+}
