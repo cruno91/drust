@@ -25,10 +25,12 @@ const adminPages = [
   '/admin/site',
   '/admin/people',
   '/admin/people/settings',
+  '/admin/people/sso',
   '/admin/permissions',
   '/admin/reports/logs',
   '/admin/reports/status',
   '/user/account',
+  '/user/account/two-factor',
 ];
 
 /** Collects what goes wrong in the browser while the page is open. */
