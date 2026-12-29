@@ -99,7 +99,10 @@ pub fn visible_filter(
             ..Clause::default()
         });
     }
-    for kind in types {
+    // Transitions give sight to people who are logged in only, as in
+    // `Node::access_in`.
+    let team = owner.is_some();
+    for kind in types.iter().filter(|_| team) {
         let workflow = kind
             .workflow
             .as_ref()

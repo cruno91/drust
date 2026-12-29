@@ -708,6 +708,15 @@ impl Content {
         }
 
         let mut tx = self.db.begin().await?;
+        // Locked, so that the content type cannot be deleted before this is
+        // saved: deleting waits for the lock, then counts the content.
+        sqlx::query_scalar!(
+            "SELECT name FROM config WHERE name = $1 FOR SHARE",
+            format!("{TYPE_PREFIX}{}", content_type.id)
+        )
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| Error::UnknownType(content_type.id.clone()))?;
         // Locked, so that the workflow cannot change before this is saved.
         let workflow = match &content_type.workflow {
             Some(id) => Some(

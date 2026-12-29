@@ -65,7 +65,7 @@ impl Node {
                 .if_owner(account, permissions.check(&VIEW_OWN_UNPUBLISHED))
                 .or(permissions.check(&VIEW_ANY_UNPUBLISHED))
                 .or(self.change_access("edit", account, permissions))
-                .or(self.transition_access(permissions, workflow)),
+                .or(self.transition_access(account, permissions, workflow)),
             Operation::Update => self.change_access("edit", account, permissions),
             Operation::Delete => self.change_access("delete", account, permissions),
             Operation::ViewHistory => self
@@ -79,13 +79,18 @@ impl Node {
     }
 
     /// Allowed if the account holds a transition out of the node's state.
+    /// Only for people who are logged in: transitions are for the team, and
+    /// the role of anonymous visitors can be given any permission.
     fn transition_access(
         &self,
+        account: &Account,
         permissions: &AccountPermissions,
         workflow: Option<&Workflow>,
     ) -> Access {
-        let held = workflow
-            .is_some_and(|workflow| workflow.states_viewable(permissions).contains(&self.state));
+        let held = account.id().is_some()
+            && workflow.is_some_and(|workflow| {
+                workflow.states_viewable(permissions).contains(&self.state)
+            });
         if held {
             Access::allowed()
         } else {

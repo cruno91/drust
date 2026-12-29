@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO entity (entity_type, bundle) VALUES ('node', 'note')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "a297db490563c5a1bf4c4447b9cceda1672587ece9a3f21a5e83a8645998bc0d"
+}

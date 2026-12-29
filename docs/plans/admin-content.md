@@ -82,3 +82,10 @@ Author, date and sort filters; the dashboard lists; a duplicate action; full-tex
 - 2.6 says the list uses `ContentListQuery` with author, date and sort; the task names only title, type and state, so I leave the rest out.
 - 2.6 puts a new `access::visible_filter` in `access.rs`; I put it in `listing.rs` next to the query, because `access.rs` is shared and it is only used there.
 - C2 says "refuse"; I agree, and add that role permissions are removed automatically rather than refused.
+
+## Review fixes
+
+- The transition rule applies to logged-in accounts only (`Node::access_in`, `visible_filter`).
+- The bulk report names only content the visitor may view; for the rest it gives the number and one reason.
+- Saving content locks `content_type.<id>` for sharing, which type deletion waits for and then counts under. Blocks that show on the type count as use.
+- Not covered: a type saved with a term field for a vocabulary being deleted, and a view saved for a type being deleted, can still race with the deletion (administrator against administrator). Only content creation is covered.

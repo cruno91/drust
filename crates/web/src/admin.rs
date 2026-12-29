@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 
 use crate::{
     App, Error, Result,
-    node::{StateChange, apply_transition, summary},
+    node::{StateChange, apply_transition, can_view_in, summary},
     visitor::Visitor,
 };
 
@@ -273,9 +273,15 @@ pub(crate) async fn bulk(
             continue;
         }
         seen.push(item.id);
-        let title = match app.content.load(EntityId(item.id)).await {
-            Ok(Some(node)) => node.title,
-            _ => String::new(),
+        // Only content that the visitor may view is named, or even said to
+        // exist: for the rest there is only its number and one reason.
+        let Some(title) = viewable_title(&app, &visitor, item.id).await? else {
+            refused.push(json!({
+                "id": item.id,
+                "title": Value::Null,
+                "reason": "You cannot change this, or it does not exist.",
+            }));
+            continue;
         };
         let result = bulk_one(&app, &visitor, item, target.as_ref()).await;
         match result {
@@ -324,6 +330,17 @@ pub(crate) async fn bulk(
     Ok(visitor.page("AdminContent", props))
 }
 
+/// The title of the newest version, if the visitor may view it.
+async fn viewable_title(app: &App, visitor: &Visitor, id: i64) -> Result<Option<String>> {
+    let Some(node) = app.content.load(EntityId(id)).await? else {
+        return Ok(None);
+    };
+    let content_type = app.content.content_type(&node.content_type).await?;
+    let workflow = app.content.workflow_of(&content_type).await?;
+    let newest = app.content.latest(node).await?;
+    Ok(can_view_in(visitor, &newest, workflow.as_ref()).then_some(newest.title))
+}
+
 async fn bulk_one(
     app: &App,
     visitor: &Visitor,
@@ -366,10 +383,22 @@ async fn bulk_one(
     let mut result = apply_transition(app, visitor, item.id, change(item.revision)).await;
     // A change to the live page, while a draft waits, starts from the live
     // version.
+    // version. Only if nothing changed meanwhile: otherwise the choice made
+    // on the list would be applied to another version.
     if matches!(result, Err(Error::Entity(EntityError::Conflict)))
         && let Some(live) = node.revision
     {
-        result = apply_transition(app, visitor, item.id, change(live)).await;
+        let again = app
+            .content
+            .load(EntityId(item.id))
+            .await?
+            .ok_or(Error::NotFound)?;
+        let unchanged = again.revision == node.revision
+            && again.draft.as_ref().map(|draft| draft.revision)
+                == node.draft.as_ref().map(|draft| draft.revision);
+        if unchanged {
+            result = apply_transition(app, visitor, item.id, change(live)).await;
+        }
     }
     let response = result?;
     if response.status().is_redirection() {
@@ -456,6 +485,20 @@ pub(crate) async fn delete_type(
                 url: format!("/admin/types/{id}"),
                 ..visitor
             };
+            // Shown beside the delete button, not with the form's own errors.
+            let errors = errors
+                .into_iter()
+                .map(|(key, message)| {
+                    (
+                        if key == "form" {
+                            "delete".to_owned()
+                        } else {
+                            key
+                        },
+                        message,
+                    )
+                })
+                .collect();
             Ok(visitor.invalid("AdminType", edit_type_props(&app, &id).await?, &errors))
         }
         Err(error) => Err(error.into()),

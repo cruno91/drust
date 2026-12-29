@@ -53,5 +53,5 @@
 <p class="muted">
   A content type can only be deleted when it has no content, and no field or view uses it.
 </p>
-{#if errors.form}<p class="error" role="alert">{errors.form}</p>{/if}
+{#if errors.delete}<p class="error" role="alert">{errors.delete}</p>{/if}
 <button class="danger" onclick={remove}>Delete content type</button>

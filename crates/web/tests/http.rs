@@ -4269,3 +4269,54 @@ async fn a_role_with_a_transition_out_of_a_state_can_see_content_in_it_and_nothi
     assert_eq!(list["nodes"][0]["title"], "Old");
     assert_eq!(list["nodes"][0]["canEdit"], false);
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn an_anonymous_role_with_a_transition_permission_still_sees_nothing_in_that_state(
+    db: PgPool,
+) {
+    let (visitor, admin, _ada) = moderated_site(&db).await;
+    admin.post("/node/add/article", article("Old", None)).await;
+    let page = admin.get("/hello").await.props();
+    let id = page["node"]["id"].clone();
+    let archive = json!({ "state": "archived", "revision": page["moderation"]["revision"] });
+    admin.post(&format!("/node/{id}/state"), archive).await;
+    assert_eq!(visitor.get("/hello").await.status, StatusCode::FORBIDDEN);
+    let grant = json!({ "role": "anonymous", "permission": "use editorial transition restore", "granted": true });
+    admin.post("/admin/permissions", grant).await;
+    assert_eq!(visitor.get("/hello").await.status, StatusCode::FORBIDDEN);
+    assert_eq!(visitor.get("/hello").await.status, StatusCode::FORBIDDEN);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn the_bulk_report_names_only_content_the_visitor_may_view(db: PgPool) {
+    let (visitor, admin, _ada) = moderated_site(&db).await;
+    admin
+        .post("/node/add/article", draft_article("Secret plan", "/secret"))
+        .await;
+    let list = admin.get("/admin/content").await.props();
+    let id = list["nodes"][0]["id"].clone();
+    let revision = list["nodes"][0]["revision"].clone();
+    User::create(&db, "bob", PASSWORD, &[]).await.unwrap();
+    let bob = visitor.log_in("bob").await;
+    assert_eq!(bob.get("/secret").await.status, StatusCode::FORBIDDEN);
+    for items in [
+        json!([{ "id": id, "revision": revision }]),
+        json!([{ "id": id, "revision": 0 }]),
+        json!([{ "id": 999999, "revision": 0 }]),
+    ] {
+        let reply = bob
+            .post(
+                "/admin/content/bulk",
+                json!({ "action": "delete", "items": items }),
+            )
+            .await;
+        assert!(!reply.body.contains("Secret plan"), "{}", reply.body);
+        let refused = reply.props()["report"]["refused"][0].clone();
+        assert_eq!(refused["title"], Value::Null);
+        assert_eq!(
+            refused["reason"],
+            "You cannot change this, or it does not exist."
+        );
+    }
+    assert_eq!(admin.get("/admin/content").await.props()["total"], 1);
+}

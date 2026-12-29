@@ -138,6 +138,26 @@ impl Content {
         .fetch_all(&mut *tx)
         .await?;
         uses.extend(views.into_iter().map(|view| format!("the view {view}")));
+        // Blocks are one item. Locked, so that none starts to use the type.
+        sqlx::query_scalar!("SELECT name FROM config WHERE name = 'blocks' FOR SHARE")
+            .fetch_optional(&mut *tx)
+            .await?;
+        let blocks = sqlx::query!(
+            r#"SELECT block.position::int AS "number!", block.item ->> 'title' AS title FROM config,
+                jsonb_array_elements(data) WITH ORDINALITY AS block (item, position)
+            WHERE name = 'blocks'
+                AND jsonb_exists(block.item -> 'show' -> 'content_types', $1)
+            ORDER BY block.position"#,
+            id
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        uses.extend(blocks.into_iter().map(|block| {
+            match block.title.filter(|title| !title.is_empty()) {
+                Some(title) => format!("the block {title}"),
+                None => format!("block number {}", block.number),
+            }
+        }));
         refusal(uses)?;
         crate::config::delete(&mut tx, &name).await?;
         let permissions: Vec<String> = [
