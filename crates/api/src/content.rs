@@ -8,7 +8,8 @@ use axum::{
 };
 use rustpal_core::{EntityId, FieldValue};
 use rustpal_entity::{
-    ACCESS_CONTENT, ContentType, LANGCODE, Node, Operation, State as ContentState, referenced_ids,
+    ACCESS_CONTENT, ContentType, LANGCODE, Node, Operation, State as ContentState, Workflow,
+    referenced_ids,
 };
 use rustpal_media::Media;
 use serde::Deserialize;
@@ -90,14 +91,22 @@ pub(crate) async fn list(
     .await?;
     let next_cursor = cut(&mut ids, limit, |id| *id);
     let mut nodes = api.content.load_many(&ids).await?;
-    nodes.retain(|node| can_view(&caller, node));
+    let workflow = api.content.workflow_of(&content_type).await?;
+    nodes.retain(|node| can_view(&caller, node, workflow.as_ref()));
     let data = represent(&api, &content_type, nodes).await?;
     Ok(Json(json!({ "data": data, "next_cursor": next_cursor })))
 }
 
-fn can_view(caller: &Caller, node: &Node) -> bool {
-    node.access(Operation::View, &caller.account, &caller.permissions)
-        .is_allowed()
+/// `workflow` is that of the node's content type: whoever holds a transition
+/// out of the node's state may view it.
+fn can_view(caller: &Caller, node: &Node, workflow: Option<&Workflow>) -> bool {
+    node.access_in(
+        Operation::View,
+        &caller.account,
+        &caller.permissions,
+        workflow,
+    )
+    .is_allowed()
 }
 
 #[derive(Deserialize)]
@@ -125,10 +134,11 @@ pub(crate) async fn show(
     if version?.version == WhichVersion::Latest {
         node = api.content.latest(node).await?;
     }
-    if !can_view(&caller, &node) {
+    let content_type = api.content.content_type(&content_type).await?;
+    let workflow = api.content.workflow_of(&content_type).await?;
+    if !can_view(&caller, &node, workflow.as_ref()) {
         return Err(caller.denied());
     }
-    let content_type = api.content.content_type(&content_type).await?;
     respond(&api, &content_type, node).await
 }
 

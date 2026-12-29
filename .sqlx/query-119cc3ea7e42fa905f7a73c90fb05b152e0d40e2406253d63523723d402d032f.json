@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO config (name, data) VALUES ('view.gizmos', '{\"content_type\": \"widget\"}')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "119cc3ea7e42fa905f7a73c90fb05b152e0d40e2406253d63523723d402d032f"
+}

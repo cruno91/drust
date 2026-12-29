@@ -135,3 +135,60 @@ async fn too_many_requests_are_refused(db: PgPool) {
     }
     assert_eq!(site.get("/missing").await.0, StatusCode::TOO_MANY_REQUESTS);
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_transition_out_of_a_state_gives_sight_of_it_through_the_api(db: PgPool) {
+    let site = Site::new(db).await;
+    let original = site.content.content_type("article").await.unwrap();
+    let mut moderated = original.clone();
+    moderated.workflow = Some("editorial".into());
+    site.content
+        .update_type(&original, &moderated)
+        .await
+        .unwrap();
+    site.add("Old", State::published(), &[]).await;
+    let node = site.content.recent(false, 1).await.unwrap().remove(0);
+    let mut archived = node.clone();
+    archived.state = State::new("archived");
+    site.content.save(archived, None).await.unwrap();
+    site.add("Wip", State::draft(), &[]).await;
+
+    let keeper = site
+        .token(
+            "keeper",
+            &["access content", "use editorial transition restore"],
+            true,
+        )
+        .await;
+    let other = site.token("other", &["access content"], true).await;
+    let read = |url: &'static str, token: String| {
+        let site = &site;
+        async move {
+            site.send(axum::http::Method::GET, url, &token, None, &json!({}))
+                .await
+        }
+    };
+    let found = read("/content/article?state=archived", keeper.clone()).await;
+    assert_eq!(
+        found.body["data"].as_array().unwrap().len(),
+        1,
+        "{}",
+        found.body
+    );
+    // Not drafts, which no transition of theirs leaves.
+    let drafts = read("/content/article?state=draft", keeper.clone()).await;
+    assert_eq!(drafts.body["data"], json!([]));
+    // Someone without the transition sees nothing in that state.
+    let none = read("/content/article?state=archived", other.clone()).await;
+    assert_eq!(none.body["data"], json!([]));
+    let id = found.body["data"][0]["id"].as_str().unwrap().to_owned();
+    let url = format!("/content/article/{id}");
+    let single = site
+        .send(axum::http::Method::GET, &url, &keeper, None, &json!({}))
+        .await;
+    assert_eq!(single.status, StatusCode::OK);
+    let refused = site
+        .send(axum::http::Method::GET, &url, &other, None, &json!({}))
+        .await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+}

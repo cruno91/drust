@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (\n            SELECT FROM config, jsonb_array_elements(data -> 'fields') AS field\n            WHERE name = 'accounts' AND ($1::text IS NULL OR field ->> 'field_type' = $1)\n                AND CASE WHEN $2 = 'vocabulary' THEN field ->> 'vocabulary' = $3\n                    ELSE jsonb_exists(field -> 'content_types', $3) END\n        ) AS \"used!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "used!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "a4a88d2d53a39fb78525cda46f34f11b1e5cf54ad0f6072a4e4be6d53a4f268c"
+}

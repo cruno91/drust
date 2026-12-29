@@ -67,7 +67,7 @@ impl Vocabulary {
     }
 }
 
-fn manage_terms(vocabulary: &str) -> PermissionId {
+pub(crate) fn manage_terms(vocabulary: &str) -> PermissionId {
     format!("{MANAGE_TERMS}{vocabulary}").into()
 }
 

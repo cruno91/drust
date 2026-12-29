@@ -57,6 +57,19 @@ Mailpit's web interface. It does not cover `smtps://` or `?tls=required`.
 Under People, then Account settings, choose whether visitors can register (and whether an
 administrator approves them first) and which profile fields people can fill in.
 
+## Manage content
+
+Under Content, the list has paging (50 items a page), a title search, and filters for type and state.
+It shows what you may edit, and what you may see because you hold a workflow transition out of its
+state: a role with the "restore" transition sees archived content, and nothing more. Choose items
+and publish, change their state or delete them in one go. Each item is checked as a single change
+would be; the page then says what was done and what was refused, and why. At most 100 items at a
+time.
+
+A content type or vocabulary can be deleted from its own page, but only when nothing uses it: no
+content or terms, no field of another type, profile field or view that refers to it. The page says
+what uses it. Its permissions are removed from the roles. A page of history has 50 versions.
+
 ## Use the API
 
 `/api/v1/openapi.json` describes the API for your content types. Published content can be read
