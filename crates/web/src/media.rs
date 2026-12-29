@@ -52,6 +52,12 @@ pub(crate) async fn styled_file(
     Ok(send(file))
 }
 
+/// The focal point is stored as `f32`, which would show as 0.8999999761581421
+/// when it is 0.9.
+fn rounded(coordinate: f32) -> f64 {
+    (f64::from(coordinate) * 10_000.0).round() / 10_000.0
+}
+
 /// What pages need to show the media.
 pub(crate) fn props(media: &Media) -> Value {
     props_in(media, None)
@@ -78,7 +84,7 @@ pub(crate) fn props_in(media: &Media, style: Option<&ImageStyle>) -> Value {
         "width": width,
         "height": height,
         "bytes": media.bytes,
-        "focalPoint": media.focal_point,
+        "focalPoint": [rounded(media.focal_point.0), rounded(media.focal_point.1)],
     })
 }
 

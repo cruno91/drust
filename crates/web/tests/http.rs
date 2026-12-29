@@ -670,6 +670,14 @@ async fn views_list_content_at_their_path(db: PgPool) {
         visitor.get("/news?page=3").await.status,
         StatusCode::NOT_FOUND
     );
+    for page in ["0", "abc", "-1", ""] {
+        let url = format!("/news?page={page}");
+        assert_eq!(
+            visitor.get(&url).await.status,
+            StatusCode::NOT_FOUND,
+            "{url}"
+        );
+    }
 
     // New content, and changes to the view, show up on cached pages.
     let mut node = article("Four", None);
@@ -1176,6 +1184,22 @@ async fn blocks_surround_public_pages(db: PgPool) {
         block("Articles", json!(["article"]))
     ]);
     let change = json!({ "original": original, "changed": changed });
+    // Content types and roles that do not exist are mistakes, not wishes.
+    let mut wrong = block("Wrong", json!(["nonexistent"]));
+    wrong["show"]["roles"] = json!(["nobody"]);
+    let reply = admin
+        .post(
+            "/admin/blocks",
+            json!({ "original": original, "changed": [wrong] }),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let errors = reply.props()["errors"].clone();
+    assert_eq!(
+        errors["blocks.0.content_types"],
+        "Choose content types that exist."
+    );
+    assert_eq!(errors["blocks.0.roles"], "Choose roles that exist.");
     assert_eq!(
         visitor.post("/admin/blocks", change.clone()).await.status,
         StatusCode::FORBIDDEN
@@ -1904,6 +1928,22 @@ async fn registration_can_wait_for_an_administrators_approval(db: PgPool) {
         StatusCode::UNPROCESSABLE_ENTITY,
         "not approved yet"
     );
+    // Only someone who knows the password is told why. A wrong password, and
+    // a name that nobody has, get the same answer as always.
+    assert_eq!(
+        waiting.props()["errors"]["name"],
+        "Your account is waiting for approval by an administrator."
+    );
+    for (name, password) in [("eve", "wrong password"), ("nobody", PASSWORD)] {
+        let refused = visitor
+            .post("/user/login", json!({ "name": name, "password": password }))
+            .await;
+        assert_eq!(
+            refused.props()["errors"]["name"],
+            "The name or password is incorrect.",
+            "{name}"
+        );
+    }
 
     let admin = visitor.log_in("admin").await;
     let people = admin.get("/admin/people").await.props();
@@ -2716,7 +2756,7 @@ async fn reports_need_the_permission_to_view_them(db: PgPool) {
     );
     assert_eq!(
         link_labels(&worker.get("/").await.props()),
-        ["Content", "Status", "Log"]
+        ["Status", "Log"]
     );
 }
 
@@ -2767,8 +2807,14 @@ async fn administration_links_come_from_the_modules_and_respect_permissions(db: 
     let role = rustpal_auth::RoleId::new("editor").unwrap();
     User::create(&db, "ed", PASSWORD, &[role]).await.unwrap();
     let ed = visitor.log_in("ed").await;
-    assert_eq!(link_labels(&ed.get("/").await.props()), ["Content"]);
-    for permission in ["administer views", "administer site", "create media"] {
+    // Nothing to do with content, so no empty list of it to open.
+    assert!(link_labels(&ed.get("/").await.props()).is_empty());
+    for permission in [
+        "edit any article content",
+        "administer views",
+        "administer site",
+        "create media",
+    ] {
         let grant = json!({ "role": "editor", "permission": permission, "granted": true });
         admin.post("/admin/permissions", grant).await;
     }
@@ -3920,13 +3966,10 @@ async fn what_a_module_adds_appears_on_the_site(db: PgPool) {
     let role = rustpal_auth::RoleId::new("viewer").unwrap();
     User::create(&db, "vi", PASSWORD, &[role]).await.unwrap();
     let vi = visitor.log_in("vi").await;
-    assert_eq!(link_labels(&vi.get("/").await.props()), ["Content"]);
+    assert!(link_labels(&vi.get("/").await.props()).is_empty());
     let grant = json!({ "role": "viewer", "permission": "view the weather", "granted": true });
     admin.post("/admin/permissions", grant).await;
-    assert_eq!(
-        link_labels(&vi.get("/").await.props()),
-        ["Content", "Weather"]
-    );
+    assert_eq!(link_labels(&vi.get("/").await.props()), ["Weather"]);
 }
 
 fn check_message(status: &Value, title: &str) -> (String, String) {
@@ -4157,4 +4200,60 @@ async fn the_status_page_says_where_email_goes(db: PgPool) {
     assert_eq!(severity, "fine");
     assert_eq!(message, "Email is sent through mail.example.com.");
     assert!(!status.body.contains("secret"));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn only_themes_that_the_frontend_has_can_be_chosen(db: PgPool) {
+    setup(&db, "admin", PASSWORD).await.unwrap();
+    let dist = std::env::temp_dir().join(format!("rustpal-themes-{}", std::process::id()));
+    std::fs::create_dir_all(dist.join(".vite")).unwrap();
+    std::fs::create_dir_all(dist.join("assets")).unwrap();
+    let manifest = r#"{"src/main.ts":{"file":"","css":["assets/main.css"]}}"#;
+    std::fs::write(dist.join(".vite/manifest.json"), manifest).unwrap();
+    std::fs::write(
+        dist.join("assets/main.css"),
+        ":root[data-theme=default]{--a:1}:root[data-theme=fjord]{--a:2}",
+    )
+    .unwrap();
+    let assets = Assets::load(&dist).unwrap();
+    std::fs::remove_dir_all(&dist).unwrap();
+    let app = App::new(db.clone(), Arc::new(InMemory::new()), assets, true).unwrap();
+    let visitor = Client {
+        router: router(app),
+        cookie: None,
+    };
+    let login = json!({ "name": "admin", "password": PASSWORD });
+    let cookie = visitor.post("/user/login", login).await.cookie.unwrap();
+    let admin = Client {
+        router: visitor.router.clone(),
+        cookie: cookie.split(';').next().map(str::to_owned),
+    };
+
+    let original = admin.get("/admin/site").await.props()["settings"].take();
+    let with = |theme: &str| {
+        let mut changed = original.clone();
+        changed["theme"] = json!(theme);
+        json!({ "original": original, "changed": changed })
+    };
+    let reply = admin.post("/admin/site", with("nonexistent")).await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(reply.props()["errors"]["theme"], "Choose a theme.");
+    let reply = admin.post("/admin/site", with("fjord")).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn the_focal_point_is_shown_as_it_was_entered(db: PgPool) {
+    let admin = Client::site(&db).await.log_in("admin").await;
+    let reply = upload(&admin, "fjord.png", "A fjord", &png(100, 50)).await;
+    let id = serde_json::from_str::<Value>(&reply.body).unwrap()["id"].take();
+    let page = format!("/admin/media/{id}");
+    admin
+        .post(
+            &format!("{page}/focal-point"),
+            json!({ "x": 0.9, "y": 0.1 }),
+        )
+        .await;
+    let shown = admin.get(&page).await.props();
+    assert_eq!(shown["item"]["focalPoint"], json!([0.9, 0.1]));
 }

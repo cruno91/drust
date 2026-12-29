@@ -236,14 +236,13 @@ async fn admin_links_are_in_order_and_only_for_those_who_may_use_them(db: PgPool
     let all = labels(admin);
     assert_eq!(all[..2], ["Content", "Media"]);
     assert_eq!(all.last().unwrap(), "Weather");
-    assert_eq!(labels(staff), ["Content", "Views", "Weather"]);
+    // "Content" is for those who can do something with content.
+    assert_eq!(labels(staff), ["Views", "Weather"]);
 
     // Without permissions, only links for everyone are left. The server shows
     // the bar to people who are logged in.
     let anonymous = roles.permissions_for(&Account::anonymous());
-    let links = modules.admin_links(&anonymous);
-    assert_eq!(links.len(), 1);
-    assert_eq!(links[0].label, "Content");
+    assert!(modules.admin_links(&anonymous).is_empty());
     let link = AdminLink::with("Home", "/", Requires::Always);
     assert!(link.is_allowed(&anonymous));
 }

@@ -179,12 +179,47 @@ pub(crate) async fn blocks(
     Ok(visitor.page("AdminBlocks", block_props(&app).await?))
 }
 
+/// Content types and roles in the visibility of blocks that the site does not
+/// have, by form field.
+async fn unknown_visibility(app: &App, blocks: &[Block]) -> Result<BTreeMap<String, String>> {
+    let types = app.content.types().await?;
+    let roles = Roles::load(&mut *app.db.acquire().await?).await?;
+    let mut errors = BTreeMap::new();
+    for (index, block) in blocks.iter().enumerate() {
+        let wrong_type = block
+            .show
+            .content_types
+            .iter()
+            .any(|id| !types.iter().any(|kind| kind.id == *id));
+        if wrong_type {
+            let message = "Choose content types that exist.".to_owned();
+            errors.insert(format!("blocks.{index}.content_types"), message);
+        }
+        let wrong_role = block
+            .show
+            .roles
+            .iter()
+            .any(|id| !roles.iter().any(|role| role.id().as_str() == id));
+        if wrong_role {
+            errors.insert(
+                format!("blocks.{index}.roles"),
+                "Choose roles that exist.".to_owned(),
+            );
+        }
+    }
+    Ok(errors)
+}
+
 pub(crate) async fn save_blocks(
     State(app): State<App>,
     Extension(visitor): Extension<Visitor>,
     Json(Change { original, changed }): Json<Change<Vec<Block>>>,
 ) -> Result<Response> {
     visitor.require(&ADMINISTER_BLOCKS)?;
+    let unknown = unknown_visibility(&app, &changed).await?;
+    if !unknown.is_empty() {
+        return Ok(visitor.invalid("AdminBlocks", block_props(&app).await?, &unknown));
+    }
     let errors = match app
         .layout
         .save_blocks(&original.unwrap_or_default(), changed)
@@ -225,6 +260,15 @@ pub(crate) async fn save_site(
     Json(SiteChange { original, changed }): Json<SiteChange>,
 ) -> Result<Response> {
     visitor.require(&ADMINISTER_SITE)?;
+    for (field, theme) in [
+        ("theme", &changed.theme),
+        ("admin_theme", &changed.admin_theme),
+    ] {
+        if !app.assets.has_theme(theme) {
+            let errors = BTreeMap::from([(field.to_owned(), "Choose a theme.".to_owned())]);
+            return Ok(visitor.invalid("AdminSite", site_props(&app).await?, &errors));
+        }
+    }
     let errors = match app.layout.save_site(&original, &changed).await {
         Ok(()) => return Ok(Redirect::to("/admin/site").into_response()),
         Err(EntityError::Invalid(errors)) => errors,

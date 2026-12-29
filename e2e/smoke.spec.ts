@@ -93,6 +93,15 @@ async function visit(
   await expect(page.locator('html'), path).toHaveAttribute('data-theme', theme);
   await page.screenshot({ path: shot, fullPage: true });
   expect(problems, path).toEqual([]);
+  // Nothing may make the page scroll sideways, and plain lists have no indent.
+  const layout = await page.evaluate(() => ({
+    wider: document.documentElement.scrollWidth - window.innerWidth,
+    indented: [...document.querySelectorAll('ul.plain')].filter(
+      (list) => getComputedStyle(list).paddingLeft !== '0px',
+    ).length,
+  }));
+  expect(layout.wider, `${path} scrolls sideways`).toBeLessThanOrEqual(0);
+  expect(layout.indented, `${path} has an indented plain list`).toBe(0);
 }
 
 /** Adds a content type with a date and a date and time, and content that has them. */
@@ -147,6 +156,16 @@ async function addEvent(page: Page): Promise<string> {
       },
     },
   });
+  // A title that is one long word must not widen the page.
+  await page.request.post('/node/add/event', {
+    headers,
+    data: {
+      title: 'Averyveryverylongtitlethathasnospacesinitatallsothatitcannotbebrokenanywhere'.repeat(3),
+      state: 'published',
+      alias: '/long',
+      fields: {},
+    },
+  });
   return '/party';
 }
 
@@ -164,14 +183,14 @@ for (const theme of themes) {
     await openRegistration(admin);
     const article = await addArticle(admin, `A page in the ${theme} theme`);
     const event = await addEvent(admin);
-    for (const path of [...adminPages, event, '/events']) {
+    for (const path of [...adminPages, event, '/events', '/long', '/node/add/event']) {
       await visit(admin, adminProblems, path, theme, `${dir}/admin-${name(path)}.png`);
     }
 
     // A visitor who is not logged in, so server-side rendering is used.
     const visitor = await browser.newPage();
     const visitorProblems = watch(visitor);
-    for (const path of [...publicPages, article, event, '/events']) {
+    for (const path of [...publicPages, article, event, '/events', '/long']) {
       await visit(visitor, visitorProblems, path, theme, `${dir}/visitor-${name(path)}.png`);
     }
     await visit(visitor, visitorProblems, '/node/999999', theme, `${dir}/visitor-missing.png`, 404);
