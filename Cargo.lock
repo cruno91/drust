@@ -3028,6 +3028,7 @@ dependencies = [
  "dotenvy",
  "image",
  "object_store",
+ "openidconnect",
  "reqwest 0.13.5",
  "rustpal-api",
  "rustpal-auth",
@@ -3051,6 +3052,7 @@ dependencies = [
  "tower-http 0.7.1",
  "tracing",
  "tracing-subscriber",
+ "url",
 ]
 
 [[package]]

@@ -82,6 +82,7 @@ async fn props(app: &App, visitor: &Visitor) -> Result<Value> {
         "tokens": tokens,
         "days": TOKEN_DAYS,
         "email": email,
+        "providers": crate::sso::account_providers(app, id).await?,
         "profile": { "fields": form_fields, "values": fields, "content": linked },
     }))
 }

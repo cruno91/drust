@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use openidconnect::{
     AuthorizationCode, ClientId, ClientSecret, CsrfToken, EndpointMaybeSet, EndpointNotSet,
-    EndpointSet, IssuerUrl, Nonce, PkceCodeChallenge, PkceCodeVerifier,
-    RedirectUrl, Scope, TokenResponse,
+    EndpointSet, IssuerUrl, Nonce, PkceCodeChallenge, PkceCodeVerifier, RedirectUrl, Scope,
+    TokenResponse,
     core::{CoreAuthenticationFlow, CoreClient, CoreProviderMetadata},
     reqwest,
 };
@@ -20,8 +20,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 
 use crate::{
-    Error, NewUser, Result, User, UserId,
-    login_limit,
+    Error, NewUser, Result, User, UserId, login_limit,
     user::{hash_token, new_token},
 };
 
@@ -139,11 +138,10 @@ impl Provider {
 
     /// The providers that people can sign in with: ID and label.
     pub async fn enabled(db: &PgPool) -> Result<Vec<(String, String)>> {
-        let rows = sqlx::query!(
-            "SELECT id, label FROM oidc_provider WHERE enabled ORDER BY lower(label)"
-        )
-        .fetch_all(db)
-        .await?;
+        let rows =
+            sqlx::query!("SELECT id, label FROM oidc_provider WHERE enabled ORDER BY lower(label)")
+                .fetch_all(db)
+                .await?;
         Ok(rows.into_iter().map(|row| (row.id, row.label)).collect())
     }
 
@@ -170,9 +168,7 @@ impl Provider {
             return Err(Error::InvalidProvider("Enter the client ID."));
         }
         let secret = match settings.client_secret.map(str::trim) {
-            Some(secret) if !secret.is_empty() => {
-                Some(key.seal(CLIENT_SECRET, secret.as_bytes())?)
-            }
+            Some(secret) if !secret.is_empty() => Some(key.seal(CLIENT_SECRET, secret.as_bytes())?),
             _ => None,
         };
         sqlx::query!(
@@ -207,10 +203,7 @@ fn check_issuer(issuer: &str) -> Result<String> {
     let issuer = issuer.trim();
     let url = url::Url::parse(issuer)
         .map_err(|_| Error::InvalidProvider("Enter the address of the provider."))?;
-    let local = matches!(
-        url.host_str(),
-        Some("localhost" | "127.0.0.1" | "[::1]")
-    );
+    let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
     let allowed = url.scheme() == "https" || (url.scheme() == "http" && local);
     if !allowed || url.host_str().is_none() || !url.username().is_empty() {
         return Err(Error::InvalidProvider(
@@ -235,8 +228,14 @@ async fn stored(db: &PgPool, id: &str) -> Result<Stored> {
     .ok_or(Error::SignIn("unknown or disabled provider"))
 }
 
-type Client =
-    CoreClient<EndpointSet, EndpointNotSet, EndpointNotSet, EndpointNotSet, EndpointMaybeSet, EndpointMaybeSet>;
+type Client = CoreClient<
+    EndpointSet,
+    EndpointNotSet,
+    EndpointNotSet,
+    EndpointNotSet,
+    EndpointMaybeSet,
+    EndpointMaybeSet,
+>;
 
 /// Finds out what the provider offers, and sets up the client for it.
 async fn connect(
@@ -259,9 +258,9 @@ async fn connect(
     let secret = match &stored.secret {
         Some(sealed) => {
             let plain = key.open(CLIENT_SECRET, sealed)?;
-            Some(ClientSecret::new(
-                String::from_utf8(plain).map_err(|_| Error::SignIn("the client secret is unreadable"))?,
-            ))
+            Some(ClientSecret::new(String::from_utf8(plain).map_err(
+                |_| Error::SignIn("the client secret is unreadable"),
+            )?))
         }
         None => None,
     };
@@ -369,7 +368,9 @@ pub async fn finish(
     .ok_or(Error::SignIn("the sign-in is unknown or too old"))?;
     let link_user = row.link_user_id.map(UserId);
     if link_user.is_some() && link_user != current_user {
-        return Err(Error::SignIn("the person who started linking is not logged in"));
+        return Err(Error::SignIn(
+            "the person who started linking is not logged in",
+        ));
     }
     let pending: Pending = serde_json::from_slice(&key.open(LOGIN_SECRET, &row.secret)?)
         .map_err(|_| Error::SignIn("the sign-in could not be read"))?;
@@ -434,7 +435,15 @@ pub async fn finish(
         add_identity(db, provider, &subject, user).await?;
         return Ok(SignedIn::User(user));
     }
-    create(db, provider, &subject, &email, username.as_deref(), accounts).await
+    create(
+        db,
+        provider,
+        &subject,
+        &email,
+        username.as_deref(),
+        accounts,
+    )
+    .await
 }
 
 async fn ensure_active(db: &PgPool, user: UserId) -> Result<()> {
@@ -478,7 +487,9 @@ async fn add_identity(db: &PgPool, provider: &str, subject: &str, user: UserId) 
     .fetch_one(db)
     .await?;
     if taken {
-        return Err(Error::SignIn("the account has another identity at this provider"));
+        return Err(Error::SignIn(
+            "the account has another identity at this provider",
+        ));
     }
     sqlx::query!(
         "INSERT INTO user_identity (provider, subject, user_id) VALUES ($1, $2, $3)",
@@ -515,7 +526,11 @@ async fn create(
         .chars()
         .take(40)
         .collect();
-    let base = if base.is_empty() { "user".to_owned() } else { base };
+    let base = if base.is_empty() {
+        "user".to_owned()
+    } else {
+        base
+    };
     let active = accounts == NewAccounts::Open;
     for attempt in 1..=20 {
         let name = if attempt == 1 {
@@ -564,7 +579,10 @@ pub async fn identities(db: &PgPool, user: UserId) -> Result<Vec<(String, String
     )
     .fetch_all(db)
     .await?;
-    Ok(rows.into_iter().map(|row| (row.provider, row.label)).collect())
+    Ok(rows
+        .into_iter()
+        .map(|row| (row.provider, row.label))
+        .collect())
 }
 
 /// Removes the link between an account and a provider.

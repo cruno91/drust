@@ -19,6 +19,7 @@
     tokens: Token[];
     days: number[];
     email: string | null;
+    providers: { id: string; label: string; linked: boolean }[];
     profile: {
       fields: FormField[];
       values: Record<string, FieldValue[]>;
@@ -28,7 +29,7 @@
     errors: Errors;
     emailNotice?: string;
   }
-  let { tokens, days, email, profile, errors: saved, emailNotice }: Props = $props();
+  let { tokens, days, email, providers, profile, errors: saved, emailNotice }: Props = $props();
 
   const emailChange = useForm({ email: '', password: '' });
 
@@ -133,6 +134,28 @@
   </Field>
   <button disabled={emailChange.processing}>Change email address</button>
 </form>
+
+{#if providers.length}
+  <h2>Other ways to log in</h2>
+  <ul class="plain">
+    {#each providers as provider (provider.id)}
+      <li class="row">
+        <span>{provider.label}</span>
+        {#if provider.linked}
+          <button
+            class="secondary"
+            aria-label={`Unlink ${provider.label}`}
+            onclick={() => router.post(`/user/account/sso/${provider.id}/unlink`)}
+          >
+            Unlink
+          </button>
+        {:else}
+          <a href={`/user/account/sso/${provider.id}`}>Link this account</a>
+        {/if}
+      </li>
+    {/each}
+  </ul>
+{/if}
 
 <h2>Two-factor login</h2>
 <p><Link href="/user/account/two-factor">Set up or change two-factor login</Link></p>

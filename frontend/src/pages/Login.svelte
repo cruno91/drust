@@ -3,7 +3,12 @@
   import { Link, useForm } from '@inertiajs/svelte';
   import Field from '../lib/Field.svelte';
 
-  let { canRegister, notice }: { canRegister: boolean; notice: string | null } = $props();
+  interface Props {
+    canRegister: boolean;
+    notice: string | null;
+    providers: { id: string; label: string }[];
+  }
+  let { canRegister, notice, providers }: Props = $props();
 
   const form = useForm({ name: '', password: '' });
 
@@ -26,6 +31,15 @@
   </Field>
   <button disabled={form.processing}>Log in</button>
 </form>
+{#if providers.length}
+  <h2>Or log in with</h2>
+  <ul class="plain">
+    {#each providers as provider (provider.id)}
+      <!-- A plain link: the provider's page is another website. -->
+      <li><a href={`/user/sso/${provider.id}`}>{provider.label}</a></li>
+    {/each}
+  </ul>
+{/if}
 <p>
   <Link href="/user/password">Forgot your password?</Link>
   {#if canRegister}

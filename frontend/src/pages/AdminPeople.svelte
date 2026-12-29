@@ -49,7 +49,10 @@
 <Title text="People" />
 
 <h1>People</h1>
-<p><Link href="/admin/people/settings">Account settings</Link></p>
+<p>
+  <Link href="/admin/people/settings">Account settings</Link> ·
+  <Link href="/admin/people/sso">Single sign-on</Link>
+</p>
 {#if waiting.length}
   <h2>Waiting for approval</h2>
   <ul class="plain">

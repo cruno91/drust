@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM oidc_login\n        WHERE state_hash = $1 AND provider = $2 AND expires_at > now()\n        RETURNING secret, link_user_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "secret",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "oidc_login",
+            "name": "secret"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "link_user_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "oidc_login",
+            "name": "link_user_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "34dbd51cc430abc03c1e7afa01c5c2020d50e74da18dbec938490d1e1784f7eb"
+}

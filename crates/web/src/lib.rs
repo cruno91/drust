@@ -16,6 +16,7 @@ mod renderer;
 mod reports;
 mod session;
 mod setup;
+mod sso;
 mod taxonomy;
 mod two_factor;
 mod views;
@@ -225,6 +226,8 @@ impl App {
                 "/user/login/code",
                 get(two_factor::code_form).post(two_factor::check_code),
             )
+            .route("/user/sso/{provider}", get(sso::sign_in))
+            .route("/user/sso/{provider}/callback", get(sso::finish))
             .route("/user/logout", post(session::log_out))
             .route(
                 "/user/register",
@@ -264,6 +267,8 @@ impl App {
                 "/user/account/two-factor/recovery",
                 post(two_factor::new_recovery_codes),
             )
+            .route("/user/account/sso/{provider}", get(sso::link))
+            .route("/user/account/sso/{provider}/unlink", post(sso::unlink))
             .route("/user/account/tokens", post(account::create_token))
             .route(
                 "/user/account/tokens/{id}/delete",
@@ -349,6 +354,8 @@ impl App {
                 "/admin/people/settings",
                 get(admin::account_settings).post(admin::save_account_settings),
             )
+            .route("/admin/people/sso", get(sso::admin).post(sso::save))
+            .route("/admin/people/sso/{id}/delete", post(sso::delete))
             .route("/admin/people/{id}", post(admin::update_user))
             .route(
                 "/admin/people/{id}/two-factor/reset",

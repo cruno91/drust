@@ -62,7 +62,9 @@ async fn sign_in(
     link: Option<UserId>,
     tricks: Tricks,
 ) -> Result<SignedIn, Error> {
-    let start = oidc::begin(db, &key(), "work", REDIRECT, link).await.unwrap();
+    let start = oidc::begin(db, &key(), "work", REDIRECT, link)
+        .await
+        .unwrap();
     let (code, state) = mock.sign_in(&start.url, identity, tricks);
     let answer = Answer {
         code: &code,
@@ -72,7 +74,12 @@ async fn sign_in(
     oidc::finish(db, &key(), "work", REDIRECT, &answer, link, accounts).await
 }
 
-async fn plain(db: &PgPool, mock: &Mock, identity: Identity, accounts: NewAccounts) -> Result<SignedIn, Error> {
+async fn plain(
+    db: &PgPool,
+    mock: &Mock,
+    identity: Identity,
+    accounts: NewAccounts,
+) -> Result<SignedIn, Error> {
     sign_in(db, mock, identity, accounts, None, Tricks::default()).await
 }
 
@@ -91,7 +98,9 @@ async fn a_verified_email_links_to_the_account_that_has_it(db: PgPool) {
     let mock = Mock::start().await;
     provider(&db, &mock).await;
     let id = person(&db, "ada", Some("Ada@Example.com")).await;
-    let result = plain(&db, &mock, ada(true), NewAccounts::Closed).await.unwrap();
+    let result = plain(&db, &mock, ada(true), NewAccounts::Closed)
+        .await
+        .unwrap();
     assert_eq!(result, SignedIn::User(id));
     assert_eq!(count(&db, "users").await, 1);
 
@@ -100,7 +109,9 @@ async fn a_verified_email_links_to_the_account_that_has_it(db: PgPool) {
         email: Some("other@example.com"),
         ..ada(true)
     };
-    let again = plain(&db, &mock, changed, NewAccounts::Closed).await.unwrap();
+    let again = plain(&db, &mock, changed, NewAccounts::Closed)
+        .await
+        .unwrap();
     assert_eq!(again, SignedIn::User(id));
 }
 
@@ -137,10 +148,13 @@ async fn blocked_and_unconfirmed_accounts_are_not_linked_by_email(db: PgPool) {
     ));
     assert_eq!(count(&db, "identity").await, 0);
 
-    sqlx::query!("UPDATE users SET active = true, signup = 'unverified' WHERE id = $1", id.0)
-        .execute(&db)
-        .await
-        .unwrap();
+    sqlx::query!(
+        "UPDATE users SET active = true, signup = 'unverified' WHERE id = $1",
+        id.0
+    )
+    .execute(&db)
+    .await
+    .unwrap();
     assert!(matches!(
         plain(&db, &mock, ada(true), NewAccounts::Open).await,
         Err(Error::SignIn(_))
@@ -153,7 +167,9 @@ async fn a_linked_account_that_was_blocked_cannot_sign_in(db: PgPool) {
     let mock = Mock::start().await;
     provider(&db, &mock).await;
     let id = person(&db, "ada", Some("ada@example.com")).await;
-    plain(&db, &mock, ada(true), NewAccounts::Closed).await.unwrap();
+    plain(&db, &mock, ada(true), NewAccounts::Closed)
+        .await
+        .unwrap();
     User::set_active(&db, id, false).await.unwrap();
     assert!(matches!(
         plain(&db, &mock, ada(true), NewAccounts::Closed).await,
@@ -169,14 +185,29 @@ async fn new_accounts_follow_the_registration_setting(db: PgPool) {
     assert!(matches!(closed, Err(Error::SignIn(_))));
     assert_eq!(count(&db, "users").await, 0);
 
-    let SignedIn::User(id) = plain(&db, &mock, ada(true), NewAccounts::Open).await.unwrap() else {
+    let SignedIn::User(id) = plain(&db, &mock, ada(true), NewAccounts::Open)
+        .await
+        .unwrap()
+    else {
         panic!("expected an account");
     };
     let session = User::start_session(&db, id, true).await.unwrap();
-    assert_eq!(User::from_session(&db, &session).await.unwrap().unwrap().name, "ada");
+    assert_eq!(
+        User::from_session(&db, &session)
+            .await
+            .unwrap()
+            .unwrap()
+            .name,
+        "ada"
+    );
     assert!(User::is_sso_session(&db, &session).await.unwrap());
     // Nobody knows its password, so only the provider gets in.
-    assert_eq!(User::log_in(&db, "ada", "", "192.0.2.1".parse().unwrap()).await.unwrap(), None);
+    assert_eq!(
+        User::log_in(&db, "ada", "", "192.0.2.1".parse().unwrap())
+            .await
+            .unwrap(),
+        None
+    );
 
     // The same name is taken, so another one is used.
     let second = Identity {
@@ -195,7 +226,9 @@ async fn new_accounts_follow_the_registration_setting(db: PgPool) {
 async fn accounts_that_need_approval_wait_for_it(db: PgPool) {
     let mock = Mock::start().await;
     provider(&db, &mock).await;
-    let result = plain(&db, &mock, ada(true), NewAccounts::NeedsApproval).await.unwrap();
+    let result = plain(&db, &mock, ada(true), NewAccounts::NeedsApproval)
+        .await
+        .unwrap();
     assert_eq!(result, SignedIn::AwaitingApproval);
     let users = User::list(&db).await.unwrap();
     assert_eq!(users.len(), 1);
@@ -211,7 +244,9 @@ async fn accounts_that_need_approval_wait_for_it(db: PgPool) {
 async fn a_state_that_does_not_match_the_browser_is_refused(db: PgPool) {
     let mock = Mock::start().await;
     provider(&db, &mock).await;
-    let start = oidc::begin(&db, &key(), "work", REDIRECT, None).await.unwrap();
+    let start = oidc::begin(&db, &key(), "work", REDIRECT, None)
+        .await
+        .unwrap();
     let (code, state) = mock.sign_in(&start.url, ada(true), Tricks::default());
     for cookie_state in ["", "something else"] {
         let answer = Answer {
@@ -219,7 +254,16 @@ async fn a_state_that_does_not_match_the_browser_is_refused(db: PgPool) {
             state: &state,
             cookie_state,
         };
-        let result = oidc::finish(&db, &key(), "work", REDIRECT, &answer, None, NewAccounts::Open).await;
+        let result = oidc::finish(
+            &db,
+            &key(),
+            "work",
+            REDIRECT,
+            &answer,
+            None,
+            NewAccounts::Open,
+        )
+        .await;
         assert!(matches!(result, Err(Error::SignIn(_))));
     }
     // A state that was never given out.
@@ -228,7 +272,16 @@ async fn a_state_that_does_not_match_the_browser_is_refused(db: PgPool) {
         state: "invented",
         cookie_state: "invented",
     };
-    let result = oidc::finish(&db, &key(), "work", REDIRECT, &answer, None, NewAccounts::Open).await;
+    let result = oidc::finish(
+        &db,
+        &key(),
+        "work",
+        REDIRECT,
+        &answer,
+        None,
+        NewAccounts::Open,
+    )
+    .await;
     assert!(matches!(result, Err(Error::SignIn(_))));
     assert_eq!(count(&db, "users").await, 0);
 }
@@ -237,16 +290,36 @@ async fn a_state_that_does_not_match_the_browser_is_refused(db: PgPool) {
 async fn an_answer_can_be_used_once(db: PgPool) {
     let mock = Mock::start().await;
     provider(&db, &mock).await;
-    let start = oidc::begin(&db, &key(), "work", REDIRECT, None).await.unwrap();
+    let start = oidc::begin(&db, &key(), "work", REDIRECT, None)
+        .await
+        .unwrap();
     let (code, state) = mock.sign_in(&start.url, ada(true), Tricks::default());
     let answer = Answer {
         code: &code,
         state: &state,
         cookie_state: &start.state,
     };
-    let first = oidc::finish(&db, &key(), "work", REDIRECT, &answer, None, NewAccounts::Open).await;
+    let first = oidc::finish(
+        &db,
+        &key(),
+        "work",
+        REDIRECT,
+        &answer,
+        None,
+        NewAccounts::Open,
+    )
+    .await;
     assert!(first.is_ok());
-    let second = oidc::finish(&db, &key(), "work", REDIRECT, &answer, None, NewAccounts::Open).await;
+    let second = oidc::finish(
+        &db,
+        &key(),
+        "work",
+        REDIRECT,
+        &answer,
+        None,
+        NewAccounts::Open,
+    )
+    .await;
     assert!(matches!(second, Err(Error::SignIn(_))));
 }
 
@@ -264,7 +337,15 @@ async fn an_id_token_with_another_nonce_or_audience_is_refused(db: PgPool) {
         audience: Some("another-client".into()),
         ..Tricks::default()
     };
-    let result = sign_in(&db, &mock, ada(true), NewAccounts::Open, None, wrong_audience).await;
+    let result = sign_in(
+        &db,
+        &mock,
+        ada(true),
+        NewAccounts::Open,
+        None,
+        wrong_audience,
+    )
+    .await;
     assert!(matches!(result, Err(Error::SignIn(_))));
     assert_eq!(count(&db, "users").await, 0);
 }
@@ -283,27 +364,52 @@ async fn people_link_a_provider_to_their_own_account_themselves(db: PgPool) {
         email_verified: true,
         name: None,
     };
-    let linked = sign_in(&db, &mock, theirs.clone(), NewAccounts::Closed, Some(ada_id), Tricks::default())
-        .await
-        .unwrap();
+    let linked = sign_in(
+        &db,
+        &mock,
+        theirs.clone(),
+        NewAccounts::Closed,
+        Some(ada_id),
+        Tricks::default(),
+    )
+    .await
+    .unwrap();
     assert_eq!(linked, SignedIn::Linked(ada_id));
     assert_eq!(
         oidc::identities(&db, ada_id).await.unwrap(),
         [("work".to_owned(), "Work account".to_owned())]
     );
     assert_eq!(
-        plain(&db, &mock, theirs.clone(), NewAccounts::Closed).await.unwrap(),
+        plain(&db, &mock, theirs.clone(), NewAccounts::Closed)
+            .await
+            .unwrap(),
         SignedIn::User(ada_id)
     );
 
     // Grace cannot take that identity over, and cannot link a second one.
-    let taken = sign_in(&db, &mock, theirs, NewAccounts::Closed, Some(grace), Tricks::default()).await;
+    let taken = sign_in(
+        &db,
+        &mock,
+        theirs,
+        NewAccounts::Closed,
+        Some(grace),
+        Tricks::default(),
+    )
+    .await;
     assert!(matches!(taken, Err(Error::SignIn(_))));
     let another = Identity {
         subject: "subject-2",
         ..ada(true)
     };
-    let second = sign_in(&db, &mock, another, NewAccounts::Closed, Some(ada_id), Tricks::default()).await;
+    let second = sign_in(
+        &db,
+        &mock,
+        another,
+        NewAccounts::Closed,
+        Some(ada_id),
+        Tricks::default(),
+    )
+    .await;
     assert!(matches!(second, Err(Error::SignIn(_))));
 
     oidc::unlink(&db, ada_id, "work").await.unwrap();
@@ -316,7 +422,9 @@ async fn linking_must_be_finished_by_the_person_who_started_it(db: PgPool) {
     provider(&db, &mock).await;
     let ada_id = person(&db, "ada", None).await;
     let grace = person(&db, "grace", None).await;
-    let start = oidc::begin(&db, &key(), "work", REDIRECT, Some(ada_id)).await.unwrap();
+    let start = oidc::begin(&db, &key(), "work", REDIRECT, Some(ada_id))
+        .await
+        .unwrap();
     let (code, state) = mock.sign_in(&start.url, ada(true), Tricks::default());
     let answer = Answer {
         code: &code,
@@ -324,14 +432,25 @@ async fn linking_must_be_finished_by_the_person_who_started_it(db: PgPool) {
         cookie_state: &start.state,
     };
     for current in [None, Some(grace)] {
-        let start = oidc::begin(&db, &key(), "work", REDIRECT, Some(ada_id)).await.unwrap();
+        let start = oidc::begin(&db, &key(), "work", REDIRECT, Some(ada_id))
+            .await
+            .unwrap();
         let (code, state) = mock.sign_in(&start.url, ada(true), Tricks::default());
         let answer = Answer {
             code: &code,
             state: &state,
             cookie_state: &start.state,
         };
-        let result = oidc::finish(&db, &key(), "work", REDIRECT, &answer, current, NewAccounts::Open).await;
+        let result = oidc::finish(
+            &db,
+            &key(),
+            "work",
+            REDIRECT,
+            &answer,
+            current,
+            NewAccounts::Open,
+        )
+        .await;
         assert!(matches!(result, Err(Error::SignIn(_))));
     }
     let _ = answer;
@@ -392,14 +511,18 @@ async fn the_client_secret_is_sealed_and_never_listed(db: PgPool) {
         .await
         .unwrap();
     assert_eq!(again.unwrap(), stored);
-    plain(&db, &mock, ada(true), NewAccounts::Open).await.unwrap();
+    plain(&db, &mock, ada(true), NewAccounts::Open)
+        .await
+        .unwrap();
 }
 
 #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
 async fn the_state_is_stored_only_as_a_hash(db: PgPool) {
     let mock = Mock::start().await;
     provider(&db, &mock).await;
-    let start = oidc::begin(&db, &key(), "work", REDIRECT, None).await.unwrap();
+    let start = oidc::begin(&db, &key(), "work", REDIRECT, None)
+        .await
+        .unwrap();
     let stored = sqlx::query_scalar!("SELECT state_hash FROM oidc_login")
         .fetch_one(&db)
         .await
@@ -459,17 +582,23 @@ async fn deleting_a_user_removes_their_links_to_providers(db: PgPool) {
     let mock = Mock::start().await;
     provider(&db, &mock).await;
     let id = person(&db, "ada", Some("ada@example.com")).await;
-    plain(&db, &mock, ada(true), NewAccounts::Closed).await.unwrap();
-    oidc::begin(&db, &key(), "work", REDIRECT, Some(id)).await.unwrap();
+    plain(&db, &mock, ada(true), NewAccounts::Closed)
+        .await
+        .unwrap();
+    oidc::begin(&db, &key(), "work", REDIRECT, Some(id))
+        .await
+        .unwrap();
     assert_eq!(count(&db, "identity").await, 1);
     sqlx::query!("DELETE FROM users WHERE id = $1", id.0)
         .execute(&db)
         .await
         .unwrap();
     assert_eq!(count(&db, "identity").await, 0);
-    let waiting = sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM oidc_login WHERE link_user_id IS NOT NULL"#)
-        .fetch_one(&db)
-        .await
-        .unwrap();
+    let waiting = sqlx::query_scalar!(
+        r#"SELECT count(*) AS "n!" FROM oidc_login WHERE link_user_id IS NOT NULL"#
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
     assert_eq!(waiting, 0);
 }

@@ -78,7 +78,12 @@ impl App {
 }
 
 /// A page that only tells the person something.
-fn notice(visitor: &Visitor, heading: &str, message: &str, link: Option<(&str, &str)>) -> Response {
+pub(crate) fn notice(
+    visitor: &Visitor,
+    heading: &str,
+    message: &str,
+    link: Option<(&str, &str)>,
+) -> Response {
     visitor.page(
         "Notice",
         json!({
@@ -437,6 +442,7 @@ pub(crate) async fn login_props(app: &App, query: Option<Query<LoginQuery>>) -> 
     Ok(json!({
         "canRegister": settings.registration != Registration::AdminsOnly,
         "notice": notice,
+        "providers": crate::sso::login_providers(app).await?,
     }))
 }
 

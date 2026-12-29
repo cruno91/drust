@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE users SET active = true, signup = 'unverified' WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "85a32587a6ec47f84a47f7fbb6dbd252aeb7c52961f49ec1de4839a35c1e74de"
+}
