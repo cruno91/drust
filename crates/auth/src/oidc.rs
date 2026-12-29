@@ -44,6 +44,7 @@ pub struct Provider {
     pub client_id: String,
     pub has_secret: bool,
     pub enabled: bool,
+    pub link_by_email: bool,
 }
 
 /// What administrators enter for a provider.
@@ -56,6 +57,7 @@ pub struct ProviderSettings<'a> {
     /// `None` keeps the one that is saved, and without one, there is none.
     pub client_secret: Option<&'a str>,
     pub enabled: bool,
+    pub link_by_email: bool,
 }
 
 /// What a new sign-in leads to for a person without an account.
@@ -106,6 +108,7 @@ fn row_to_provider(
     client_id: String,
     has_secret: bool,
     enabled: bool,
+    link_by_email: bool,
 ) -> Provider {
     Provider {
         id,
@@ -114,13 +117,14 @@ fn row_to_provider(
         client_id,
         has_secret,
         enabled,
+        link_by_email,
     }
 }
 
 impl Provider {
     pub async fn list(db: &PgPool) -> Result<Vec<Self>> {
         let rows = sqlx::query!(
-            r#"SELECT id, label, issuer, client_id, client_secret IS NOT NULL AS "has_secret!", enabled
+            r#"SELECT id, label, issuer, client_id, client_secret IS NOT NULL AS "has_secret!", enabled, link_by_email
             FROM oidc_provider ORDER BY lower(label)"#
         )
         .fetch_all(db)
@@ -135,6 +139,7 @@ impl Provider {
                     row.client_id,
                     row.has_secret,
                     row.enabled,
+                    row.link_by_email,
                 )
             })
             .collect())
@@ -190,16 +195,18 @@ impl Provider {
                 .await?;
         }
         sqlx::query!(
-            "INSERT INTO oidc_provider (id, label, issuer, client_id, client_secret, enabled)
-            VALUES ($1, $2, $3, $4, $5, $6)
+            "INSERT INTO oidc_provider (id, label, issuer, client_id, client_secret, enabled, link_by_email)
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
             ON CONFLICT (id) DO UPDATE SET label = $2, issuer = $3, client_id = $4,
-                client_secret = coalesce($5, oidc_provider.client_secret), enabled = $6",
+                client_secret = coalesce($5, oidc_provider.client_secret), enabled = $6,
+                link_by_email = $7",
             id,
             label,
             issuer,
             client_id,
             secret,
-            settings.enabled
+            settings.enabled,
+            settings.link_by_email
         )
         .execute(&mut *tx)
         .await?;
@@ -469,6 +476,19 @@ pub async fn finish(
     .fetch_optional(db)
     .await?;
     if let Some(existing) = existing {
+        // Unless the administrators trust this provider to verify addresses,
+        // an address that is taken is not a way in. The new account would
+        // collide with it, so the person gets the same failure page.
+        let trusted = sqlx::query_scalar!(
+            "SELECT link_by_email FROM oidc_provider WHERE id = $1",
+            provider
+        )
+        .fetch_optional(db)
+        .await?
+        .unwrap_or(false);
+        if !trusted {
+            return Err(Error::SignIn("the provider may not link accounts by email"));
+        }
         // The provider vouches for the address, but a blocked account, or one
         // that was never confirmed, stays as it is.
         if !existing.active || !existing.confirmed {

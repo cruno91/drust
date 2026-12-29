@@ -237,6 +237,7 @@ async fn admin_props(app: &App) -> Result<Value> {
                 "clientId": provider.client_id,
                 "hasSecret": provider.has_secret,
                 "enabled": provider.enabled,
+                "linkByEmail": provider.link_by_email,
                 "callback": callback(app, &provider.id),
             })
         })
@@ -266,6 +267,8 @@ pub(crate) struct ProviderForm {
     #[serde(default, rename = "clientSecret")]
     client_secret: String,
     enabled: bool,
+    #[serde(default, rename = "linkByEmail")]
+    link_by_email: bool,
 }
 
 pub(crate) async fn save(
@@ -288,6 +291,7 @@ pub(crate) async fn save(
         client_id: &form.client_id,
         client_secret: Some(&form.client_secret),
         enabled: form.enabled,
+        link_by_email: form.link_by_email,
     };
     match Provider::save(&app.db, key, &settings).await {
         Ok(()) => {

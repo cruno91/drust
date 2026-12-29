@@ -30,6 +30,10 @@ fn ada(verified: bool) -> Identity {
 }
 
 async fn provider(db: &PgPool, mock: &Mock) {
+    provider_linking(db, mock, true).await;
+}
+
+async fn provider_linking(db: &PgPool, mock: &Mock, link_by_email: bool) {
     let settings = ProviderSettings {
         id: "work",
         label: "Work account",
@@ -37,6 +41,7 @@ async fn provider(db: &PgPool, mock: &Mock) {
         client_id: CLIENT_ID,
         client_secret: Some(CLIENT_SECRET),
         enabled: true,
+        link_by_email,
     };
     Provider::save(db, &key(), &settings).await.unwrap();
 }
@@ -504,6 +509,7 @@ async fn the_client_secret_is_sealed_and_never_listed(db: PgPool) {
         client_id: CLIENT_ID,
         client_secret: None,
         enabled: true,
+        link_by_email: true,
     };
     Provider::save(&db, &key(), &settings).await.unwrap();
     let again = sqlx::query_scalar!("SELECT client_secret FROM oidc_provider WHERE id = 'work'")
@@ -564,6 +570,7 @@ async fn providers_are_checked_when_saved(db: PgPool) {
         client_id,
         client_secret: None,
         enabled: true,
+        link_by_email: true,
     };
     for settings in [
         bad("Work Account", "https://id.example.com", "x"),
@@ -723,4 +730,69 @@ async fn an_account_has_one_identity_at_a_provider_even_when_links_race(db: PgPo
     };
     assert!(insert("one").await.is_ok());
     assert!(insert("two").await.is_err());
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_provider_that_may_not_link_by_email_never_links_an_existing_account(db: PgPool) {
+    let mock = Mock::start().await;
+    provider_linking(&db, &mock, false).await;
+    person(&db, "ada", Some("ada@example.com")).await;
+    // Whether or not registration is open, the person gets the failure.
+    for accounts in [NewAccounts::Open, NewAccounts::Closed] {
+        let result = plain(&db, &mock, ada(true), accounts).await;
+        assert!(matches!(result, Err(Error::SignIn(_))));
+    }
+    assert_eq!(count(&db, "identity").await, 0);
+    assert_eq!(count(&db, "users").await, 1);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_provider_that_may_not_link_by_email_still_makes_new_accounts_and_known_links_work(
+    db: PgPool,
+) {
+    let mock = Mock::start().await;
+    provider_linking(&db, &mock, false).await;
+    let SignedIn::User(first) = plain(&db, &mock, ada(true), NewAccounts::Open)
+        .await
+        .unwrap()
+    else {
+        panic!("expected an account");
+    };
+    assert_eq!(count(&db, "users").await, 1);
+    // Signing in again finds the identity, not the email.
+    let SignedIn::User(again) = plain(&db, &mock, ada(true), NewAccounts::Closed)
+        .await
+        .unwrap()
+    else {
+        panic!("expected the same account");
+    };
+    assert_eq!(first, again);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn the_owner_can_link_explicitly_when_the_provider_may_not_link_by_email(db: PgPool) {
+    let mock = Mock::start().await;
+    provider_linking(&db, &mock, false).await;
+    let id = person(&db, "ada", Some("ada@example.com")).await;
+    let linked = sign_in(
+        &db,
+        &mock,
+        ada(true),
+        NewAccounts::Closed,
+        Some(id),
+        Tricks::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(linked, SignedIn::Linked(id));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn new_providers_do_not_link_by_email_until_an_administrator_says_so(db: PgPool) {
+    let mock = Mock::start().await;
+    provider_linking(&db, &mock, false).await;
+    let listed = Provider::list(&db).await.unwrap();
+    assert!(!listed[0].link_by_email);
+    provider_linking(&db, &mock, true).await;
+    assert!(Provider::list(&db).await.unwrap()[0].link_by_email);
 }

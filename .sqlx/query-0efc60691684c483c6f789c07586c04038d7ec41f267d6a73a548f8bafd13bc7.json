@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, label, issuer, client_id, client_secret IS NOT NULL AS \"has_secret!\", enabled\n            FROM oidc_provider ORDER BY lower(label)",
+  "query": "SELECT id, label, issuer, client_id, client_secret IS NOT NULL AS \"has_secret!\", enabled, link_by_email\n            FROM oidc_provider ORDER BY lower(label)",
   "describe": {
     "columns": [
       {
@@ -63,6 +63,17 @@
             "name": "enabled"
           }
         }
+      },
+      {
+        "ordinal": 6,
+        "name": "link_by_email",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "oidc_provider",
+            "name": "link_by_email"
+          }
+        }
       }
     ],
     "parameters": {
@@ -74,8 +85,9 @@
       false,
       false,
       null,
+      false,
       false
     ]
   },
-  "hash": "7588449da05ebaeace2d50b4cf13d113580275baaea3553f6e9895db18ef5d79"
+  "hash": "0efc60691684c483c6f789c07586c04038d7ec41f267d6a73a548f8bafd13bc7"
 }

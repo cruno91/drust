@@ -46,7 +46,11 @@ CREATE TABLE oidc_provider (
     client_id text NOT NULL,
     -- Sealed with SECRET_KEY. Missing for a client without a secret.
     client_secret bytea,
-    enabled boolean NOT NULL DEFAULT true
+    enabled boolean NOT NULL DEFAULT true,
+    -- Whether someone the provider says owns an email address may sign in to
+    -- the local account with that address. Off unless an administrator trusts
+    -- the provider to verify addresses.
+    link_by_email boolean NOT NULL DEFAULT false
 );
 
 -- One row for each sign-in in progress, found by the hash of its state. The

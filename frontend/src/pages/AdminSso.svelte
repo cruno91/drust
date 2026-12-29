@@ -11,6 +11,7 @@
     clientId: string;
     hasSecret: boolean;
     enabled: boolean;
+    linkByEmail: boolean;
     callback: string;
   }
   interface Props {
@@ -28,6 +29,7 @@
     clientId: '',
     clientSecret: '',
     enabled: true,
+    linkByEmail: false,
   });
 
   function edit(provider: Provider) {
@@ -37,6 +39,7 @@
     form.clientId = provider.clientId;
     form.clientSecret = '';
     form.enabled = provider.enabled;
+    form.linkByEmail = provider.linkByEmail;
   }
 
   function save(event: SubmitEvent) {
@@ -128,5 +131,13 @@
     <input type="checkbox" bind:checked={form.enabled} />
     Offer this on the login page
   </label>
+  <label class="check">
+    <input type="checkbox" bind:checked={form.linkByEmail} />
+    Link existing accounts by verified email
+  </label>
+  <p class="muted">
+    Anyone the provider says owns an email address can sign in to the local account with that
+    address, so only turn this on for providers that verify email properly.
+  </p>
   <button disabled={form.processing || !secretKeySet}>Save provider</button>
 </form>

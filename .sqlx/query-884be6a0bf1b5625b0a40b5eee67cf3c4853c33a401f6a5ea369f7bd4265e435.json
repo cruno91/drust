@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO oidc_provider (id, label, issuer, client_id, client_secret, enabled, link_by_email)\n            VALUES ($1, $2, $3, $4, $5, $6, $7)\n            ON CONFLICT (id) DO UPDATE SET label = $2, issuer = $3, client_id = $4,\n                client_secret = coalesce($5, oidc_provider.client_secret), enabled = $6,\n                link_by_email = $7",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Bytea",
+        "Bool",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "884be6a0bf1b5625b0a40b5eee67cf3c4853c33a401f6a5ea369f7bd4265e435"
+}

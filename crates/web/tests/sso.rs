@@ -33,6 +33,7 @@ async fn provider(db: &PgPool, mock: &Mock) {
         client_id: CLIENT_ID,
         client_secret: Some(CLIENT_SECRET),
         enabled: true,
+        link_by_email: true,
     };
     Provider::save(db, &SecretKey::parse(KEY).unwrap(), &settings)
         .await
@@ -475,4 +476,24 @@ async fn providers_cannot_be_added_without_a_secret_key(db: PgPool) {
         admin.get("/admin/people/sso").await.props()["secretKeySet"],
         false
     );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn providers_do_not_link_by_email_unless_the_form_says_so(db: PgPool) {
+    let site = Client::site(&db, true).await;
+    let admin = site.log_in("admin").await;
+    let mut form = json!({
+        "id": "work", "label": "Work account", "issuer": "https://id.example.com",
+        "clientId": "abc", "clientSecret": "s", "enabled": true,
+    });
+    assert_eq!(
+        admin.post("/admin/people/sso", form.clone()).await.status,
+        StatusCode::SEE_OTHER
+    );
+    let page = admin.get("/admin/people/sso").await;
+    assert_eq!(page.props()["providers"][0]["linkByEmail"], false);
+    form["linkByEmail"] = Value::from(true);
+    admin.post("/admin/people/sso", form).await;
+    let page = admin.get("/admin/people/sso").await;
+    assert_eq!(page.props()["providers"][0]["linkByEmail"], true);
 }
