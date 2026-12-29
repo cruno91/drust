@@ -1965,15 +1965,18 @@ name = "rustpal-auth"
 version = "0.1.0"
 dependencies = [
  "argon2",
+ "hmac",
  "rand",
  "rustpal-cache",
  "rustpal-core",
  "rustpal-db",
  "serde_json",
+ "sha1",
  "sha2",
  "sqlx",
  "thiserror",
  "tokio",
+ "url",
 ]
 
 [[package]]
