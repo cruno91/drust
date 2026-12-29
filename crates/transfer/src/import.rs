@@ -18,7 +18,7 @@ use sqlx::{PgConnection, PgPool};
 use crate::{
     Change, Items, Report, Result, Snapshot,
     references::{Kind, replace_references},
-    snapshot::{fill_defaults, is_known},
+    snapshot::{EXPORT, FORMAT, fill_defaults, is_known},
 };
 
 /// Every site has these, so files without them are not a whole site.
@@ -43,23 +43,129 @@ pub async fn import(
     confirmed: Option<&Report>,
 ) -> Result<(Report, bool)> {
     let mut items = items.clone();
+    // Files from before themes say nothing about them.
+    let themes_missing = items
+        .get("site")
+        .is_some_and(|site| site.get("theme").is_none() && site.get("admin_theme").is_none());
     for (name, item) in &mut items {
         fill_defaults(name, item);
     }
-    // Every site has account settings, so files from before they existed mean
-    // the defaults.
-    items
-        .entry("accounts".to_owned())
-        .or_insert_with(|| json!(AccountSettings::default()));
+    // The version is about the file, not about the site.
+    let version = items.remove(EXPORT);
+    let format = match &version {
+        None => 1,
+        Some(item) => item["format"].as_u64().unwrap_or(0),
+    };
     let mut tx = db.begin().await?;
     // Nobody else changes the setup in the meantime.
     sqlx::query!("LOCK TABLE config, roles IN SHARE ROW EXCLUSIVE MODE")
         .execute(&mut *tx)
         .await?;
-    let current = Snapshot::take(&mut tx).await?.items;
+    let mut current = Snapshot::take(&mut tx).await?.items;
+    current.remove(EXPORT);
+    let mut notes = Vec::new();
+    // Every site has account settings. Files from before they were exported
+    // leave the site's own as they are; newer files without them mean the
+    // defaults.
+    if !items.contains_key("accounts") {
+        let default = json!(AccountSettings::default());
+        let own = current.get("accounts").filter(|_| format == 1);
+        if let Some(own) = own.filter(|own| **own != default) {
+            let fields = own["fields"].as_array().map_or(0, Vec::len);
+            notes.push(format!(
+                "This file is from before account settings were exported, so the site's account \
+                 settings are kept: who may register, and {fields} profile {}.",
+                if fields == 1 { "field" } else { "fields" }
+            ));
+        }
+        items.insert("accounts".to_owned(), own.cloned().unwrap_or(default));
+    }
+    // Files from before themes leave the site's own themes as they are.
+    if format == 1
+        && themes_missing
+        && let Some(own) = current.get("site").cloned()
+        && let Some(site) = items.get_mut("site")
+    {
+        let [theme, admin] = ["theme", "admin_theme"].map(|key| own[key].clone());
+        if theme != json!("default") || admin != json!("default") {
+            let [first, second] = [&theme, &admin].map(|theme| theme.as_str().unwrap_or_default());
+            notes.push(format!(
+                "This file is from before themes, so the site keeps its themes: {first} for the \
+                 site and {second} for administration pages."
+            ));
+        }
+        site["theme"] = theme;
+        site["admin_theme"] = admin;
+    }
+    // Files from before image styles were exported have none. They leave the
+    // site's own as they are, but the ones they do have are imported.
+    if (1..2).contains(&format) {
+        let own: Vec<_> = current
+            .iter()
+            .filter(|(name, _)| name.starts_with(IMAGE_STYLE_PREFIX))
+            .filter(|(name, _)| !items.contains_key(*name))
+            .map(|(name, item)| (name.clone(), item.clone()))
+            .collect();
+        if !own.is_empty() {
+            let count = own.len();
+            let these = if count == 1 {
+                "The image style"
+            } else {
+                "The image styles"
+            };
+            notes.push(format!(
+                "This file was exported before image styles were. {these} of the site that \
+                 are not in it are kept ({count})."
+            ));
+        }
+        items.extend(own);
+    } else if !items
+        .keys()
+        .any(|name| name.starts_with(IMAGE_STYLE_PREFIX))
+    {
+        let count = current
+            .keys()
+            .filter(|name| name.starts_with(IMAGE_STYLE_PREFIX))
+            .count();
+        if count > 0 {
+            let all = if count == 1 {
+                "the site's image style will be".to_owned()
+            } else {
+                format!("all {count} image styles of the site will be")
+            };
+            notes.push(format!(
+                "This file has no image styles, so {all} deleted. Images that use them will \
+                 stop working."
+            ));
+        }
+    }
     // Files from before there were workflows have none. They leave the site's
     // own as they are.
+    let mut problems = Vec::new();
     if !items.keys().any(|name| name.starts_with(WORKFLOW_PREFIX)) {
+        // Only files from before workflows have permissions that the update
+        // changed. Newer files without workflows are exact.
+        if format == 1 {
+            let editorial = format!("{WORKFLOW_PREFIX}editorial");
+            let mut rewritten = items.clone();
+            if rewrite_old_permissions(&mut rewritten) {
+                if current.contains_key(&editorial) {
+                    items = rewritten;
+                    notes.push(
+                        "This file is from before workflows. Permissions to publish and archive \
+                         content become the editorial workflow's transitions, and roles that can \
+                         create or edit content get the other transitions, as the update did."
+                            .to_owned(),
+                    );
+                } else {
+                    problems.push(
+                        "This file is from before workflows, but the site has no editorial \
+                         workflow to give its permissions to."
+                            .to_owned(),
+                    );
+                }
+            }
+        }
         let own = current
             .iter()
             .filter(|(name, _)| name.starts_with(WORKFLOW_PREFIX));
@@ -67,6 +173,19 @@ pub async fn import(
     }
     let items = &items;
     let mut report = compare(&mut tx, &current, items).await?;
+    report.notes.extend(notes);
+    report.problems.extend(problems);
+    if format == 0 {
+        report.problems.push(format!(
+            "{EXPORT}.json must say which format the files are in, such as {{\"format\": {FORMAT}}}. \
+             Export the files again."
+        ));
+    } else if format > FORMAT {
+        report.problems.push(format!(
+            "{EXPORT}.json has a format this version of Rustpal does not know. \
+             Update Rustpal, or export the files again."
+        ));
+    }
     if report.problems.is_empty() && report.has_changes() {
         apply(
             &mut tx,
@@ -85,6 +204,70 @@ pub async fn import(
     }
     tx.rollback().await?;
     Ok((report, false))
+}
+
+/// Does to the roles of an old file what the update that added workflows did
+/// to the roles of a site. Returns whether anything changed.
+fn rewrite_old_permissions(items: &mut Items) -> bool {
+    const TRANSITION: &str = "use editorial transition ";
+    let mut changed = false;
+    for (name, item) in items.iter_mut() {
+        if !name.starts_with("role.") {
+            continue;
+        }
+        let Some(list) = item.get("permissions").and_then(Value::as_array) else {
+            continue;
+        };
+        let mut permissions: BTreeSet<String> = list
+            .iter()
+            .filter_map(|permission| permission.as_str().map(str::to_owned))
+            .collect();
+        let before = permissions.clone();
+        let edits = before.iter().any(|permission| edits_content(permission));
+        let publishes = before.contains("publish content");
+        let transitions: &[&str] = match (edits, publishes) {
+            (true, _) => &["create_draft", "submit", "send_back", "restore"],
+            (false, true) => &["create_draft", "send_back"],
+            (false, false) => &[],
+        };
+        permissions.extend(transitions.iter().map(|name| format!("{TRANSITION}{name}")));
+        for (old, new) in [
+            ("publish content", "publish"),
+            ("archive content", "archive"),
+        ] {
+            if permissions.remove(old) {
+                permissions.insert(format!("{TRANSITION}{new}"));
+            }
+        }
+        if permissions != before {
+            item["permissions"] = json!(permissions);
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Whether this is the permission to create or edit content of a type.
+fn edits_content(permission: &str) -> bool {
+    let Some(rest) = permission
+        .strip_prefix("create ")
+        .or_else(|| permission.strip_prefix("edit "))
+        .and_then(|rest| rest.strip_suffix(" content"))
+    else {
+        return false;
+    };
+    let words: Vec<_> = rest.split(' ').collect();
+    let id = |word: &str| {
+        !word.is_empty()
+            && word
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    };
+    match words[..] {
+        [kind] => id(kind),
+        [scope, kind] => matches!(scope, "any" | "own") && id(kind),
+        _ => false,
+    }
 }
 
 async fn compare(db: &mut PgConnection, current: &Items, items: &Items) -> Result<Report> {

@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM config WHERE name LIKE 'workflow.%'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "57e72cd0fdb6928299013cfe1ebf869f4e50e000d8b2b0c1ce58c41eb61d1d36"
+}
