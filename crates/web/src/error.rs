@@ -27,6 +27,8 @@ pub enum Error {
     RouteTaken(String),
     #[error("a module page tried to send the visitor to another site: {0}")]
     BadRedirect(String),
+    #[error("Send the data as JSON.")]
+    NotJson,
     #[error("database query failed")]
     Database(#[from] sqlx::Error),
     #[error("could not process JSON")]
@@ -50,6 +52,7 @@ impl Error {
             Self::NotFound | Self::Entity(Entity::NotFound | Entity::UnknownType(_)) => {
                 StatusCode::NOT_FOUND
             }
+            Self::NotJson => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             Self::Entity(Entity::Conflict) => StatusCode::CONFLICT,
             Self::Entity(Entity::Invalid(_)) => StatusCode::UNPROCESSABLE_ENTITY,
             Self::Auth(Auth::Password(_) | Auth::Task(_) | Auth::Database(_)) => {

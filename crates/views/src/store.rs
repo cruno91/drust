@@ -59,6 +59,7 @@ impl Views {
             field_types: &self.content.field_types,
             types: &self.content.types().await?,
             terms: &terms.iter().map(|term| term.id).collect::<Vec<_>>(),
+            reserved_paths: &self.content.reserved_paths,
         }))
     }
 

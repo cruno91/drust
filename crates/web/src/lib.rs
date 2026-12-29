@@ -93,10 +93,10 @@ impl App {
         // Fails now, and not when the first visitor comes, if two pages clash.
         modules.routes()?;
         let modules = Arc::new(modules);
-        let content = Arc::new(Content::with_field_types(
-            db.clone(),
-            modules.field_types()?,
-        ));
+        let content = Arc::new(
+            Content::with_field_types(db.clone(), modules.field_types()?)
+                .with_reserved_paths(modules.reserved_paths()?),
+        );
         let views = Views::new(db.clone(), content.clone());
         let media = MediaLibrary::new(db.clone(), files.clone());
         let mut app = Self {
@@ -146,6 +146,24 @@ impl App {
     /// The modules of the site, such as for running their scheduled tasks.
     pub fn modules(&self) -> &Modules {
         &self.modules
+    }
+
+    /// Content and views that were saved before a module added a page at their
+    /// path, and are now hidden by it. Writes a warning for each. They cannot be
+    /// saved again until they have another path.
+    pub async fn warn_about_hidden_paths(&self) -> Result<Vec<String>> {
+        let reserved = &self.content.reserved_paths;
+        let aliases = sqlx::query_scalar!("SELECT alias FROM path_alias")
+            .fetch_all(&self.db)
+            .await?;
+        let hidden: Vec<String> = aliases
+            .into_iter()
+            .filter(|alias| reserved.contains(alias))
+            .collect();
+        for alias in &hidden {
+            tracing::warn!(%alias, "a page of a module hides the content or view at this path");
+        }
+        Ok(hidden)
     }
 
     /// Tells the module that checks the server about settings made after

@@ -1,6 +1,8 @@
 use rustpal_auth::{Account, AccountPermissions, UserId};
 use rustpal_cache::invalidate;
-use rustpal_core::{Dispatcher, Entity, EntityId, FieldType, FieldValue, PluginRegistry};
+use rustpal_core::{
+    Dispatcher, Entity, EntityId, FieldType, FieldValue, PluginRegistry, ReservedPaths,
+};
 use sqlx::{PgConnection, PgPool, types::Json};
 
 use crate::{
@@ -38,6 +40,8 @@ pub struct Revision {
 pub struct Content {
     pub(crate) db: PgPool,
     pub field_types: PluginRegistry<dyn FieldType>,
+    /// Paths of pages that modules add, which content cannot use as an alias.
+    pub reserved_paths: ReservedPaths,
     pub presave: Dispatcher<NodePresave>,
 }
 
@@ -56,8 +60,16 @@ impl Content {
         Self {
             db,
             field_types,
+            reserved_paths: ReservedPaths::default(),
             presave: Dispatcher::default(),
         }
+    }
+
+    /// Content cannot get an alias that one of these pages of the site has.
+    #[must_use]
+    pub fn with_reserved_paths(mut self, paths: ReservedPaths) -> Self {
+        self.reserved_paths = paths;
+        self
     }
 
     pub async fn types(&self) -> Result<Vec<ContentType>> {
@@ -593,7 +605,7 @@ impl Content {
             values.retain(|value| !value.is_blank());
         }
         let content_type = self.content_type(&node.content_type).await?;
-        content_type.validate_node(&node, &self.field_types)?;
+        content_type.validate_node(&node, &self.field_types, &self.reserved_paths)?;
         let references = self.references(&node.fields).await?;
         for field in &content_type.fields {
             let mut values = node.fields.get(&field.name).into_iter().flatten();

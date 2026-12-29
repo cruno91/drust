@@ -167,6 +167,7 @@ async fn serve(db: sqlx::PgPool) -> anyhow::Result<()> {
     if env::var("BEHIND_PROXY").is_ok() {
         app = app.behind_proxy();
     }
+    app.warn_about_hidden_paths().await?;
     let modules = app.modules().clone();
     let router = app
         .router(&dist)?

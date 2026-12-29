@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use rustpal_core::{EntityId, FieldType, FieldValue, PluginRegistry};
+use rustpal_core::{EntityId, FieldType, FieldValue, PluginRegistry, ReservedPaths};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -263,12 +263,17 @@ impl ContentType {
         &self,
         node: &Node,
         field_types: &PluginRegistry<dyn FieldType>,
+        taken: &ReservedPaths,
     ) -> Result<()> {
         let mut errors = BTreeMap::new();
         if node.title.trim().is_empty() {
             errors.insert("title".into(), "Enter a title.".into());
         }
-        if let Some(error) = node.alias.as_deref().and_then(path_error) {
+        if let Some(error) = node
+            .alias
+            .as_deref()
+            .and_then(|alias| path_error(alias, taken))
+        {
             errors.insert("alias".into(), error.into());
         }
         errors.extend(self.check_fields(&node.fields, field_types, node.id));
@@ -304,10 +309,12 @@ pub fn id_error(id: &str) -> Option<&'static str> {
 }
 
 /// What is wrong with a path for content or a view, if anything.
-pub fn path_error(path: &str) -> Option<&'static str> {
+///
+/// `taken` holds the paths of the pages that modules add.
+pub fn path_error(path: &str, taken: &ReservedPaths) -> Option<&'static str> {
     if !is_alias(path) {
         Some("Start with / and use lowercase letters, digits, hyphens and underscores.")
-    } else if is_reserved(path) {
+    } else if is_reserved(path) || taken.contains(path) {
         Some("This path is used by the site itself.")
     } else {
         None

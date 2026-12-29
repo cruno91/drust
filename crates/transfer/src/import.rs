@@ -357,6 +357,7 @@ async fn apply(
         field_types: &content.field_types,
         types: &types,
         terms: &known.terms,
+        reserved_paths: &content.reserved_paths,
     };
     for view in &views {
         add_errors(

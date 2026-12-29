@@ -78,11 +78,16 @@ impl AccountPermissions {
         } else {
             Access::neutral(format!("requires the `{permission}` permission"))
         };
-        access.with_cache(
-            CacheMetadata::default()
-                .with_context("user.permissions")
-                .with_tag(ROLES_TAG),
-        )
+        access.with_cache(Self::cache_metadata())
+    }
+
+    /// What a page depends on when it is shown only to people with some
+    /// permission: the permissions of the visitor, which change when a role
+    /// does. Merge it into the cache metadata of such a page.
+    pub fn cache_metadata() -> CacheMetadata {
+        CacheMetadata::default()
+            .with_context("user.permissions")
+            .with_tag(ROLES_TAG)
     }
 }
 

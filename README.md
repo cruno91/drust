@@ -159,16 +159,21 @@ async fn show(request: Request) -> Result<Reply, RouteError> {
   checks that depend on the data (such as the owner of an item).
 - **Replies:** `Reply::page` (only for this visitor), `Reply::invalid` (a form again, status 422),
   `Reply::redirect` (status 303, only to a path of this site: `//host` and addresses with a scheme are refused with
-  an error) and `Reply::cached` (the same page for every visitor without an account; give it the cache tags of the
+  an error; characters that are not ASCII are written as `%XX`) and `Reply::cached` (the same page for every visitor without an account; give it the cache tags of the
   data it shows, and invalidate them with `rustpal_cache::invalidate` when that data changes).
 - **Same middleware as every page.** Cross-site `POST` requests are refused, outdated frontends are reloaded, the
   security headers, theme, administration bar and error pages are the same. Pages below `/admin/` have no blocks.
-- **Paths are checked at start-up.** The program does not start if two pages have the same method and path (`{id}` and
-  `{slug}` count as the same), if a path is one of the site's own (`/admin/site`), or if it is below `/api`,
-  `/assets` or `/files`.
+- **Paths are checked at start-up**, with the same matching as the server uses, so the program does not start if
+  two pages overlap (`/w/{id}` and `/w/{slug}` or `/w/{*rest}`), if a path overlaps one of the site's own
+  (`/admin/site`, `/node/{*rest}`), if it is below `/api`, `/assets` or `/files`, or if it is badly written
+  (`/w/:id`, `/w/{id`).
+- **Content and views cannot use a module's path.** An alias or a view path that a module page matches is refused
+  with "This path is used by the site itself.", in the forms, the API and on import. When a module is added whose
+  path an existing alias or view already has, the server logs a warning for each one that it now hides.
 - **Frontend:** the component named in the reply is a Svelte file in `frontend/src/pages`, as for any page. A module
   crate cannot bring its own frontend files, and a name with no file shows a blank page.
-- Only `GET` and `POST`, JSON bodies and no file uploads are supported. For those, add a route to `lib.rs` as before.
+- Only `GET` and `POST`, JSON bodies (a body with another `Content-Type` gets status 415) and no file uploads
+  are supported. For those, add a route to `lib.rs` as before.
   `GET /admin/reports/logs` is an example: it is served by the `system` module in `crates/extend/src/built_in.rs`.
 
 The modules of the crates that come with Rustpal are in `crates/extend/src/built_in.rs`, and the web crate's

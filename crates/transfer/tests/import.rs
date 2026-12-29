@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use object_store::memory::InMemory;
 use rustpal_auth::{Role, RoleId, Roles, User};
+use rustpal_core::ReservedPaths;
 use rustpal_entity::{Content, ContentType, Node, State, Vocabulary};
 use rustpal_extend::{Modules, built_in_modules};
 use rustpal_layout::{Layout, LinkTarget, MenuLink};
@@ -23,7 +24,17 @@ struct Site {
 impl Site {
     /// A site with a content type, a vocabulary and an administrator.
     async fn new(db: PgPool) -> Self {
+        Self::with_reserved(db, ReservedPaths::default()).await
+    }
+
+    /// Like `new`, with paths of pages that modules add.
+    async fn with_reserved(db: PgPool, reserved: ReservedPaths) -> Self {
         let content = Arc::new(Content::new(db.clone()).unwrap());
+        let content = Arc::new(
+            Arc::into_inner(content)
+                .unwrap()
+                .with_reserved_paths(reserved),
+        );
         let views = Views::new(db.clone(), content.clone());
         let media = MediaLibrary::new(db.clone(), Arc::new(InMemory::new()));
         let layout = Layout::new(db.clone(), content.clone(), views, media).unwrap();
@@ -655,4 +666,36 @@ async fn themes_are_moved_and_old_files_without_them_are_not_a_change(db: PgPool
     site.import(&items).await;
     assert_eq!(site.items().await["site"]["theme"], "fjord");
     assert_eq!(site.items().await["site"]["admin_theme"], "default");
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_view_cannot_be_imported_at_the_path_of_a_page_of_a_module(db: PgPool) {
+    let reserved = ReservedPaths::new(["/news/{id}"]).unwrap();
+    let site = Site::with_reserved(db, reserved).await;
+    let mut items = site.items().await;
+    let rust = json!({ "vocabulary": "tags", "name": "Rust" });
+    let mut hidden = view(rust);
+    hidden["path"] = json!("/news/latest");
+    items.insert("view.news".into(), hidden);
+
+    let report = site.check(&items).await;
+    assert!(
+        report
+            .problems
+            .iter()
+            .any(|problem| problem == "view.news: This path is used by the site itself."),
+        "{:?}",
+        report.problems
+    );
+    let (_, saved) = import(
+        &site.db,
+        &site.content,
+        &site.layout,
+        &site.modules,
+        &items,
+        Some(&report),
+    )
+    .await
+    .unwrap();
+    assert!(!saved);
 }

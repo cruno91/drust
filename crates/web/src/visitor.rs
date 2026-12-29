@@ -25,7 +25,6 @@ pub(crate) struct Visitor {
     pub user: Option<User>,
     pub account: Account,
     pub permissions: AccountPermissions,
-    pub db: sqlx::PgPool,
     pub assets: Arc<Assets>,
     /// Where the links in the administration bar come from.
     pub modules: Arc<Modules>,

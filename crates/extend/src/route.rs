@@ -198,6 +198,8 @@ impl Route {
             && !path.starts_with("//")
             && (path == "/" || !path.ends_with('/'))
             && !path.contains(['?', '#', '\\'])
+            // Written the old way, or a catch-all without braces.
+            && !path.split('/').any(|part| part.starts_with([':', '*']))
             && !RESERVED_PREFIXES.iter().any(|prefix| {
                 path.strip_prefix(prefix)
                     .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))

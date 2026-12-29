@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use rustpal_auth::{AccountPermissions, PermissionRegistry};
-use rustpal_core::{FieldType, PluginRegistry};
+use rustpal_core::{FieldType, PathError, PluginRegistry, ReservedPaths};
 use rustpal_layout::BlockType;
 use rustpal_system::{ScheduledTask, StatusCheck, StatusChecks};
 
@@ -15,6 +15,8 @@ pub enum Error {
     DuplicateModule(String),
     #[error("two pages have the same path: {0} {1}")]
     DuplicateRoute(Method, String),
+    #[error("the path of the page `{0}` overlaps with the path of another page")]
+    ConflictingRoute(String),
     #[error("`{0}` cannot be the path of a page")]
     InvalidRoute(String),
     /// Two modules define the same permission.
@@ -115,7 +117,24 @@ impl Modules {
             }
             seen.push(key);
         }
+        // Paths that differ in the names of their parts, or that one catches
+        // what the other has, cannot be told apart by the server.
+        self.reserved_paths_of(&routes)?;
         Ok(routes)
+    }
+
+    fn reserved_paths_of(&self, routes: &[Route]) -> Result<ReservedPaths> {
+        ReservedPaths::new(routes.iter().map(|route| route.path.as_str())).map_err(|error| {
+            match error {
+                PathError::Conflict(path) => Error::ConflictingRoute(path),
+                PathError::Invalid(path) => Error::InvalidRoute(path),
+            }
+        })
+    }
+
+    /// The paths of the pages of the modules. Content and views cannot use them.
+    pub fn reserved_paths(&self) -> Result<ReservedPaths> {
+        self.reserved_paths_of(&self.routes()?)
     }
 
     pub fn status_checks(&self) -> StatusChecks {

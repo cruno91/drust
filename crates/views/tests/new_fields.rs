@@ -191,6 +191,7 @@ async fn limits_have_to_suit_the_field(db: PgPool) {
         field_types: &site.content.field_types,
         types: &types,
         terms: &[],
+        reserved_paths: &rustpal_core::ReservedPaths::default(),
     };
     let bad = |field: &str, value: Bound| {
         let at_least = Filter::AtLeast {

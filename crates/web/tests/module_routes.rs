@@ -358,12 +358,24 @@ async fn a_cached_page_of_a_module_is_reused_until_its_tag_changes(db: PgPool) {
 
 #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
 async fn a_path_that_is_already_used_stops_the_site_from_starting(db: PgPool) {
-    // The same path in two modules.
-    let (first, _) = notes(&["/notes/{slug}"]);
-    assert!(app(&db, first).is_err());
+    // The same path in two modules, or paths that catch each other.
+    for paths in [
+        &["/notes/{slug}"][..],
+        &["/w/{id}", "/w/{*rest}"],
+        &["/w/{id}", "/w/{name}"],
+    ] {
+        let (first, _) = notes(paths);
+        assert!(app(&db, first).is_err(), "{paths:?}");
+    }
 
-    // A path of the site itself.
-    for path in ["/admin/site", "/user/verify/{code}", "/", "/node/{id}"] {
+    // A path of the site itself, also when it catches more than the site's.
+    for path in [
+        "/admin/site",
+        "/user/verify/{code}",
+        "/",
+        "/node/{id}",
+        "/node/{*rest}",
+    ] {
         let (module, _) = notes(&[path]);
         let app = app(&db, module).unwrap();
         let error = router(app).err().unwrap();
@@ -372,14 +384,135 @@ async fn a_path_that_is_already_used_stops_the_site_from_starting(db: PgPool) {
             "{path}: {error}"
         );
     }
+    // Paths that the server cannot take give an error and not a panic.
+    for path in [
+        "/w/:id",
+        "/w/{id",
+        "/w/*rest",
+        "/w/{*rest}/x",
+        "/w/{}",
+        "/w/{a}{b}",
+    ] {
+        let (module, _) = notes(&[path]);
+        let started = app(&db, module).and_then(router);
+        assert!(started.is_err(), "{path}");
+    }
     // And the paths of the server.
     for path in ["/api/x", "/assets/x", "/files/x", "/files"] {
         let (module, _) = notes(&[path]);
         assert!(app(&db, module).is_err(), "{path}");
     }
     // Paths that are free work.
-    let (module, _) = notes(&["/notes/{id}/edit", "/node/add/notes"]);
+    let (module, _) = notes(&["/notes/{id}/edit", "/node/add/notes", "/w/{*rest}"]);
     assert!(router(app(&db, module).unwrap()).is_ok());
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_cached_page_of_a_module_follows_changes_of_who_may_see_it(db: PgPool) {
+    let (visitor, runs) = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    assert_eq!(visitor.get("/notes-public").await.status, StatusCode::OK);
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+
+    let change = |granted| json!({ "role": "anonymous", "permission": "access content", "granted": granted });
+    admin.post("/admin/permissions", change(false), &[]).await;
+    assert_eq!(
+        visitor.get("/notes-public").await.status,
+        StatusCode::FORBIDDEN
+    );
+    admin.post("/admin/permissions", change(true), &[]).await;
+    assert_eq!(visitor.get("/notes-public").await.status, StatusCode::OK);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn content_and_views_cannot_use_the_path_of_a_page_of_a_module(db: PgPool) {
+    let (visitor, _) = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    let article = |alias: &str| json!({ "title": "T", "state": "published", "alias": alias, "fields": {}, "revision": null });
+    for alias in ["/notes-public", "/notes/anything"] {
+        let reply = admin.post("/node/add/article", article(alias), &[]).await;
+        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY, "{alias}");
+        assert_eq!(
+            reply.props()["errors"]["alias"],
+            "This path is used by the site itself."
+        );
+    }
+    let free = admin
+        .post("/node/add/article", article("/notes2"), &[])
+        .await;
+    assert_eq!(free.status, StatusCode::SEE_OTHER);
+
+    let view = |path: &str| {
+        json!({ "original": null, "changed": {
+            "id": "news", "label": "News", "path": path, "permission": null,
+            "content_type": "article", "filters": [],
+            "sort": { "by": "created", "descending": true }, "page_size": 2 } })
+    };
+    let reply = admin.post("/admin/views", view("/notes-public"), &[]).await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        reply.props()["errors"]["path"],
+        "This path is used by the site itself."
+    );
+    let saved = admin.post("/admin/views", view("/news"), &[]).await;
+    assert_eq!(saved.status, StatusCode::SEE_OTHER);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_module_that_hides_existing_content_is_reported_at_startup(db: PgPool) {
+    setup(&db, "admin", PASSWORD).await.unwrap();
+    for alias in ["/notes-public", "/notes/old", "/fine"] {
+        sqlx::query("INSERT INTO path_alias (alias, view) VALUES ($1, $1)")
+            .bind(alias)
+            .execute(&db)
+            .await
+            .unwrap();
+    }
+    let (module, _) = notes(&[]);
+    let hidden = app(&db, module)
+        .unwrap()
+        .warn_about_hidden_paths()
+        .await
+        .unwrap();
+    assert_eq!(hidden.len(), 2);
+    assert!(hidden.contains(&"/notes/old".to_owned()));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_change_by_a_module_must_be_sent_as_json(db: PgPool) {
+    let (visitor, runs) = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    for kind in ["text/plain", "application/x-www-form-urlencoded"] {
+        let request = Request::post("/notes")
+            .header("host", "site.example")
+            .header(header::CONTENT_TYPE, kind)
+            .body(Body::from("a=b"))
+            .unwrap();
+        let reply = admin.send(request).await;
+        assert_eq!(reply.status, StatusCode::UNSUPPORTED_MEDIA_TYPE, "{kind}");
+    }
+    assert_eq!(runs.load(Ordering::SeqCst), 0);
+    // No body needs no type, and the type may have parameters.
+    let empty = Request::post("/notes").header("host", "site.example");
+    let empty = admin.send(empty.body(Body::empty()).unwrap()).await;
+    assert_eq!(empty.status, StatusCode::SEE_OTHER);
+    let json = Request::post("/notes")
+        .header("host", "site.example")
+        .header(header::CONTENT_TYPE, "application/json; charset=utf-8")
+        .body(Body::from("{}"))
+        .unwrap();
+    assert_eq!(admin.send(json).await.status, StatusCode::SEE_OTHER);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_redirect_to_a_path_with_other_characters_is_written_out(db: PgPool) {
+    let (visitor, _) = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    let reply = admin
+        .post("/notes/go", json!({ "to": "/café?q=ü" }), &[])
+        .await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    assert_eq!(reply.headers[header::LOCATION], "/caf%C3%A9?q=%C3%BC");
 }
 
 #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
