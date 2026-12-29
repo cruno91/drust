@@ -139,15 +139,15 @@ impl Content {
             .revision(node, revision_id)
             .await?
             .ok_or(Error::NotFound)?;
+        let content_type = self.content_type(&node.content_type).await?;
+        let workflow = self.workflow_of(&content_type).await?;
         if !revision
             .node
-            .access(Operation::View, account, permissions)
+            .access_in(Operation::View, account, permissions, workflow.as_ref())
             .is_allowed()
         {
             return Err(Error::Denied);
         }
-        let content_type = self.content_type(&node.content_type).await?;
-        let workflow = self.workflow_of(&content_type).await?;
         if target(workflow.as_ref(), transition).is_none() {
             return Err(Error::invalid("transition", "Choose a change."));
         }
@@ -246,6 +246,24 @@ impl Content {
         )
         .fetch_all(&self.db)
         .await?)
+    }
+
+    /// When the next waiting change of each of these nodes is due, in seconds
+    /// since 1970. Nodes with nothing scheduled are left out.
+    pub async fn next_schedules(&self, ids: &[i64]) -> Result<Vec<(i64, i64)>> {
+        let rows = sqlx::query!(
+            r#"SELECT entity_id, EXTRACT(EPOCH FROM min(run_at))::bigint AS "at!"
+            FROM scheduled_transition
+            WHERE state = 'waiting' AND entity_id = ANY($1)
+            GROUP BY entity_id"#,
+            ids
+        )
+        .fetch_all(&self.db)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| (row.entity_id, row.at))
+            .collect())
     }
 
     /// Runs the changes that are due, at most `limit`. A change that cannot

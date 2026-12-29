@@ -9,10 +9,11 @@ use rustpal_auth::{
     ADMINISTER_PERMISSIONS, ADMINISTER_USERS, Error as AuthError, Grants, PermissionId,
     PermissionRegistry, Role, RoleId, Roles, User, UserId, UserSummary, VIEW_PROFILES,
 };
-use rustpal_core::FieldValue;
+use rustpal_core::{EntityId, FieldValue};
 use rustpal_entity::{
-    ADMINISTER_CONTENT_TYPES, AccountSettings, ContentType, Error as EntityError, Fields, Node,
-    Operation, PROFILE_FIELD_TYPES, State as ContentState, referenced_ids,
+    ADMINISTER_CONTENT_TYPES, AccountSettings, ContentQuery, ContentType, Error as EntityError,
+    Fields, Node, Operation, PROFILE_FIELD_TYPES, State as ContentState, referenced_ids,
+    visible_filter,
 };
 use rustpal_extend::SiteDefinition;
 use serde::Deserialize;
@@ -20,7 +21,7 @@ use serde_json::{Value, json};
 
 use crate::{
     App, Error, Result,
-    node::{can_view, summary},
+    node::{StateChange, apply_transition, can_view, can_view_in, summary},
     visitor::Visitor,
 };
 
@@ -29,10 +30,33 @@ pub(crate) struct ContentFilter {
     /// Only content whose newest version is in this state.
     #[serde(default)]
     state: Option<String>,
+    /// Part of the title.
+    #[serde(default)]
+    q: Option<String>,
+    /// Only content of this type.
+    #[serde(default, rename = "type")]
+    kind: Option<String>,
+    #[serde(default)]
+    page: Option<i64>,
     /// Why the visitor was sent here: `hidden` after a change that took the
     /// content out of their sight.
     #[serde(default)]
     notice: Option<String>,
+}
+
+/// An empty box in a form is no filter.
+fn filled(value: &Option<String>) -> Option<&str> {
+    value
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+}
+
+/// What a bulk action did, for the page that follows it.
+struct Report {
+    done: usize,
+    action: String,
+    refused: Vec<Value>,
 }
 
 const HIDDEN_NOTICE: &str = "Your change was saved. You cannot view the content in its new state, \
@@ -47,48 +71,117 @@ pub(crate) async fn content(
     if visitor.user.is_none() {
         return Err(Error::Denied);
     }
-    let can_edit = |node: &Node| {
-        node.access(Operation::Update, &visitor.account, &visitor.permissions)
-            .is_allowed()
+    Ok(visitor.page(
+        "AdminContent",
+        content_props(&app, &visitor, &filter, None).await?,
+    ))
+}
+
+async fn content_props(
+    app: &App,
+    visitor: &Visitor,
+    filter: &ContentFilter,
+    report: Option<Report>,
+) -> Result<Value> {
+    let types = app.content.types().await?;
+    let workflows = app.content.workflows().await?;
+    let state = filled(&filter.state).map(ContentState::new);
+    let kind = filled(&filter.kind).map(str::to_owned);
+    let visible = visible_filter(
+        state.is_some(),
+        &visitor.account,
+        &visitor.permissions,
+        &types,
+        &workflows,
+    );
+    let list = ContentQuery {
+        text: filled(&filter.q).map(str::to_owned),
+        types: kind.clone().into_iter().collect(),
+        state: state.clone(),
+        page: filter.page.unwrap_or(1),
     };
-    let nodes = match &filter.state {
-        Some(state) => {
-            let state = ContentState::new(state);
-            let mut nodes = app.content.in_state(&state, 100).await?;
-            nodes.retain(|node| {
-                // What counts is the newest version, which can be a draft.
-                let published = node.draft.as_ref().map_or(node.published, |d| d.published);
-                can_view(
-                    &visitor,
-                    &Node {
-                        state: state.clone(),
-                        published,
-                        ..node.clone()
-                    },
-                )
-            });
-            nodes
-        }
-        None => {
-            let mut nodes = app.content.recent(false, 100).await?;
-            nodes.retain(can_edit);
-            nodes
-        }
+    let found = app.content.list(&list, &visible).await?;
+    let workflow_of = |node: &Node| {
+        let kind = types.iter().find(|kind| kind.id == node.content_type)?;
+        let id = kind.workflow.as_ref()?;
+        workflows.iter().find(|workflow| workflow.id == *id)
     };
-    let nodes: Vec<_> = nodes
+    let ids: Vec<i64> = found
+        .nodes
+        .iter()
+        .filter_map(|node| node.id.map(|id| id.0))
+        .collect();
+    let scheduled = app.content.next_schedules(&ids).await?;
+    let nodes: Vec<_> = found
+        .nodes
         .iter()
         .map(|node| {
+            let workflow = workflow_of(node);
+            let newest = node
+                .draft
+                .as_ref()
+                .map_or(&node.state, |draft| &draft.state);
+            // What the server will accept is decided again for each item.
+            let transitions: Vec<_> = workflow
+                .map(|workflow| {
+                    let mut seen: Vec<&str> = Vec::new();
+                    workflow
+                        .usable(std::slice::from_ref(newest), &visitor.permissions)
+                        .filter(|transition| {
+                            let new = !seen.contains(&transition.to.as_str());
+                            seen.push(&transition.to);
+                            new
+                        })
+                        .map(|transition| {
+                            let label = workflow
+                                .state(&transition.to)
+                                .map_or(transition.to.clone(), |state| state.label.clone());
+                            json!({ "state": transition.to, "label": label })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
             let mut props = summary(node);
             props["draft"] = json!(node.draft.as_ref().map(|draft| &draft.state));
-            props["canEdit"] = json!(can_edit(node));
+            props["revision"] = json!(
+                node.draft
+                    .as_ref()
+                    .map(|draft| draft.revision)
+                    .or(node.revision)
+            );
+            props["canEdit"] = json!(
+                node.access_in(
+                    Operation::Update,
+                    &visitor.account,
+                    &visitor.permissions,
+                    workflow
+                )
+                .is_allowed()
+            );
+            props["canDelete"] = json!(
+                node.access_in(
+                    Operation::Delete,
+                    &visitor.account,
+                    &visitor.permissions,
+                    workflow
+                )
+                .is_allowed()
+            );
+            props["transitions"] = json!(transitions);
+            props["scheduled"] = json!(
+                scheduled
+                    .iter()
+                    .find(|(id, _)| Some(*id) == node.id.map(|id| id.0))
+                    .map(|(_, at)| at)
+            );
             props
         })
         .collect();
     let mut states = Vec::new();
-    for workflow in app.content.workflows().await? {
-        for state in workflow.states {
+    for workflow in &workflows {
+        for state in &workflow.states {
             if !states.iter().any(|(id, _)| *id == state.id) {
-                states.push((state.id, state.label));
+                states.push((state.id.clone(), state.label.clone()));
             }
         }
     }
@@ -96,15 +189,246 @@ pub(crate) async fn content(
         .iter()
         .map(|(id, label)| json!({ "id": id, "label": label }))
         .collect();
-    Ok(visitor.page(
-        "AdminContent",
-        json!({
-            "nodes": nodes,
-            "state": filter.state,
-            "states": states,
-            "notice": (filter.notice.as_deref() == Some("hidden")).then_some(HIDDEN_NOTICE),
-        }),
-    ))
+    let kinds: Vec<_> = types
+        .iter()
+        .map(|kind| json!({ "id": kind.id, "label": kind.label }))
+        .collect();
+    Ok(json!({
+        "nodes": nodes,
+        "state": state,
+        "states": states,
+        "q": filled(&filter.q),
+        "type": kind,
+        "types": kinds,
+        "notice": (filter.notice.as_deref() == Some("hidden")).then_some(HIDDEN_NOTICE),
+        "total": found.total,
+        "page": found.page,
+        "pages": found.pages,
+        "report": report.map(|report| json!({
+            "done": report.done,
+            "action": report.action,
+            "refused": report.refused,
+        })),
+    }))
+}
+
+/// The most items that one bulk action takes.
+const BULK_LIMIT: usize = 100;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum BulkAction {
+    Delete,
+    Transition,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct BulkItem {
+    id: i64,
+    /// The version that was on the list.
+    revision: i64,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Bulk {
+    action: BulkAction,
+    /// The state to change to, for a transition.
+    #[serde(default)]
+    state: Option<ContentState>,
+    items: Vec<BulkItem>,
+}
+
+/// Why something was not done, in plain words.
+fn reason(error: &Error) -> String {
+    match error {
+        Error::Denied | Error::Entity(EntityError::Denied) => {
+            "You are not allowed to do this.".to_owned()
+        }
+        Error::NotFound | Error::Entity(EntityError::NotFound) => {
+            "It does not exist any more.".to_owned()
+        }
+        Error::Entity(EntityError::Conflict) => {
+            "Someone else changed it. Open it and try again.".to_owned()
+        }
+        Error::Entity(EntityError::Invalid(errors)) => {
+            let messages: Vec<&str> = errors.values().map(String::as_str).collect();
+            format!("It cannot be saved as it is: {}", messages.join(" "))
+        }
+        other => {
+            tracing::error!(error = ?other, "bulk action failed");
+            "Something went wrong.".to_owned()
+        }
+    }
+}
+
+/// Publishes, unpublishes or deletes several pieces of content. Every item is
+/// checked as a single change would be, and the others carry on when one is
+/// refused.
+pub(crate) async fn bulk(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+    Json(bulk): Json<Bulk>,
+) -> Result<Response> {
+    if visitor.user.is_none() {
+        return Err(Error::Denied);
+    }
+    if bulk.items.is_empty() {
+        return Err(EntityError::invalid("form", "Choose at least one item.").into());
+    }
+    if bulk.items.len() > BULK_LIMIT {
+        let message = format!("Choose at most {BULK_LIMIT} items at a time.");
+        return Err(EntityError::invalid("form", message).into());
+    }
+    let target = match (&bulk.action, bulk.state) {
+        (BulkAction::Transition, Some(state)) => Some(state),
+        (BulkAction::Transition, None) => {
+            return Err(EntityError::invalid("form", "Choose what to do.").into());
+        }
+        (BulkAction::Delete, _) => None,
+    };
+    let mut done = 0;
+    let mut refused = Vec::new();
+    let mut seen = Vec::new();
+    for item in &bulk.items {
+        if seen.contains(&item.id) {
+            continue;
+        }
+        seen.push(item.id);
+        // Only content that the visitor may view is named, or even said to
+        // exist: for the rest there is only its number and one reason.
+        let Some(title) = viewable_title(&app, &visitor, item.id).await? else {
+            refused.push(json!({
+                "id": item.id,
+                "title": Value::Null,
+                "reason": "You cannot change this, or it does not exist.",
+            }));
+            continue;
+        };
+        let result = bulk_one(&app, &visitor, item, target.as_ref()).await;
+        match result {
+            Ok(()) => done += 1,
+            Err(error) => refused.push(json!({
+                "id": item.id,
+                "title": title,
+                "reason": reason(&error),
+            })),
+        }
+    }
+    let action = match &target {
+        None => "deleted".to_owned(),
+        Some(state) => {
+            let label = app
+                .content
+                .workflows()
+                .await?
+                .iter()
+                .find_map(|workflow| {
+                    workflow
+                        .state(state.as_str())
+                        .map(|state| state.label.clone())
+                })
+                .unwrap_or_else(|| state.to_string());
+            format!("moved to “{label}”")
+        }
+    };
+    let filter = ContentFilter {
+        state: None,
+        q: None,
+        kind: None,
+        page: None,
+        notice: None,
+    };
+    let report = Report {
+        done,
+        action,
+        refused,
+    };
+    // The page that follows is the list, not the address of this change.
+    let visitor = Visitor {
+        url: "/admin/content".to_owned(),
+        ..visitor
+    };
+    let props = content_props(&app, &visitor, &filter, Some(report)).await?;
+    Ok(visitor.page("AdminContent", props))
+}
+
+/// The title of the newest version, if the visitor may view it.
+async fn viewable_title(app: &App, visitor: &Visitor, id: i64) -> Result<Option<String>> {
+    let Some(node) = app.content.load(EntityId(id)).await? else {
+        return Ok(None);
+    };
+    let content_type = app.content.content_type(&node.content_type).await?;
+    let workflow = app.content.workflow_of(&content_type).await?;
+    let newest = app.content.latest(node).await?;
+    Ok(can_view_in(visitor, &newest, workflow.as_ref()).then_some(newest.title))
+}
+
+async fn bulk_one(
+    app: &App,
+    visitor: &Visitor,
+    item: &BulkItem,
+    target: Option<&ContentState>,
+) -> Result<()> {
+    let node = app
+        .content
+        .load(EntityId(item.id))
+        .await?
+        .ok_or(Error::NotFound)?;
+    let newest = node
+        .draft
+        .as_ref()
+        .map_or(node.revision, |draft| Some(draft.revision));
+    if newest != Some(item.revision) {
+        return Err(EntityError::Conflict.into());
+    }
+    let Some(state) = target else {
+        let content_type = app.content.content_type(&node.content_type).await?;
+        let workflow = app.content.workflow_of(&content_type).await?;
+        let access = node.access_in(
+            Operation::Delete,
+            &visitor.account,
+            &visitor.permissions,
+            workflow.as_ref(),
+        );
+        if !access.is_allowed() {
+            return Err(Error::Denied);
+        }
+        app.content.delete(&node).await?;
+        tracing::info!(target: "audit", user = actor(visitor), node = item.id, "content deleted");
+        return Ok(());
+    };
+    let change = |revision| StateChange {
+        state: state.clone(),
+        revision,
+        note: String::new(),
+    };
+    let mut result = apply_transition(app, visitor, item.id, change(item.revision)).await;
+    // A change to the live page, while a draft waits, starts from the live
+    // version.
+    // version. Only if nothing changed meanwhile: otherwise the choice made
+    // on the list would be applied to another version.
+    if matches!(result, Err(Error::Entity(EntityError::Conflict)))
+        && let Some(live) = node.revision
+    {
+        let again = app
+            .content
+            .load(EntityId(item.id))
+            .await?
+            .ok_or(Error::NotFound)?;
+        let unchanged = again.revision == node.revision
+            && again.draft.as_ref().map(|draft| draft.revision)
+                == node.draft.as_ref().map(|draft| draft.revision);
+        if unchanged {
+            result = apply_transition(app, visitor, item.id, change(live)).await;
+        }
+    }
+    let response = result?;
+    if response.status().is_redirection() {
+        Ok(())
+    } else {
+        // Saving it as it is did not work, such as when a field is missing.
+        Err(EntityError::invalid("form", "Open it to see what is missing.").into())
+    }
 }
 
 /// Who is doing something, for audit events.
@@ -164,6 +488,43 @@ pub(crate) async fn edit_type(
 ) -> Result<Response> {
     visitor.require(&ADMINISTER_CONTENT_TYPES)?;
     Ok(visitor.page("AdminType", edit_type_props(&app, &id).await?))
+}
+
+/// Deletes a content type, unless something uses it.
+pub(crate) async fn delete_type(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+    Path(id): Path<String>,
+) -> Result<Response> {
+    visitor.require(&ADMINISTER_CONTENT_TYPES)?;
+    match app.content.delete_type(&id).await {
+        Ok(()) => {
+            tracing::info!(target: "audit", user = actor(&visitor), content_type = id, "content type deleted");
+            Ok(Redirect::to("/admin/types").into_response())
+        }
+        Err(EntityError::Invalid(errors)) => {
+            let visitor = Visitor {
+                url: format!("/admin/types/{id}"),
+                ..visitor
+            };
+            // Shown beside the delete button, not with the form's own errors.
+            let errors = errors
+                .into_iter()
+                .map(|(key, message)| {
+                    (
+                        if key == "form" {
+                            "delete".to_owned()
+                        } else {
+                            key
+                        },
+                        message,
+                    )
+                })
+                .collect();
+            Ok(visitor.invalid("AdminType", edit_type_props(&app, &id).await?, &errors))
+        }
+        Err(error) => Err(error.into()),
+    }
 }
 
 #[derive(Deserialize)]

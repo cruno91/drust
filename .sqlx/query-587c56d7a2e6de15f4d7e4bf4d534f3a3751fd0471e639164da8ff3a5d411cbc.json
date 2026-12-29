@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM config WHERE name = 'vocabulary.places'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "587c56d7a2e6de15f4d7e4bf4d534f3a3751fd0471e639164da8ff3a5d411cbc"
+}

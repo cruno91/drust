@@ -5,11 +5,13 @@ use crate::{ContentType, Node, State, Transition, Vocabulary, Workflow, taxonomy
 
 pub const ACCESS_CONTENT: PermissionId = PermissionId::new("access content");
 pub const ADMINISTER_CONTENT_TYPES: PermissionId = PermissionId::new("administer content types");
-const BYPASS: PermissionId = PermissionId::new("bypass node access");
+pub(crate) const BYPASS: PermissionId = PermissionId::new("bypass node access");
 const VIEW_REVISIONS: PermissionId = PermissionId::new("view all revisions");
 const REVERT_REVISIONS: PermissionId = PermissionId::new("revert all revisions");
-const VIEW_ANY_UNPUBLISHED: PermissionId = PermissionId::new("view any unpublished content");
-const VIEW_OWN_UNPUBLISHED: PermissionId = PermissionId::new("view own unpublished content");
+pub(crate) const VIEW_ANY_UNPUBLISHED: PermissionId =
+    PermissionId::new("view any unpublished content");
+pub(crate) const VIEW_OWN_UNPUBLISHED: PermissionId =
+    PermissionId::new("view own unpublished content");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Operation {
@@ -28,6 +30,20 @@ impl Node {
         operation: Operation,
         account: &Account,
         permissions: &AccountPermissions,
+    ) -> Access {
+        self.access_in(operation, account, permissions, None)
+    }
+
+    /// Like `access`, with the workflow of the node's content type. Whoever
+    /// holds a transition out of the state that the node is in may also view
+    /// it, for instance to restore archived content. Nothing else follows from
+    /// holding it: no editing, and no access in states without a transition.
+    pub fn access_in(
+        &self,
+        operation: Operation,
+        account: &Account,
+        permissions: &AccountPermissions,
+        workflow: Option<&Workflow>,
     ) -> Access {
         let bypass = permissions.check(&BYPASS);
         if bypass.is_allowed() {
@@ -48,17 +64,39 @@ impl Node {
             Operation::View => self
                 .if_owner(account, permissions.check(&VIEW_OWN_UNPUBLISHED))
                 .or(permissions.check(&VIEW_ANY_UNPUBLISHED))
-                .or(self.change_access("edit", account, permissions)),
+                .or(self.change_access("edit", account, permissions))
+                .or(self.transition_access(account, permissions, workflow)),
             Operation::Update => self.change_access("edit", account, permissions),
             Operation::Delete => self.change_access("delete", account, permissions),
             Operation::ViewHistory => self
-                .access(Operation::View, account, permissions)
+                .access_in(Operation::View, account, permissions, workflow)
                 .and(permissions.check(&VIEW_REVISIONS)),
             Operation::Restore => self
                 .access(Operation::Update, account, permissions)
                 .and(permissions.check(&REVERT_REVISIONS)),
         };
         can_access.and(access).with_cache(node)
+    }
+
+    /// Allowed if the account holds a transition out of the node's state.
+    /// Only for people who are logged in: transitions are for the team, and
+    /// the role of anonymous visitors can be given any permission.
+    fn transition_access(
+        &self,
+        account: &Account,
+        permissions: &AccountPermissions,
+        workflow: Option<&Workflow>,
+    ) -> Access {
+        let held = workflow.is_some_and(|workflow| {
+            workflow
+                .states_viewable(account, permissions)
+                .contains(&self.state)
+        });
+        if held {
+            Access::allowed()
+        } else {
+            Access::neutral("requires a transition out of the state")
+        }
     }
 
     fn change_access(
@@ -97,6 +135,34 @@ impl Workflow {
     }
 }
 
+impl Workflow {
+    /// The states that the account holds a transition out of. Whoever bypasses
+    /// node access holds them all. Anonymous visitors hold none, whatever is
+    /// granted to their role: transitions are for people who are logged in.
+    pub fn states_viewable(
+        &self,
+        account: &Account,
+        permissions: &AccountPermissions,
+    ) -> Vec<State> {
+        if account.id().is_none() {
+            return Vec::new();
+        }
+        let bypass = permissions.check(&BYPASS).is_allowed();
+        let mut states: Vec<State> = Vec::new();
+        for transition in &self.transitions {
+            if bypass || permissions.check(&self.permission(transition)).is_allowed() {
+                for from in &transition.from {
+                    let from = State::new(from);
+                    if !states.contains(&from) {
+                        states.push(from);
+                    }
+                }
+            }
+        }
+        states
+    }
+}
+
 impl ContentType {
     /// Whether the account may create content of this type.
     pub fn create_access(&self, permissions: &AccountPermissions) -> Access {
@@ -116,7 +182,7 @@ pub fn can_write_content(permissions: &AccountPermissions) -> bool {
     })
 }
 
-fn type_permission(verb: &str, whose: &str, content_type: &str) -> PermissionId {
+pub(crate) fn type_permission(verb: &str, whose: &str, content_type: &str) -> PermissionId {
     format!("{verb}{whose} {content_type} content").into()
 }
 

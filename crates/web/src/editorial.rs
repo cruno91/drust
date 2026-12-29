@@ -403,7 +403,7 @@ pub(crate) async fn versions(
         .history(&node)
         .await?
         .into_iter()
-        .filter(|revision| node::can_view(&visitor, &revision.node))
+        .filter(|revision| node::can_view_in(&visitor, &revision.node, workflow.as_ref()))
         .collect();
     // Without a choice: the newest version, and the one before it.
     let to = chosen.to.or(all.first().map(|revision| revision.id));

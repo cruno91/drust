@@ -106,6 +106,16 @@ impl Views {
 
         let name = format!("{PREFIX}{}", view.id);
         let mut tx = self.db.begin().await?;
+        // Locked, so that the content type is not deleted before the view is saved.
+        if let Some(content_type) = &view.content_type {
+            sqlx::query_scalar!(
+                "SELECT name FROM config WHERE name = $1 FOR SHARE",
+                format!("content_type.{content_type}")
+            )
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| Error::invalid("content_type", "Choose a content type."))?;
+        }
         match original {
             Some(original) => config::update(&mut tx, &name, original, view).await?,
             None => config::create(&mut tx, &name, view).await?,

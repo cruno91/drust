@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM config WHERE name = 'content_type.note'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "b1c518c4e2feabd5c7ce5297c0549418d33667f5e0571b0bee0be579b9a1a1dc"
+}

@@ -316,6 +316,12 @@ impl App {
             .route("/admin/menus/{id}", get(layout::menu))
             .route("/admin/menus/{id}/delete", post(layout::delete_menu))
             .route("/admin/content", get(admin::content))
+            .route("/admin/content/bulk", post(admin::bulk))
+            .route("/admin/types/{id}/delete", post(admin::delete_type))
+            .route(
+                "/admin/taxonomy/{id}/delete",
+                post(taxonomy::delete_vocabulary),
+            )
             .route("/admin/types", get(admin::types).post(admin::create_type))
             .route(
                 "/admin/permissions",

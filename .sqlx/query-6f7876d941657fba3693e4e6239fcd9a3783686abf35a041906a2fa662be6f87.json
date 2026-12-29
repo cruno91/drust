@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT title AS \"title!\" FROM entity\n        JOIN revision_translation ON revision_id = current_revision AND langcode = $1\n        WHERE entity.id = ANY($2) AND entity_type = 'term'",
+  "query": "SELECT title AS \"title!\" FROM entity\n        JOIN revision_translation ON revision_id = current_revision AND langcode = $1\n        WHERE entity.id = ANY($2) AND entity_type = 'term'\n        FOR SHARE OF revision_translation",
   "describe": {
     "columns": [
       {
@@ -25,5 +25,5 @@
       false
     ]
   },
-  "hash": "377d7d2e53e61aed25eec28ab16502da46031b0313fce673e1eef3ec29f225ca"
+  "hash": "6f7876d941657fba3693e4e6239fcd9a3783686abf35a041906a2fa662be6f87"
 }
