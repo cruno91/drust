@@ -24,8 +24,8 @@ async fn enrolled(db: &PgPool, name: &str) -> UserId {
 }
 
 async fn challenge(db: &PgPool, name: &str) -> String {
-    match User::log_in_step(db, name, PASSWORD, HOME).await.unwrap() {
-        Some(LogIn::Challenge(token)) => token,
+    match User::log_in_as(db, name, PASSWORD, HOME).await.unwrap() {
+        LogIn::Challenge(token) => token,
         other => panic!("expected a challenge, got {other:?}"),
     }
 }
@@ -55,10 +55,8 @@ async fn a_correct_password_starts_no_session_when_a_code_is_needed(db: PgPool) 
 async fn people_without_two_factor_log_in_as_before(db: PgPool) {
     User::create(&db, "grace", PASSWORD, &[]).await.unwrap();
     assert!(matches!(
-        User::log_in_step(&db, "grace", PASSWORD, HOME)
-            .await
-            .unwrap(),
-        Some(LogIn::Session(_))
+        User::log_in_as(&db, "grace", PASSWORD, HOME).await.unwrap(),
+        LogIn::Session(_)
     ));
 }
 
@@ -66,10 +64,10 @@ async fn people_without_two_factor_log_in_as_before(db: PgPool) {
 async fn a_wrong_password_gets_no_challenge(db: PgPool) {
     enrolled(&db, "ada").await;
     assert_eq!(
-        User::log_in_step(&db, "ada", "wrong password", HOME)
+        User::log_in_as(&db, "ada", "wrong password", HOME)
             .await
             .unwrap(),
-        None
+        LogIn::Refused
     );
 }
 
@@ -169,8 +167,8 @@ async fn removing_two_factor_removes_everything_and_logging_in_is_plain_again(db
     assert_eq!(User::recovery_codes_left(&db, id).await.unwrap(), 0);
     assert!(User::challenge_user(&db, &token).await.unwrap().is_none());
     assert!(matches!(
-        User::log_in_step(&db, "ada", PASSWORD, HOME).await.unwrap(),
-        Some(LogIn::Session(_))
+        User::log_in_as(&db, "ada", PASSWORD, HOME).await.unwrap(),
+        LogIn::Session(_)
     ));
 }
 
@@ -185,8 +183,8 @@ async fn an_unconfirmed_app_does_not_ask_for_a_code(db: PgPool) {
     .await
     .unwrap();
     assert!(matches!(
-        User::log_in_step(&db, "ada", PASSWORD, HOME).await.unwrap(),
-        Some(LogIn::Session(_))
+        User::log_in_as(&db, "ada", PASSWORD, HOME).await.unwrap(),
+        LogIn::Session(_)
     ));
 }
 
@@ -254,8 +252,8 @@ async fn setting_up_needs_a_right_code_and_then_logging_in_needs_one(db: PgPool)
     assert_eq!(codes.map(|codes| codes.len()), Some(10));
     assert!(User::has_two_factor(&db, id).await.unwrap());
     assert!(matches!(
-        User::log_in_step(&db, "ada", PASSWORD, HOME).await.unwrap(),
-        Some(LogIn::Challenge(_))
+        User::log_in_as(&db, "ada", PASSWORD, HOME).await.unwrap(),
+        LogIn::Challenge(_)
     ));
 }
 

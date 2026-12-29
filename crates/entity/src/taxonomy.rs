@@ -8,7 +8,7 @@ use sqlx::PgConnection;
 
 use crate::{
     Content, Error, Fields, Result, config, content::LANGCODE, content_type::id_error,
-    create_entity, update_entity,
+    create_entity, enqueue_reindex_nodes, referring_nodes, update_entity,
 };
 
 pub const ADMINISTER_TAXONOMY: PermissionId = PermissionId::new("administer taxonomy");
@@ -175,6 +175,9 @@ impl Content {
         let mut tx = self.db.begin().await?;
         let name = check_name(&mut tx, &term.vocabulary, name, Some(term.id)).await?;
         update_entity(&mut tx, term.id, &name, &Fields::new()).await?;
+        // The names of terms are searchable, in the content that has them.
+        let nodes = referring_nodes(&mut tx, term.id.0).await?;
+        enqueue_reindex_nodes(&mut tx, &nodes).await?;
         invalidate(&mut tx, &[term.cache_tag()]).await?;
         tx.commit().await?;
         Ok(())
@@ -183,12 +186,24 @@ impl Content {
     /// Deletes the term. Content that had it keeps everything else.
     pub async fn delete_term(&self, term: &Term) -> Result<()> {
         let mut tx = self.db.begin().await?;
+        // Waits for saves that have the term, and keeps new ones from using its
+        // name until this is done, so that none is missed below.
+        sqlx::query!(
+            "SELECT revision_id FROM revision_translation
+            JOIN entity ON revision_id = current_revision WHERE entity.id = $1
+            FOR UPDATE OF revision_translation",
+            term.id.0
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        let nodes = referring_nodes(&mut tx, term.id.0).await?;
         sqlx::query!(
             "DELETE FROM entity WHERE id = $1 AND entity_type = 'term'",
             term.id.0
         )
         .execute(&mut *tx)
         .await?;
+        enqueue_reindex_nodes(&mut tx, &nodes).await?;
         invalidate(&mut tx, &[term.cache_tag()]).await?;
         tx.commit().await?;
         Ok(())

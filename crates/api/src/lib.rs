@@ -3,6 +3,7 @@
 mod caller;
 mod content;
 mod library;
+mod nul;
 mod openapi;
 mod problem;
 mod rate_limit;
@@ -10,12 +11,19 @@ mod write;
 
 use std::sync::Arc;
 
-use axum::{Router, middleware::from_fn_with_state, routing::get};
+use axum::{
+    Router,
+    extract::Request,
+    middleware::{Next, from_fn, from_fn_with_state},
+    response::{IntoResponse, Response},
+    routing::get,
+};
 use rustpal_entity::Content;
 use rustpal_media::MediaLibrary;
 use sqlx::PgPool;
 use tower_http::cors::{Any, CorsLayer};
 
+pub use nul::{Refused, without_nul};
 pub use rate_limit::ClientAddress;
 
 /// Where the site makes the API available.
@@ -62,8 +70,30 @@ impl Api {
             .route("/media/{id}", get(library::media))
             .fallback(problem::not_found)
             .method_not_allowed_fallback(problem::method_not_allowed)
+            .layer(from_fn(refuse_nul))
             .layer(from_fn_with_state(self.clone(), rate_limit::limit))
             .layer(cors)
             .with_state(self)
+    }
+}
+
+/// Refuses requests with the NUL character, in the format of the API.
+async fn refuse_nul(request: Request, next: Next) -> Response {
+    use axum::http::StatusCode;
+    match without_nul(request).await {
+        Ok(request) => next.run(request).await,
+        Err(Refused::Nul) => problem::Problem::new(
+            StatusCode::BAD_REQUEST,
+            "Text cannot contain the NUL character.",
+        )
+        .into_response(),
+        Err(Refused::TooLarge) => {
+            problem::Problem::new(StatusCode::PAYLOAD_TOO_LARGE, "The request is too large.")
+                .into_response()
+        }
+        Err(Refused::Unreadable) => {
+            problem::Problem::new(StatusCode::BAD_REQUEST, "The request could not be read.")
+                .into_response()
+        }
     }
 }

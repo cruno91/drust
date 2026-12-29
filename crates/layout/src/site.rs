@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use rustpal_cache::invalidate;
-use rustpal_entity::{Error, Result, config};
+use rustpal_entity::{Error, Result, SearchLanguage, config, enqueue_reindex};
 use serde::{Deserialize, Serialize};
 
 use crate::{Known, Layout, LinkTarget};
@@ -20,6 +20,10 @@ pub struct Site {
     /// Look of administration pages.
     #[serde(default = "default_theme")]
     pub admin_theme: String,
+    /// How search cuts up and shortens words. Sites from before search have
+    /// no shortening.
+    #[serde(default)]
+    pub search_language: SearchLanguage,
 }
 
 /// Sites from before there were themes keep looking as they did.
@@ -38,6 +42,21 @@ fn is_theme_id(id: &str) -> bool {
 }
 
 impl Site {
+    /// The themes among `themes` that the frontend does not have, by form
+    /// field. Nothing is wrong when `themes` is empty, as then it is not known.
+    pub fn unknown_themes(&self, themes: &[String]) -> BTreeMap<String, String> {
+        let mut errors = BTreeMap::new();
+        if themes.is_empty() {
+            return errors;
+        }
+        for (field, theme) in [("theme", &self.theme), ("admin_theme", &self.admin_theme)] {
+            if !themes.contains(theme) {
+                errors.insert(field.into(), "Choose a theme.".into());
+            }
+        }
+        errors
+    }
+
     /// The tag to invalidate when the settings change.
     pub const CACHE_TAG: &str = "site";
 
@@ -71,12 +90,16 @@ impl Layout {
     /// Changes the settings. `original` is the version that was edited.
     pub async fn save_site(&self, original: &Site, site: &Site) -> Result<()> {
         let links: Vec<_> = site.front_page.iter().collect();
-        let errors = site.errors(&self.known(&links).await?);
+        let mut errors = site.errors(&self.known(&links).await?);
+        errors.extend(site.unknown_themes(&self.themes));
         if !errors.is_empty() {
             return Err(Error::Invalid(errors));
         }
         let mut tx = self.db.begin().await?;
         config::update(&mut tx, CONFIG, original, site).await?;
+        if original.search_language != site.search_language {
+            enqueue_reindex(&mut tx).await?;
+        }
         invalidate(&mut tx, &[Site::CACHE_TAG.to_owned()]).await?;
         tx.commit().await?;
         Ok(())

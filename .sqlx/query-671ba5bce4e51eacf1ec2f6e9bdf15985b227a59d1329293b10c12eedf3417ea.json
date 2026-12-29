@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT key AS \"key!\", count(*) AS \"count!\" FROM users, jsonb_object_keys(fields) AS key\n        WHERE key = ANY($1) GROUP BY key",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "key!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "671ba5bce4e51eacf1ec2f6e9bdf15985b227a59d1329293b10c12eedf3417ea"
+}

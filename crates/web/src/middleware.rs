@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, net::SocketAddr, sync::Arc};
 use axum::{
     body::{Body, Bytes, to_bytes},
     extract::{ConnectInfo, Request, State},
-    http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header},
+    http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, header},
     middleware::Next,
     response::{IntoResponse, Response},
 };
@@ -16,7 +16,7 @@ use serde_json::json;
 
 use crate::{
     App, Result,
-    error::Failure,
+    error::{Error, Failure},
     session::{client_address, session_token},
     visitor::{INERTIA, PageData, Visitor, document},
 };
@@ -56,6 +56,20 @@ pub(crate) async fn guard(State(app): State<App>, request: Request, next: Next) 
     response
 }
 
+/// Refuses the NUL character, which the database cannot store. It runs inside
+/// `identify`, so that the refusal is shown as the site shows any error.
+pub(crate) async fn reject_nul(request: Request, next: Next) -> Result<Response> {
+    let request = rustpal_api::without_nul(request).await.map_err(|refused| {
+        use rustpal_api::Refused;
+        match refused {
+            Refused::Nul => Error::NulCharacter,
+            Refused::TooLarge => Error::TooLarge,
+            Refused::Unreadable => Error::Unreadable,
+        }
+    })?;
+    Ok(next.run(request).await)
+}
+
 fn is_cross_site(headers: &HeaderMap) -> bool {
     if let Some(site) = text(headers, "sec-fetch-site") {
         return !matches!(site, "same-origin" | "none");
@@ -83,13 +97,14 @@ pub(crate) async fn cache_pages(
     let key = format!(
         "{} {}",
         request.headers().contains_key(INERTIA),
-        request.uri()
+        page_address(request.uri())
     );
     if let Some(page) = app.pages.get(&key).await? {
         return Ok((page.headers, page.body).into_response());
     }
 
     let snapshot = Snapshot::take(&app.db).await?;
+    let names = query_names(request.uri());
     let mut response = next.run(request).await;
     let Some(metadata) = response.extensions().get::<CacheMetadata>().cloned() else {
         return Ok(response);
@@ -122,8 +137,63 @@ pub(crate) async fn cache_pages(
         headers: parts.headers.clone(),
         body: body.clone(),
     };
-    app.pages.set(key, page, &metadata, snapshot);
+    // Values that the page does not read would make a copy for each one.
+    let reads = parts.extensions.get::<QueryNames>();
+    if names
+        .iter()
+        .all(|name| reads.is_some_and(|reads| reads.0.contains(name)))
+    {
+        app.pages.set(key, page, &metadata, snapshot);
+    }
     Ok(Response::from_parts(parts, Body::from(body)))
+}
+
+/// The names in the address that a page reads, put in its response so that the
+/// copy in the cache is only kept for addresses with these.
+#[derive(Clone)]
+pub(crate) struct QueryNames(pub Vec<String>);
+
+fn query_names(uri: &Uri) -> Vec<String> {
+    let query = uri.query().unwrap_or_default();
+    query
+        .split('&')
+        .filter(|part| !part.is_empty())
+        .map(name_of)
+        .filter(|name| !is_tracking(name))
+        .map(str::to_owned)
+        .collect()
+}
+
+fn name_of(part: &str) -> &str {
+    part.split('=').next().unwrap_or_default()
+}
+
+/// Values that links carry for advertising and statistics. Pages do not read
+/// them, so they are not part of the address that a page is kept under.
+fn is_tracking(name: &str) -> bool {
+    const NAMES: [&str; 14] = [
+        "fbclid", "gclid", "dclid", "gbraid", "wbraid", "msclkid", "twclid", "ttclid", "yclid",
+        "igshid", "mc_cid", "mc_eid", "_ga", "_gl",
+    ];
+    name.starts_with("utm_") || NAMES.contains(&name)
+}
+
+/// The address a page is kept under. The values in the address change what
+/// pages show, such as search words and view filters, so they are part of it,
+/// in a fixed order: the same choices are one page, whatever order they come in.
+fn page_address(uri: &Uri) -> String {
+    let Some(query) = uri.query() else {
+        return uri.path().to_owned();
+    };
+    let mut parts: Vec<_> = query
+        .split('&')
+        .filter(|part| !part.is_empty() && !is_tracking(name_of(part)))
+        .collect();
+    if parts.is_empty() {
+        return uri.path().to_owned();
+    }
+    parts.sort_unstable();
+    format!("{}?{}", uri.path(), parts.join("&"))
 }
 
 /// Whether the page is for visitors, and not for running the site.
@@ -210,4 +280,24 @@ pub(crate) async fn add_client_address(
     let address = client_address(&app, request.headers(), peer);
     request.extensions_mut().insert(ClientAddress(address));
     next.run(request).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pages_are_kept_under_their_values_in_a_fixed_order() {
+        let address = |uri: &str| page_address(&uri.parse().unwrap());
+        assert_eq!(address("/news"), "/news");
+        assert_eq!(address("/news?b=2&a=1"), address("/news?a=1&b=2"));
+        assert_ne!(address("/search?q=cats"), address("/search?q=dogs"));
+        assert_ne!(address("/news?a=1"), address("/news"));
+        // Tracking values are not part of it.
+        assert_eq!(
+            address("/news?utm_source=x&a=1&fbclid=2"),
+            address("/news?a=1")
+        );
+        assert_eq!(address("/news?gclid=1"), address("/news"));
+    }
 }

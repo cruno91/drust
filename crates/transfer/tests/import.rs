@@ -131,6 +131,7 @@ fn view(term: Value) -> Value {
         "content_type": "page",
         "display": { "type": "teasers" },
         "group_by": null,
+        "exposed": [],
         "filters": [{ "test": "tagged", "term": term }],
         "sort": { "by": "created", "descending": true },
         "page_size": 10,
@@ -409,7 +410,7 @@ async fn files_without_account_settings_mean_the_defaults(db: PgPool) {
         ..Default::default()
     };
     site.content
-        .save_account_settings(&current, &open)
+        .save_account_settings(&current, &open, &[])
         .await
         .unwrap();
 
@@ -428,7 +429,7 @@ async fn files_without_account_settings_mean_the_defaults(db: PgPool) {
         .await
         .unwrap();
     site.content
-        .save_account_settings(&current, &open)
+        .save_account_settings(&current, &open, &[])
         .await
         .unwrap();
     assert_eq!(site.content.account_settings().await.unwrap(), open);
@@ -965,7 +966,7 @@ async fn files_from_before_account_settings_and_themes_keep_the_sites(db: PgPool
         ..Default::default()
     };
     site.content
-        .save_account_settings(&current, &open)
+        .save_account_settings(&current, &open, &[])
         .await
         .unwrap();
     let mut items = site.items().await;
@@ -1075,4 +1076,139 @@ async fn a_view_cannot_be_imported_at_the_path_of_a_page_of_a_module(db: PgPool)
     .await
     .unwrap();
     assert!(!saved);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_role_with_an_unknown_permission_is_reported_by_name(db: PgPool) {
+    let site = Site::new(db).await;
+    let mut items = site.items().await;
+    items.insert(
+        "role.writer".into(),
+        json!({
+            "id": "writer",
+            "label": "Writer",
+            "is_admin": false,
+            "permissions": ["fly to the moon"],
+        }),
+    );
+    let report = site.check(&items).await;
+    assert!(
+        report
+            .problems
+            .iter()
+            .any(|problem| problem
+                == "role.writer: The permission “fly to the moon” does not exist."),
+        "{:?}",
+        report.problems
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn the_site_settings_and_blocks_of_a_file_are_checked_like_the_forms(db: PgPool) {
+    let mut site = Site::new(db).await;
+    site.layout = site.layout.clone().with_themes(vec!["default".into()]);
+    let mut items = site.items().await;
+    let mut settings = items["site"].clone();
+    settings["theme"] = json!("nonexistent");
+    items.insert("site".into(), settings);
+    let block = json!({
+        "title": "",
+        "region": "sidebar",
+        "block_type": "text",
+        "settings": { "text": "<p>Hi</p>" },
+        "show": { "paths": [], "content_types": ["nothing"], "roles": ["nobody"] },
+    });
+    items.insert("blocks".into(), json!([block]));
+    let report = site.check(&items).await;
+    for problem in [
+        "site: Choose a theme.",
+        "blocks: Choose content types that exist.",
+        "blocks: Choose roles that exist.",
+    ] {
+        assert!(
+            report.problems.iter().any(|found| found == problem),
+            "{problem}: {:?}",
+            report.problems
+        );
+    }
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn importing_cannot_change_the_type_of_a_saved_profile_field(db: PgPool) {
+    let site = Site::new(db).await;
+    let mut items = site.items().await;
+    let with = |field_type: &str| {
+        json!({ "registration": "visitors", "fields": [
+            { "name": "age", "label": "Age", "field_type": field_type },
+        ] })
+    };
+    items.insert("accounts".into(), with("text"));
+    site.import(&items).await;
+    items.insert("accounts".into(), with("integer"));
+    let report = site.check(&items).await;
+    assert_eq!(report.problems.len(), 1, "{:?}", report.problems);
+    assert!(report.problems[0].starts_with("accounts:"));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn importing_without_a_profile_field_says_how_many_answers_go_and_deletes_them(db: PgPool) {
+    let site = Site::new(db.clone()).await;
+    let mut items = site.items().await;
+    items.insert(
+        "accounts".into(),
+        json!({ "registration": "visitors", "fields": [
+            { "name": "bio", "label": "Bio", "field_type": "text" },
+        ] }),
+    );
+    site.import(&items).await;
+    let ann = rustpal_auth::User::create(&db, "ann", "correct horse", &[])
+        .await
+        .unwrap();
+    let values = json!({ "bio": [{ "type": "text", "value": "Hello" }] });
+    rustpal_auth::User::set_fields(&db, ann, &values)
+        .await
+        .unwrap();
+
+    items.insert(
+        "accounts".into(),
+        json!({ "registration": "visitors", "fields": [] }),
+    );
+    let report = site.check(&items).await;
+    assert!(
+        report
+            .notes
+            .iter()
+            .any(|note| note.contains("1 person") && note.contains("Bio")),
+        "{:?}",
+        report.notes
+    );
+    site.import(&items).await;
+    assert!(site.content.profile_answers().await.unwrap().is_empty());
+    let (_, fields) = rustpal_auth::User::profile(&db, ann).await.unwrap();
+    assert_eq!(fields, json!({}));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn the_search_language_and_exposed_filters_move_between_sites(db: PgPool) {
+    let site = Site::new(db).await;
+    let mut items = site.items().await;
+    assert_eq!(items["site"]["search_language"], "simple");
+    items.get_mut("site").unwrap()["search_language"] = json!("german");
+    site.import(&items).await;
+    assert_eq!(site.items().await["site"]["search_language"], "german");
+
+    // A file from before search leaves the language alone.
+    let mut old = site.items().await;
+    old.get_mut("site")
+        .unwrap()
+        .as_object_mut()
+        .unwrap()
+        .remove("search_language");
+    assert!(!site.check(&old).await.has_changes());
+    site.import(&old).await;
+    assert_eq!(site.items().await["site"]["search_language"], "german");
+
+    // A language that does not exist is refused.
+    items.get_mut("site").unwrap()["search_language"] = json!("klingon");
+    assert!(!site.check(&items).await.problems.is_empty());
 }

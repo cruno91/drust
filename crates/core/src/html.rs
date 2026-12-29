@@ -87,6 +87,35 @@ impl Html {
         let text = Builder::empty().clean(&self.0).to_string();
         text.replace("&nbsp;", " ").trim().is_empty()
     }
+
+    /// The text without tags, for searching. Blocks and line breaks become
+    /// spaces so that words do not run together, and entities are decoded.
+    pub fn text(&self) -> String {
+        let mut html = self.0.clone();
+        for tag in [
+            "<br>",
+            "<br/>",
+            "</p>",
+            "</li>",
+            "</h2>",
+            "</h3>",
+            "</h4>",
+            "</blockquote>",
+            "</pre>",
+            "<hr>",
+        ] {
+            html = html.replace(tag, &format!("{tag} "));
+        }
+        let text = Builder::empty().clean(&html).to_string();
+        let text = text
+            .replace("&nbsp;", " ")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&amp;", "&");
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
 }
 
 impl From<String> for Html {
@@ -102,6 +131,18 @@ mod tests {
 
     fn clean(html: &str) -> String {
         Html::from(html.to_owned()).0
+    }
+
+    #[test]
+    fn text_has_no_tags_and_keeps_words_apart() {
+        let html = Html::from(
+            "<p>Fish &amp; chips</p><p>Next<br>line</p><ul><li>a</li><li>b</li></ul>".to_owned(),
+        );
+        assert_eq!(html.text(), "Fish & chips Next line a b");
+        let escaped = Html::from("<p>1 &lt; 2 and &lt;script&gt;</p>".to_owned());
+        assert_eq!(escaped.text(), "1 < 2 and <script>");
+        let script = Html::from("<p>a</p><script>alert(1)</script>".to_owned());
+        assert_eq!(script.text(), "a");
     }
 
     #[test]

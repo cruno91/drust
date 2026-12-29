@@ -107,6 +107,38 @@ impl Layout {
         Ok(config::get(&self.db, CONFIG).await?.unwrap_or_default())
     }
 
+    /// Content types and roles in the visibility of blocks that do not exist,
+    /// by form field.
+    pub fn unknown_visibility(
+        blocks: &[Block],
+        content_types: &[&str],
+        roles: &[&str],
+    ) -> BTreeMap<String, String> {
+        let mut errors = BTreeMap::new();
+        for (index, block) in blocks.iter().enumerate() {
+            let wrong_type =
+                (block.show.content_types.iter()).any(|id| !content_types.contains(&id.as_str()));
+            if wrong_type {
+                errors.insert(
+                    format!("blocks.{index}.content_types"),
+                    "Choose content types that exist.".to_owned(),
+                );
+            }
+            let wrong_role = block
+                .show
+                .roles
+                .iter()
+                .any(|id| !roles.contains(&id.as_str()));
+            if wrong_role {
+                errors.insert(
+                    format!("blocks.{index}.roles"),
+                    "Choose roles that exist.".to_owned(),
+                );
+            }
+        }
+        errors
+    }
+
     /// Cleans the settings of blocks. Returns what is wrong, by form field.
     pub fn check_blocks(&self, blocks: &mut [Block], known: &Known) -> BTreeMap<String, String> {
         let mut errors = BTreeMap::new();

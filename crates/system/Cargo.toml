@@ -18,6 +18,7 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
+log = "0.4"
 rustpal-db.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 

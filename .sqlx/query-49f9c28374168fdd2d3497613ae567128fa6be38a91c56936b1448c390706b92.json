@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO config (name, data) VALUES ('search_pass', '1'::jsonb)\n        ON CONFLICT (name) DO UPDATE SET data = to_jsonb((config.data #>> '{}')::bigint + 1)\n        RETURNING (data #>> '{}')::bigint AS \"pass!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "pass!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "49f9c28374168fdd2d3497613ae567128fa6be38a91c56936b1448c390706b92"
+}

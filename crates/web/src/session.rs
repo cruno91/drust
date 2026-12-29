@@ -90,16 +90,20 @@ pub(crate) async fn log_in(
     Json(form): Json<Credentials>,
 ) -> Result<Response> {
     let address = client_address(&app, &headers, peer);
-    let error = match User::log_in_step(&app.db, &form.name, &form.password, address).await {
-        Ok(Some(LogIn::Challenge(token))) => {
+    let error = match User::log_in_as(&app.db, &form.name, &form.password, address).await {
+        Ok(LogIn::Challenge(token)) => {
             tracing::info!(target: "audit", user = %audit_name(&form.name), "password accepted, waiting for a code");
             return Ok(crate::two_factor::ask_for_code(&app, &token));
         }
-        Ok(Some(LogIn::Session(token))) => {
+        Ok(LogIn::Session(token)) => {
             tracing::info!(target: "audit", user = %audit_name(&form.name), "logged in");
             return Ok((set_cookie(&app, &token, TWO_WEEKS), Redirect::to("/")).into_response());
         }
-        Ok(None) => {
+        Ok(LogIn::WaitingForApproval) => {
+            tracing::info!(target: "audit", user = %audit_name(&form.name), "login refused: waiting for approval");
+            "Your account is waiting for approval by an administrator.".to_owned()
+        }
+        Ok(LogIn::Refused) => {
             tracing::info!(target: "audit", user = %audit_name(&form.name), "login failed: wrong name or password");
             "The name or password is incorrect.".to_owned()
         }

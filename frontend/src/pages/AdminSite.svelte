@@ -13,6 +13,7 @@
     front_page: LinkTarget | null;
     theme: string;
     admin_theme: string;
+    search_language: string;
   }
   let { settings, options, errors }: { settings: Settings; options: LinkOptions; errors: Errors } =
     $props();
@@ -23,6 +24,22 @@
   let form = $state(structuredClone(original));
   let saved = $state(false);
   let missing = $state(false);
+
+  const languages = [
+    ['simple', 'No language: words are matched exactly'],
+    ['danish', 'Danish'],
+    ['dutch', 'Dutch'],
+    ['english', 'English'],
+    ['finnish', 'Finnish'],
+    ['french', 'French'],
+    ['german', 'German'],
+    ['italian', 'Italian'],
+    ['norwegian', 'Norwegian'],
+    ['portuguese', 'Portuguese'],
+    ['russian', 'Russian'],
+    ['spanish', 'Spanish'],
+    ['swedish', 'Swedish'],
+  ];
 
   // A stored theme that is no longer in the frontend still shows as chosen.
   function themeChoices(current: string) {
@@ -61,6 +78,15 @@
     <select bind:value={form.admin_theme}>
       {#each themeChoices(form.admin_theme) as { id, label }}<option value={id}>{label}</option>{/each}
     </select>
+  </Field>
+  <Field label="Language of search" error={errors.search_language}>
+    <select bind:value={form.search_language}>
+      {#each languages as [id, label]}<option value={id}>{label}</option>{/each}
+    </select>
+    <span class="muted">
+      Decides which words count as the same, such as “run” and “running”. Changing it makes the
+      site search its content again in the background.
+    </span>
   </Field>
   <label class="check">
     <input

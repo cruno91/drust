@@ -20,6 +20,7 @@
     days: number[];
     email: string | null;
     providers: { id: string; label: string; linked: boolean }[];
+    canClose?: boolean;
     profile: {
       fields: FormField[];
       values: Record<string, FieldValue[]>;
@@ -29,7 +30,25 @@
     errors: Errors;
     emailNotice?: string;
   }
-  let { tokens, days, email, providers, profile, errors: saved, emailNotice }: Props = $props();
+  let {
+    tokens,
+    days,
+    email,
+    providers,
+    canClose = false,
+    profile,
+    errors: saved,
+    emailNotice,
+  }: Props = $props();
+
+  const closing = useForm({ password: '' });
+
+  function close(event: SubmitEvent) {
+    event.preventDefault();
+    if (confirm('Close your account? This cannot be undone. What you wrote stays on the site.')) {
+      closing.post('/user/account/close');
+    }
+  }
 
   const emailChange = useForm({ email: '', password: '' });
 
@@ -222,3 +241,17 @@
   <label class="check"><input type="checkbox" bind:checked={form.read_only} /> Can only read</label>
   <button>Create token</button>
 </form>
+
+{#if canClose}
+  <h2>Close your account</h2>
+  <p class="muted">
+    This deletes your account, your tokens and your profile. What you wrote stays on the site,
+    without your name.
+  </p>
+  <form onsubmit={close}>
+    <Field label="Your password" error={closing.errors.password}>
+      <input type="password" autocomplete="current-password" bind:value={closing.password} />
+    </Field>
+    <button class="danger" disabled={closing.processing}>Close my account</button>
+  </form>
+{/if}
