@@ -86,8 +86,11 @@ Files made by older versions of Rustpal are still accepted. Exports now include 
 format they are in. A file without it is from before image styles, account settings and themes were exported, so
 the site's image styles, account settings and themes that the file does not have are kept, and `--dry-run` says so.
 Permissions to publish and archive in such a file are changed into the editorial workflow's transitions, as the
-update that added workflows did. A file that has `export.json` is exact: with no image styles it deletes them all,
-and with no account settings they go back to the defaults. `--dry-run` warns about image styles being deleted.
+update that added workflows did. A file that has `export.json` is exact for image styles and account settings: with no image styles it
+deletes them all, and with no account settings they go back to the defaults. `--dry-run` warns about image
+styles being deleted. Workflows are the exception, whatever the format: a file with no workflow at all keeps
+the site's own workflows, and a file with at least one workflow makes the site's workflows the same as the
+file's (and refuses to delete one that content types still use).
 
 ## Work on it
 
@@ -202,7 +205,8 @@ async fn show(request: Request) -> Result<Reply, RouteError> {
   with "This path is used by the site itself.", in the forms, the API and on import. When a module is added whose
   path an existing alias or view already has, the server logs a warning for each one that it now hides.
 - **Frontend:** the component named in the reply is a Svelte file in `frontend/src/pages`, as for any page. A module
-  crate cannot bring its own frontend files, and a name with no file shows a blank page.
+  crate cannot bring its own frontend files, and a name with no file shows a page that says which file is missing
+  (and logs it to the browser's console).
 - Only `GET` and `POST`, JSON bodies (a body with another `Content-Type` gets status 415) and no file uploads
   are supported. For those, add a route to `lib.rs` as before.
   `GET /admin/reports/logs` is an example: it is served by the `system` module in `crates/extend/src/built_in.rs`.

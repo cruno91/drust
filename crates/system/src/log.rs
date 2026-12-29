@@ -1,9 +1,9 @@
 use std::{
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicU64, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use serde::Serialize;
@@ -23,8 +23,40 @@ use crate::Result;
 const QUEUE: usize = 10_000;
 const BATCH: usize = 200;
 const FLUSH_EVERY: Duration = Duration::from_secs(1);
+/// A database that misbehaves repeats the same warning for every request, so
+/// only this many from the driver are kept in each window. The rest are counted.
+const DRIVER_ENTRIES: u32 = 20;
+const DRIVER_WINDOW: Duration = Duration::from_secs(60);
 /// The target that marks events as worth keeping for administrators.
 pub const AUDIT: &str = "audit";
+
+tokio::task_local! {
+    /// Set while the writer writes. Whatever the driver says then is about the
+    /// log itself, and writing it down would make the next write say more.
+    static WRITING: ();
+}
+
+/// Lets a few driver entries through in each window.
+struct DriverLimit {
+    window: Mutex<(Instant, u32)>,
+    skipped: AtomicU64,
+}
+
+impl DriverLimit {
+    fn allow(&self) -> bool {
+        // A poisoned lock only means another thread panicked while counting.
+        let mut window = self.window.lock().unwrap_or_else(|e| e.into_inner());
+        if window.0.elapsed() >= DRIVER_WINDOW {
+            *window = (Instant::now(), 0);
+        }
+        window.1 += 1;
+        if window.1 <= DRIVER_ENTRIES {
+            return true;
+        }
+        self.skipped.fetch_add(1, Ordering::Relaxed);
+        false
+    }
+}
 
 struct Entry {
     level: &'static str,
@@ -37,12 +69,14 @@ struct Entry {
 pub struct LogLayer {
     sender: mpsc::Sender<Entry>,
     dropped: Arc<AtomicU64>,
+    driver: Arc<DriverLimit>,
 }
 
 /// Writes what [`LogLayer`] collected. Start it once the database is connected.
 pub struct LogWriter {
     receiver: mpsc::Receiver<Entry>,
     dropped: Arc<AtomicU64>,
+    driver: Arc<DriverLimit>,
 }
 
 /// Makes the layer and its writer. The layer can be installed before the
@@ -50,21 +84,25 @@ pub struct LogWriter {
 pub fn log_layer() -> (LogLayer, LogWriter) {
     let (sender, receiver) = mpsc::channel(QUEUE);
     let dropped = Arc::new(AtomicU64::new(0));
+    let driver = Arc::new(DriverLimit {
+        window: Mutex::new((Instant::now(), 0)),
+        skipped: AtomicU64::new(0),
+    });
     (
         LogLayer {
             sender,
             dropped: dropped.clone(),
+            driver: driver.clone(),
         },
-        LogWriter { receiver, dropped },
+        LogWriter {
+            receiver,
+            dropped,
+            driver,
+        },
     )
 }
 
 fn is_kept(level: &Level, target: &str) -> bool {
-    // The database driver's own warnings would be written by the writer,
-    // which would produce more warnings.
-    if target.starts_with("sqlx") {
-        return false;
-    }
     *level <= Level::WARN || (*level == Level::INFO && target == AUDIT)
 }
 
@@ -122,6 +160,11 @@ impl<S: Subscriber> Layer<S> for LogLayer {
         if !is_kept(meta.level(), meta.target()) {
             return;
         }
+        if meta.target().starts_with("sqlx")
+            && (WRITING.try_with(|()| ()).is_ok() || !self.driver.allow())
+        {
+            return;
+        }
         let mut collected = Collect::default();
         event.record(&mut collected);
         let entry = Entry {
@@ -154,7 +197,7 @@ impl LogWriter {
             }
             self.report_dropped(&mut batch);
             for chunk in batch.chunks(BATCH) {
-                if let Err(error) = write(&db, chunk).await {
+                if let Err(error) = WRITING.scope((), write(&db, chunk)).await {
                     eprintln!("could not write the log to the database: {error}");
                 }
             }
@@ -182,6 +225,15 @@ impl LogWriter {
     }
 
     fn report_dropped(&self, batch: &mut Vec<Entry>) {
+        let skipped = self.driver.skipped.swap(0, Ordering::Relaxed);
+        if skipped > 0 {
+            batch.push(Entry {
+                level: "WARN",
+                target: "rustpal_system::log".into(),
+                message: format!("{skipped} more database warnings were left out of the log"),
+                fields: json!({ "skipped": skipped }),
+            });
+        }
         let dropped = self.dropped.swap(0, Ordering::Relaxed);
         if dropped > 0 {
             batch.push(Entry {
@@ -258,4 +310,27 @@ pub async fn entries(db: &PgPool, filter: &LogFilter) -> Result<(Vec<LogEntry>, 
     let more = entries.len() > usize::try_from(PAGE_SIZE).unwrap_or(50);
     entries.truncate(usize::try_from(PAGE_SIZE).unwrap_or(50));
     Ok((entries, more))
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod tests {
+    use tracing_subscriber::layer::SubscriberExt;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn driver_warnings_raised_while_writing_are_left_out() {
+        let (layer, mut writer) = log_layer();
+        let _guard = tracing::subscriber::set_default(tracing_subscriber::registry().with(layer));
+        WRITING
+            .scope((), async {
+                tracing::warn!(target: "sqlx::pool", "from the write")
+            })
+            .await;
+        tracing::warn!(target: "sqlx::pool", "from a request");
+        let entry = writer.receiver.try_recv().expect("one entry");
+        assert_eq!(entry.message, "from a request");
+        assert!(writer.receiver.try_recv().is_err());
+    }
 }
