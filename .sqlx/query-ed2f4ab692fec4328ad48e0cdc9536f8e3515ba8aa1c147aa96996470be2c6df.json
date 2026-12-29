@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT entity_id AS \"id!\" FROM entity_ref WHERE target_id = $1\n        UNION\n        SELECT entity.id FROM entity\n        JOIN revision_translation ON revision_id = latest_revision\n        CROSS JOIN jsonb_each(fields) AS field\n        CROSS JOIN jsonb_array_elements(field.value) AS item\n        WHERE latest_revision <> current_revision AND (\n            item = jsonb_build_object('type', 'ref', 'value', $1::bigint)\n            OR strpos(item ->> 'value', '<img data-media=\"' || $1::bigint || '\"') > 0\n        )\n        ORDER BY 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "ed2f4ab692fec4328ad48e0cdc9536f8e3515ba8aa1c147aa96996470be2c6df"
+}

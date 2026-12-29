@@ -16,7 +16,7 @@ use serde_json::json;
 
 use crate::{
     App, Result,
-    error::Failure,
+    error::{Error, Failure},
     session::{client_address, session_token},
     visitor::{INERTIA, PageData, Visitor, document},
 };
@@ -54,6 +54,20 @@ pub(crate) async fn guard(State(app): State<App>, request: Request, next: Next) 
         HeaderValue::from_static(CONTENT_SECURITY_POLICY),
     );
     response
+}
+
+/// Refuses the NUL character, which the database cannot store. It runs inside
+/// `identify`, so that the refusal is shown as the site shows any error.
+pub(crate) async fn reject_nul(request: Request, next: Next) -> Result<Response> {
+    let request = rustpal_api::without_nul(request).await.map_err(|refused| {
+        use rustpal_api::Refused;
+        match refused {
+            Refused::Nul => Error::NulCharacter,
+            Refused::TooLarge => Error::TooLarge,
+            Refused::Unreadable => Error::Unreadable,
+        }
+    })?;
+    Ok(next.run(request).await)
 }
 
 fn is_cross_site(headers: &HeaderMap) -> bool {

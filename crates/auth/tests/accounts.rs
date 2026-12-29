@@ -587,3 +587,159 @@ async fn roles_cannot_be_given_before_the_account_is_confirmed(db: PgPool) {
     let ada = confirmed(&db, "ada", false).await;
     User::set_roles(&db, ada, &[editor]).await.unwrap();
 }
+
+async fn count(db: &PgPool, table: &'static str) -> i64 {
+    sqlx::query_scalar(match table {
+        "users" => "SELECT count(*) FROM users",
+        "sessions" => "SELECT count(*) FROM sessions",
+        "api_token" => "SELECT count(*) FROM api_token",
+        "account_links" => "SELECT count(*) FROM account_links",
+        _ => "SELECT count(*) FROM jobs",
+    })
+    .fetch_one(db)
+    .await
+    .unwrap()
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn deleting_an_account_removes_its_sessions_tokens_links_and_waiting_email(db: PgPool) {
+    let ann = user_with_email(&db, "ann", "ann@example.com").await;
+    let bob = user_with_email(&db, "bob", "bob@example.com").await;
+    for name in ["ann", "bob"] {
+        User::log_in(&db, name, PASSWORD, HOME).await.unwrap();
+    }
+    rustpal_auth::ApiToken::create(&db, ann, "ci", true, 30)
+        .await
+        .unwrap();
+    AccountLink::create(&db, ann, Purpose::Reset).await.unwrap();
+    for to in ["Ann@example.com", "bob@example.com"] {
+        sqlx::query("INSERT INTO jobs (kind, payload) VALUES ('send_email', $1)")
+            .bind(json!({ "to": to, "subject": "s", "text": "t" }))
+            .execute(&db)
+            .await
+            .unwrap();
+    }
+    sqlx::query("INSERT INTO entity (entity_type, bundle, owner_id) VALUES ('node', 'page', $1)")
+        .bind(ann.0)
+        .execute(&db)
+        .await
+        .unwrap();
+
+    let mut tx = db.begin().await.unwrap();
+    User::delete(&mut tx, ann).await.unwrap();
+    tx.commit().await.unwrap();
+
+    assert_eq!(count(&db, "users").await, 1);
+    assert_eq!(count(&db, "sessions").await, 1);
+    assert_eq!(count(&db, "api_token").await, 0);
+    assert_eq!(count(&db, "account_links").await, 0);
+    assert_eq!(count(&db, "jobs").await, 1);
+    // What the person owned stays, with no owner.
+    let owner: Option<i64> = sqlx::query_scalar("SELECT owner_id FROM entity")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(owner, None);
+    assert!(User::summary(&db, bob).await.unwrap().is_some());
+}
+
+async fn administrator(db: &PgPool, name: &str) -> rustpal_auth::UserId {
+    sqlx::query("INSERT INTO roles (id, label, is_admin) VALUES ('boss', 'Boss', true) ON CONFLICT DO NOTHING")
+        .execute(db)
+        .await
+        .unwrap();
+    let boss = rustpal_auth::RoleId::new("boss").unwrap();
+    User::create(db, name, PASSWORD, &[boss]).await.unwrap()
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn the_only_administrator_cannot_be_deleted(db: PgPool) {
+    let first = administrator(&db, "first").await;
+    let mut tx = db.begin().await.unwrap();
+    let result = User::delete(&mut tx, first).await;
+    assert!(matches!(result, Err(Error::LastAdministrator)));
+    drop(tx);
+    let second = administrator(&db, "second").await;
+    let mut tx = db.begin().await.unwrap();
+    User::delete(&mut tx, first).await.unwrap();
+    assert!(matches!(
+        User::delete(&mut tx, second).await,
+        Err(Error::LastAdministrator)
+    ));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn closing_an_account_needs_the_password(db: PgPool) {
+    let ann = user_with_email(&db, "ann", "ann@example.com").await;
+    assert!(matches!(
+        User::close(&db, ann, "wrong password").await,
+        Err(Error::WrongPassword)
+    ));
+    assert_eq!(count(&db, "users").await, 1);
+    User::close(&db, ann, PASSWORD).await.unwrap();
+    assert_eq!(count(&db, "users").await, 0);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn people_are_found_by_part_of_a_name_or_address_and_paged(db: PgPool) {
+    for (name, email) in [
+        ("ann", "ann@example.com"),
+        ("anna_b", "b@example.org"),
+        ("bob", "bob@example.com"),
+    ] {
+        user_with_email(&db, name, email).await;
+    }
+    let (found, total) = User::find(&db, "ANN", 0, 10).await.unwrap();
+    assert_eq!((found.len(), total), (2, 2));
+    let (found, _) = User::find(&db, "example.org", 0, 10).await.unwrap();
+    assert_eq!(found[0].name, "anna_b");
+    // `_` and `%` are plain characters, not wildcards.
+    assert_eq!(User::find(&db, "an_a", 0, 10).await.unwrap().1, 0);
+    assert_eq!(User::find(&db, "%", 0, 10).await.unwrap().1, 0);
+    let (page, total) = User::find(&db, "", 2, 2).await.unwrap();
+    assert_eq!((page.len(), total), (1, 3));
+    assert_eq!(page[0].name, "bob");
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn deleting_an_account_also_removes_mail_to_an_address_it_had_not_confirmed(db: PgPool) {
+    let ann = user_with_email(&db, "ann", "ann@example.com").await;
+    AccountLink::create_with(&db, ann, Purpose::Email, Some("New@example.com"))
+        .await
+        .unwrap();
+    for to in ["new@example.com", "other@example.com"] {
+        sqlx::query("INSERT INTO jobs (kind, payload) VALUES ('send_email', $1)")
+            .bind(json!({ "to": to, "subject": "s", "text": "t" }))
+            .execute(&db)
+            .await
+            .unwrap();
+    }
+    let mut tx = db.begin().await.unwrap();
+    User::delete(&mut tx, ann).await.unwrap();
+    tx.commit().await.unwrap();
+    let left: Vec<String> = sqlx::query_scalar("SELECT payload->>'to' FROM jobs")
+        .fetch_all(&db)
+        .await
+        .unwrap();
+    assert_eq!(left, ["other@example.com"]);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn everyone_waiting_for_approval_is_listed_whatever_their_name(db: PgPool) {
+    for number in 0..5 {
+        user_with_email(
+            &db,
+            &format!("a{number}"),
+            &format!("a{number}@example.com"),
+        )
+        .await;
+    }
+    sqlx::query("INSERT INTO users (name, password_hash, active, signup) VALUES ('zoe', 'x', true, 'pending')")
+        .execute(&db)
+        .await
+        .unwrap();
+    let (waiting, total) = User::waiting(&db, 3).await.unwrap();
+    assert_eq!((waiting.len(), total), (1, 1));
+    assert_eq!(waiting[0].name, "zoe");
+    assert!(waiting[0].awaiting_approval);
+}

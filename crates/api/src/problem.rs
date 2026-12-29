@@ -155,8 +155,11 @@ impl From<MediaError> for Problem {
 }
 
 impl From<QueryRejection> for Problem {
-    fn from(error: QueryRejection) -> Self {
-        Self::new(StatusCode::BAD_REQUEST, error.body_text())
+    fn from(_: QueryRejection) -> Self {
+        Self::new(
+            StatusCode::BAD_REQUEST,
+            "The address has a value that is not valid. Use whole numbers for the limit and the cursor.",
+        )
     }
 }
 

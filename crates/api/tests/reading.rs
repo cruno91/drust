@@ -87,9 +87,15 @@ async fn lists_are_read_in_parts(db: PgPool) {
         (&rest["data"][0]["title"], &rest["next_cursor"]),
         (&json!("a"), &Value::Null)
     );
+    for limit in ["x", "0", "101", "-1"] {
+        let (status, problem) = site.get(&format!("/content/article?limit={limit}")).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{limit}");
+        assert!(!problem["detail"].as_str().unwrap().contains("deserialize"));
+    }
+    let (_, problem) = site.get("/content/article?limit=0").await;
     assert_eq!(
-        site.get("/content/article?limit=x").await.0,
-        StatusCode::BAD_REQUEST
+        problem["detail"],
+        "The limit must be a whole number from 1 to 100."
     );
 }
 

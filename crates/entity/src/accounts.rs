@@ -2,10 +2,11 @@
 
 use std::collections::BTreeMap;
 
-use rustpal_auth::{Account, AccountPermissions};
+use rustpal_auth::{Account, AccountPermissions, UserId};
 use rustpal_cache::invalidate;
 use rustpal_core::{EntityId, FieldValue};
 use serde::{Deserialize, Serialize};
+use sqlx::PgConnection;
 
 use crate::{
     Content, ContentType, Error, FieldDefinition, Fields, Operation, Result, TypeContext, config,
@@ -66,6 +67,13 @@ impl AccountSettings {
         }
     }
 
+    /// Values that people saved depend on the type of their field, so that
+    /// cannot change, as for content types. A field with another ID is another
+    /// field, so the form keeps the ID of a saved field fixed too.
+    pub fn check_change(&self, changed: &Self) -> Result<()> {
+        self.profile_type().check_change(&changed.profile_type())
+    }
+
     /// What is wrong with the settings, by form field. Does not need the
     /// database, so that importing can use it too. `types` are the content
     /// types that the site will have, for content references.
@@ -94,21 +102,71 @@ impl AccountSettings {
 }
 
 impl Content {
+    /// How many pieces of content a person owns, which is what deleting their
+    /// account could delete.
+    pub async fn owned_content(&self, owner: UserId) -> Result<i64> {
+        Ok(sqlx::query_scalar!(
+            r#"SELECT count(*) AS "count!" FROM entity
+            WHERE entity_type = 'node' AND owner_id = $1"#,
+            owner.0
+        )
+        .fetch_one(&self.db)
+        .await?)
+    }
+
+    /// Deletes the content that a person owns, with all its revisions, and
+    /// tells the caches. Takes the connection of the transaction that also
+    /// deletes the account, so that either both happen or neither. Media is
+    /// left alone: its files are not this crate's to delete.
+    pub async fn delete_owned_content(&self, db: &mut PgConnection, owner: UserId) -> Result<()> {
+        let ids = sqlx::query_scalar!(
+            "DELETE FROM entity WHERE entity_type = 'node' AND owner_id = $1 RETURNING id",
+            owner.0
+        )
+        .fetch_all(&mut *db)
+        .await?;
+        let mut tags: Vec<String> = ids.iter().map(|id| format!("node:{id}")).collect();
+        tags.push(crate::NODE_LIST_TAG.to_owned());
+        invalidate(db, &tags).await?;
+        Ok(())
+    }
+
     /// The account settings. Sites that never saved any use the defaults.
     pub async fn account_settings(&self) -> Result<AccountSettings> {
         Ok(config::get(&self.db, CONFIG).await?.unwrap_or_default())
     }
 
+    /// How many people have filled in each of the fields, for those that
+    /// somebody has.
+    pub async fn profile_answers(&self) -> Result<BTreeMap<String, i64>> {
+        let mut db = self.db.acquire().await?;
+        let names: Vec<String> = self
+            .account_settings()
+            .await?
+            .fields
+            .into_iter()
+            .map(|field| field.name)
+            .collect();
+        answers_to(&mut db, &names).await
+    }
+
     /// Changes the settings. `original` is the version that was edited.
+    /// Fields that are no longer there lose everybody's answers, so that a
+    /// field added later under the same ID starts empty and cannot show an
+    /// answer of another type. If anyone has answered such a field, `remove`
+    /// has to name it, which is the confirmation that the form asks for.
     pub async fn save_account_settings(
         &self,
         original: &AccountSettings,
         changed: &AccountSettings,
+        remove: &[String],
     ) -> Result<()> {
         let errors = changed.errors(self, &self.types().await?);
         if !errors.is_empty() {
             return Err(Error::Invalid(errors));
         }
+        // What is saved decides, not what the form started from.
+        self.account_settings().await?.check_change(changed)?;
         let mut tx = self.db.begin().await?;
         match config::update(&mut tx, CONFIG, original, changed).await {
             Ok(()) => {}
@@ -118,6 +176,27 @@ impl Content {
             }
             Err(error) => return Err(error),
         }
+        let gone = removed_fields(original, changed);
+        let answers = answers_to(&mut tx, &gone).await?;
+        for field in original
+            .fields
+            .iter()
+            .filter(|field| answers.contains_key(&field.name))
+        {
+            if !remove.contains(&field.name) {
+                return Err(Error::invalid(
+                    "form",
+                    format!(
+                        "People have filled in {}. Confirm that their answers are deleted.",
+                        field.label
+                    ),
+                ));
+            }
+        }
+        // Answers left by a field that was removed before answers were deleted
+        // with it must not come back under a new field with the same ID.
+        let fresh = added_fields(original, changed);
+        delete_answers(&mut tx, &[gone, fresh].concat()).await?;
         invalidate(&mut tx, &[AccountSettings::CACHE_TAG.to_owned()]).await?;
         tx.commit().await?;
         Ok(())
@@ -139,47 +218,100 @@ impl Content {
         let profile = settings.profile_type();
         let mut errors = profile.check_fields(fields, &self.field_types, None);
         let references = self.references(fields).await?;
-        let mut asked = Vec::new();
-        for field in &profile.fields {
-            let values = fields.get(&field.name).into_iter().flatten();
-            let key = format!("fields.{}", field.name);
-            if errors.contains_key(&key) {
-                continue;
-            }
-            for value in values {
-                if !references.allow(field, value) {
-                    let message = if references.is_wrong_type(field, value) {
-                        "Choose content of an allowed type."
-                    } else {
-                        "This no longer exists. Choose another."
-                    };
-                    errors.insert(key.clone(), message.into());
-                } else if field.field_type == CONTENT
-                    && let FieldValue::Ref(EntityId(id)) = value
-                    && !saved
-                        .get(&field.name)
-                        .is_some_and(|before| before.contains(value))
-                {
-                    asked.push((key.clone(), *id));
-                }
-            }
-        }
-        let found = self
-            .load_many(&asked.iter().map(|(_, id)| *id).collect::<Vec<_>>())
-            .await?;
-        for (key, id) in asked {
-            let viewable = found.iter().any(|other| {
+        // Like content forms, a reference that is new is checked for view
+        // access first, with one answer for missing and hidden content. Type
+        // and existence say which IDs exist, so only those that the person
+        // can view get to that.
+        let is_new = |field: &FieldDefinition, value: &FieldValue| {
+            field.field_type == CONTENT
+                && !saved
+                    .get(&field.name)
+                    .is_some_and(|before| before.contains(value))
+        };
+        let asked: Vec<i64> = profile
+            .fields
+            .iter()
+            .flat_map(|field| {
+                fields
+                    .get(&field.name)
+                    .into_iter()
+                    .flatten()
+                    .filter(|value| is_new(field, value))
+            })
+            .filter_map(|value| match value {
+                FieldValue::Ref(EntityId(id)) => Some(*id),
+                _ => None,
+            })
+            .collect();
+        let found = self.load_many(&asked).await?;
+        let viewable = |id: i64| {
+            found.iter().any(|other| {
                 other.id == Some(EntityId(id))
                     && other
                         .access(Operation::View, account, permissions)
                         .is_allowed()
-            });
-            if !viewable {
-                errors
-                    .entry(key)
-                    .or_insert_with(|| "Choose content that you can view.".into());
+            })
+        };
+        for field in &profile.fields {
+            let key = format!("fields.{}", field.name);
+            for value in fields.get(&field.name).into_iter().flatten() {
+                if errors.contains_key(&key) {
+                    break;
+                }
+                let message = match value {
+                    FieldValue::Ref(EntityId(id)) if is_new(field, value) && !viewable(*id) => {
+                        "Choose content that you can view."
+                    }
+                    _ if references.is_wrong_type(field, value) => {
+                        "Choose content of an allowed type."
+                    }
+                    _ if !references.allow(field, value) => {
+                        "This no longer exists. Choose another."
+                    }
+                    _ => continue,
+                };
+                errors.insert(key.clone(), message.into());
             }
         }
         Ok(errors)
     }
+}
+
+/// The IDs of the fields that `changed` no longer has.
+pub fn removed_fields(before: &AccountSettings, changed: &AccountSettings) -> Vec<String> {
+    before
+        .fields
+        .iter()
+        .filter(|field| !changed.fields.iter().any(|other| other.name == field.name))
+        .map(|field| field.name.clone())
+        .collect()
+}
+
+/// The IDs of the fields that `changed` has and `before` did not.
+pub fn added_fields(before: &AccountSettings, changed: &AccountSettings) -> Vec<String> {
+    removed_fields(changed, before)
+}
+
+/// How many people have answered each of the fields, leaving out those that
+/// nobody has.
+pub async fn answers_to(db: &mut PgConnection, names: &[String]) -> Result<BTreeMap<String, i64>> {
+    let rows = sqlx::query!(
+        r#"SELECT key AS "key!", count(*) AS "count!" FROM users, jsonb_object_keys(fields) AS key
+        WHERE key = ANY($1) GROUP BY key"#,
+        names
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().map(|row| (row.key, row.count)).collect())
+}
+
+/// Deletes everybody's answers to the fields.
+pub async fn delete_answers(db: &mut PgConnection, names: &[String]) -> Result<()> {
+    sqlx::query!(
+        "UPDATE users SET fields = fields - $1::text[] WHERE fields ?| $1",
+        names
+    )
+    .execute(db)
+    .await?;
+    Ok(())
 }

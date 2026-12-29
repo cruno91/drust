@@ -9,7 +9,9 @@
   }
   interface FailedJob {
     id: number;
-    kind: string;
+    label: string;
+    details: string[];
+    retryable: boolean;
     attempts: number;
     last_error: string | null;
   }
@@ -29,9 +31,9 @@
 
 <h1>Status</h1>
 
-<ul class="cards">
+<ul class="cards plain">
   {#each checks as check, index (index)}
-    <li class="card">
+    <li class="card is-{check.severity}">
       <strong>{check.title}: {words[check.severity]}</strong>
       <p class:error={check.severity === 'problem'}>{check.message}</p>
     </li>
@@ -40,13 +42,24 @@
 
 {#if failedJobs.length > 0}
   <h2>Failed jobs</h2>
-  <ul class="cards">
+  <ul class="cards plain">
     {#each failedJobs as job (job.id)}
       <li class="card">
-        <strong>{job.kind}</strong>
+        <strong>{job.label}</strong>
+        {#each job.details as line}
+          <p>{line}</p>
+        {/each}
         <p class="muted">Tried {job.attempts} times. {job.last_error ?? ''}</p>
+        {#if !job.retryable}
+          <p class="muted">
+            This cannot be tried again. To send it, repeat what caused it, such as asking for a new
+            link.
+          </p>
+        {/if}
         <div class="row">
-          <button class="secondary" onclick={() => act(job, 'retry')}>Retry</button>
+          {#if job.retryable}
+            <button class="secondary" onclick={() => act(job, 'retry')}>Retry</button>
+          {/if}
           <button class="danger" onclick={() => act(job, 'delete')}>Delete</button>
         </div>
       </li>
@@ -59,12 +72,18 @@
     display: grid;
     gap: 0.75rem;
     margin: 0 0 1rem;
-    padding: 0;
-    list-style: none;
   }
 
   .card {
     gap: 0.5rem;
+  }
+
+  .card.is-warning {
+    border-left: 0.3rem solid var(--accent);
+  }
+
+  .card.is-problem {
+    border-left: 0.3rem solid var(--danger);
   }
 
   .card p {

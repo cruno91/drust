@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, kind, attempts, last_error FROM jobs\n        WHERE attempts >= max_attempts AND (locked_until IS NULL OR locked_until < now())\n        ORDER BY id DESC LIMIT 100",
+  "query": "SELECT id, kind, attempts, last_error, payload FROM jobs\n        WHERE id = $1 AND attempts >= max_attempts\n            AND (locked_until IS NULL OR locked_until < now())",
   "describe": {
     "columns": [
       {
@@ -46,17 +46,31 @@
             "name": "last_error"
           }
         }
+      },
+      {
+        "ordinal": 4,
+        "name": "payload",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "payload"
+          }
+        }
       }
     ],
     "parameters": {
-      "Left": []
+      "Left": [
+        "Int8"
+      ]
     },
     "nullable": [
       false,
       false,
       false,
-      true
+      true,
+      false
     ]
   },
-  "hash": "3167590ce2a9a1e2c0a022b088d303f2b317cb80d4ebbe84cb5aa00d24fc6a04"
+  "hash": "8088558719f56b55e641f85649d0f103029877bcdc809cfba9a38e5f316f0a2c"
 }

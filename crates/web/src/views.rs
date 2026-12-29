@@ -52,11 +52,15 @@ pub(crate) async fn show(app: &App, visitor: &Visitor, view: View, uri: &Uri) ->
     if !access.is_allowed() {
         return Err(Error::Denied);
     }
-    let page = uri
+    // A page that is not a number does not exist, like page 0 and the pages
+    // after the last.
+    let page = match uri
         .query()
         .and_then(|query| query.split('&').find_map(|part| part.strip_prefix("page=")))
-        .and_then(|page| page.parse().ok())
-        .unwrap_or(1);
+    {
+        Some(page) => page.parse().map_err(|_| Error::NotFound)?,
+        None => 1,
+    };
     let results = app.views.run(&view, page).await?;
     let table = rows(app, visitor, &view, &results).await?;
     let headings = view.headings(&app.content.types().await?);

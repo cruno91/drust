@@ -14,12 +14,15 @@
     nodes: Item[];
     state: State | null;
     states: { id: State; label: string }[];
+    notice: string | null;
   }
-  let { nodes, state, states }: Props = $props();
+  let { nodes, state, states, notice }: Props = $props();
   const label = (id: State) => states.find((known) => known.id === id)?.label ?? stateName(id);
 </script>
 
 <Title text="Content" />
+
+{#if notice}<p class="moderation" role="status">{notice}</p>{/if}
 
 <div class="row">
   <h1>Content</h1>
