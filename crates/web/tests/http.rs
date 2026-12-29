@@ -28,7 +28,9 @@ const SITE_URL: &str = "https://site.example";
 
 fn router(app: App) -> Router {
     let peer = SocketAddr::from(([192, 0, 2, 1], 1000));
-    app.router(Path::new("none")).layer(MockConnectInfo(peer))
+    app.router(Path::new("none"))
+        .unwrap()
+        .layer(MockConnectInfo(peer))
 }
 
 struct Client {

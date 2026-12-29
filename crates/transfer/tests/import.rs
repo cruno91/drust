@@ -5,13 +5,33 @@ use std::sync::Arc;
 use object_store::memory::InMemory;
 use rustpal_auth::{Role, RoleId, Roles, User};
 use rustpal_entity::{Content, ContentType, Node, State, Vocabulary};
-use rustpal_extend::{Modules, built_in_modules};
+use rustpal_extend::{Access, Module, Modules, Reply, Route, built_in_modules};
 use rustpal_layout::{Layout, LinkTarget, MenuLink};
 use rustpal_media::MediaLibrary;
 use rustpal_transfer::{Items, Report, Snapshot, import};
 use rustpal_views::Views;
 use serde_json::{Value, json};
 use sqlx::PgPool;
+
+/// A module with pages.
+struct Pages(Vec<&'static str>);
+
+impl Module for Pages {
+    fn id(&self) -> &str {
+        "pages"
+    }
+    fn label(&self) -> &str {
+        "Pages"
+    }
+    fn routes(&self) -> Vec<Route> {
+        let access = || Access::Check(|_| true);
+        let page = |_: rustpal_extend::Request| async { Ok(Reply::redirect("/")) };
+        self.0
+            .iter()
+            .map(|path| Route::get(path, access(), page))
+            .collect()
+    }
+}
 
 struct Site {
     db: PgPool,
@@ -23,6 +43,12 @@ struct Site {
 impl Site {
     /// A site with a content type, a vocabulary and an administrator.
     async fn new(db: PgPool) -> Self {
+        Self::with_pages(db, vec![]).await
+    }
+
+    /// Like `new`, with modules that have these pages. The content is made
+    /// without them, as a caller that forgets them would.
+    async fn with_pages(db: PgPool, paths: Vec<&'static str>) -> Self {
         let content = Arc::new(Content::new(db.clone()).unwrap());
         let views = Views::new(db.clone(), content.clone());
         let media = MediaLibrary::new(db.clone(), Arc::new(InMemory::new()));
@@ -45,7 +71,9 @@ impl Site {
         User::create(&db, "ada", "correct horse", &[admin])
             .await
             .unwrap();
-        let modules = Modules::new(built_in_modules(&db)).unwrap();
+        let mut all = built_in_modules(&db);
+        all.push(Arc::new(Pages(paths)));
+        let modules = Modules::new(all).unwrap();
         Self {
             db,
             content,
@@ -697,4 +725,36 @@ async fn themes_are_moved_and_old_files_without_them_are_not_a_change(db: PgPool
     site.import(&items).await;
     assert_eq!(site.items().await["site"]["theme"], "fjord");
     assert_eq!(site.items().await["site"]["admin_theme"], "default");
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_view_cannot_be_imported_at_the_path_of_a_page_of_a_module(db: PgPool) {
+    let site = Site::with_pages(db, vec!["/news/{id}"]).await;
+    assert!(site.content.reserved_paths.is_empty());
+    let mut items = site.items().await;
+    let rust = json!({ "vocabulary": "tags", "name": "Rust" });
+    let mut hidden = view(rust);
+    hidden["path"] = json!("/news/latest");
+    items.insert("view.news".into(), hidden);
+
+    let report = site.check(&items).await;
+    assert!(
+        report
+            .problems
+            .iter()
+            .any(|problem| problem == "view.news: This path is used by the site itself."),
+        "{:?}",
+        report.problems
+    );
+    let (_, saved) = import(
+        &site.db,
+        &site.content,
+        &site.layout,
+        &site.modules,
+        &items,
+        Some(&report),
+    )
+    .await
+    .unwrap();
+    assert!(!saved);
 }

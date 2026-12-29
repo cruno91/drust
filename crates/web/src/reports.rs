@@ -1,51 +1,13 @@
 use axum::{
     Extension,
-    extract::{Path, Query, State},
+    extract::{Path, State},
     response::{IntoResponse, Redirect, Response},
 };
 use object_store::{ObjectStore, ObjectStoreExt, path};
-use rustpal_system::{CheckResult, LogFilter, Severity, StatusCheck, VIEW_SITE_REPORTS};
-use serde::Deserialize;
+use rustpal_system::{CheckResult, Severity, StatusCheck, VIEW_SITE_REPORTS};
 use serde_json::json;
 
 use crate::{App, Error, Result, visitor::Visitor};
-
-#[derive(Deserialize)]
-pub(crate) struct LogQuery {
-    level: Option<String>,
-    search: Option<String>,
-    page: Option<i64>,
-}
-
-/// The site log, newest first.
-pub(crate) async fn logs(
-    State(app): State<App>,
-    Extension(visitor): Extension<Visitor>,
-    Query(query): Query<LogQuery>,
-) -> Result<Response> {
-    visitor.require(&VIEW_SITE_REPORTS)?;
-    let level = query
-        .level
-        .filter(|level| ["error", "warn", "info"].contains(&level.as_str()));
-    let search = query.search.filter(|search| !search.trim().is_empty());
-    let page = query.page.unwrap_or(1).max(1);
-    let filter = LogFilter {
-        level: level.clone(),
-        search: search.clone(),
-        page,
-    };
-    let (entries, more) = rustpal_system::log_entries(&app.db, &filter).await?;
-    Ok(visitor.page(
-        "AdminLogs",
-        json!({
-            "entries": entries,
-            "level": level,
-            "search": search,
-            "page": page,
-            "more": more,
-        }),
-    ))
-}
 
 /// Whether the site can store uploads: writes a small file and deletes it.
 pub(crate) struct Uploads(pub std::sync::Arc<dyn ObjectStore>);

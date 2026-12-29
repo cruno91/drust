@@ -307,3 +307,102 @@ async fn two_modules_cannot_share_an_id_or_a_permission(db: PgPool) {
         1
     );
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn pages_of_modules_are_collected_and_clashes_are_refused(db: PgPool) {
+    use rustpal_extend::{Access, Method, Reply, Route};
+
+    struct Pages(&'static str, Vec<(Method, &'static str)>);
+    impl Module for Pages {
+        fn id(&self) -> &str {
+            self.0
+        }
+        fn label(&self) -> &str {
+            self.0
+        }
+        fn routes(&self) -> Vec<Route> {
+            let access = || Access::Permission(WEATHER);
+            let handler = |_: rustpal_extend::Request| async { Ok(Reply::redirect("/")) };
+            self.1
+                .iter()
+                .map(|(method, path)| match method {
+                    Method::Get => Route::get(path, access(), handler),
+                    Method::Post => Route::post(path, access(), handler),
+                })
+                .collect()
+        }
+    }
+    let with = |pages: Vec<Arc<dyn Module>>| {
+        let mut all = built_in_modules(&db);
+        all.extend(pages);
+        Modules::new(all).unwrap()
+    };
+    let get = |path| (Method::Get, path);
+
+    // The page of the system module is among them, and one method per path is
+    // not a clash.
+    let ok = with(vec![
+        Arc::new(Pages("a", vec![get("/w/{id}"), (Method::Post, "/w/{id}")])),
+        Arc::new(Pages("b", vec![get("/w/{id}/edit")])),
+    ]);
+    let paths: Vec<_> = ok.routes().unwrap().into_iter().map(|r| r.path).collect();
+    assert_eq!(paths.len(), 4);
+    assert!(paths.contains(&"/admin/reports/logs".to_owned()));
+
+    let clash = |a: Vec<_>, b: Vec<_>| {
+        with(vec![Arc::new(Pages("a", a)), Arc::new(Pages("b", b))]).routes()
+    };
+    // The names of parts do not make paths different.
+    let result = clash(vec![get("/w/{id}")], vec![get("/w/{slug}")]);
+    assert!(matches!(
+        result,
+        Err(rustpal_extend::Error::DuplicateRoute(Method::Get, _))
+    ));
+    assert!(clash(vec![get("/w"), get("/w")], vec![]).is_err());
+    for path in [
+        "w",
+        "/w/",
+        "//evil",
+        "/api",
+        "/api/x",
+        "/assets/a",
+        "/files/a",
+        "/w?x",
+    ] {
+        let result = with(vec![Arc::new(Pages("a", vec![get(path)]))]).routes();
+        assert!(
+            matches!(result, Err(rustpal_extend::Error::InvalidRoute(_))),
+            "{path}"
+        );
+    }
+    // The built-in page cannot be taken over by a module either.
+    assert!(clash(vec![get("/admin/reports/logs")], vec![]).is_err());
+}
+
+#[test]
+fn only_paths_of_the_site_are_redirect_targets() {
+    use rustpal_extend::is_same_site_path;
+    for good in ["/", "/a/b?c=d#e", "/admin/site"] {
+        assert!(is_same_site_path(good), "{good}");
+    }
+    for bad in [
+        "",
+        "a",
+        "//host",
+        "/\\host",
+        "https://host",
+        "javascript:x",
+        "/a\nb",
+        "/a\\b",
+    ] {
+        assert!(!is_same_site_path(bad), "{bad:?}");
+    }
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn content_made_by_the_modules_refuses_the_paths_of_their_pages(db: PgPool) {
+    let modules = modules(&db, &Arc::default());
+    let content = modules.content(db.clone()).unwrap();
+    assert!(!content.reserved_paths.is_empty());
+    assert!(content.reserved_paths.contains("/admin/reports/logs"));
+}

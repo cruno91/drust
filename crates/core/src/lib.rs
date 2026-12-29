@@ -9,6 +9,7 @@ mod field;
 mod html;
 mod plugin;
 mod render;
+mod reserved;
 
 pub use access::{Access, AccessResult};
 pub use cache::CacheMetadata;
@@ -19,3 +20,4 @@ pub use field::{FieldType, FieldValue, LinkValue, is_date, is_date_time, is_safe
 pub use html::Html;
 pub use plugin::{Plugin, PluginRegistry};
 pub use render::Renderable;
+pub use reserved::{PathError, ReservedPaths};

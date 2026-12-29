@@ -353,10 +353,14 @@ async fn apply(
             Err(error) => return Err(error.into()),
         }
     }
+    let reserved_paths = modules.reserved_paths()?;
     let known_content = KnownContent {
         field_types: &content.field_types,
         types: &types,
         terms: &known.terms,
+        // From the modules, and not from `content`, which the caller could have
+        // made without them.
+        reserved_paths: &reserved_paths,
     };
     for view in &views {
         add_errors(

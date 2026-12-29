@@ -10,11 +10,13 @@ use rustpal_entity::{
 };
 use rustpal_layout::{ADMINISTER_BLOCKS, ADMINISTER_MENUS, ADMINISTER_SITE, BlockType};
 use rustpal_media::{ADMINISTER_IMAGE_STYLES, can_browse};
-use rustpal_system::{ScheduledTask, StatusCheck, VIEW_SITE_REPORTS};
+use rustpal_system::{LogFilter, ScheduledTask, StatusCheck, VIEW_SITE_REPORTS};
 use rustpal_views::ADMINISTER_VIEWS;
 use sqlx::PgPool;
 
-use crate::{AdminLink, Module, Requires, SiteDefinition};
+use crate::{
+    Access, AdminLink, Module, Reply, Request, Requires, Route, RouteError, SiteDefinition,
+};
 
 /// Every module of the crates below this one.
 pub fn all(db: &PgPool) -> Vec<Arc<dyn Module>> {
@@ -241,10 +243,53 @@ impl Module for System {
             ),
         ]
     }
+    fn routes(&self) -> Vec<Route> {
+        vec![Route::get(
+            "/admin/reports/logs",
+            Access::Permission(VIEW_SITE_REPORTS),
+            logs,
+        )]
+    }
     fn status_checks(&self) -> Vec<Arc<dyn StatusCheck>> {
         rustpal_system::built_in_checks(&self.0)
     }
     fn scheduled_tasks(&self) -> Vec<Arc<dyn ScheduledTask>> {
         rustpal_system::built_in_tasks(&self.0)
     }
+}
+
+/// The site log, newest first.
+async fn logs(request: Request) -> Result<Reply, RouteError> {
+    let level = request
+        .query
+        .get("level")
+        .filter(|level| ["error", "warn", "info"].contains(&level.as_str()))
+        .cloned();
+    let search = request
+        .query
+        .get("search")
+        .filter(|search| !search.trim().is_empty())
+        .cloned();
+    let page = request
+        .query
+        .get("page")
+        .and_then(|page| page.parse::<i64>().ok())
+        .unwrap_or(1)
+        .max(1);
+    let filter = LogFilter {
+        level: level.clone(),
+        search: search.clone(),
+        page,
+    };
+    let (entries, more) = rustpal_system::log_entries(&request.db, &filter).await?;
+    Ok(Reply::page(
+        "AdminLogs",
+        serde_json::json!({
+            "entries": entries,
+            "level": level,
+            "search": search,
+            "page": page,
+            "more": more,
+        }),
+    ))
 }

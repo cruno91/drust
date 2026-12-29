@@ -10,6 +10,7 @@ mod layout;
 mod media;
 mod middleware;
 mod module;
+mod module_routes;
 mod node;
 mod renderer;
 mod reports;
@@ -28,6 +29,7 @@ use axum::{
     middleware::from_fn_with_state,
     routing::{get, post},
 };
+use module_routes::Routes;
 use object_store::ObjectStore;
 use rustpal_api::Api;
 use rustpal_cache::Cache;
@@ -87,11 +89,10 @@ impl App {
         secure_cookies: bool,
         modules: Modules,
     ) -> Result<Self> {
+        // Fails now, and not when the first visitor comes, if two pages clash.
+        modules.routes()?;
         let modules = Arc::new(modules);
-        let content = Arc::new(Content::with_field_types(
-            db.clone(),
-            modules.field_types()?,
-        ));
+        let content = Arc::new(modules.content(db.clone())?);
         let views = Views::new(db.clone(), content.clone());
         let media = MediaLibrary::new(db.clone(), files.clone());
         let mut app = Self {
@@ -146,6 +147,24 @@ impl App {
         &self.modules
     }
 
+    /// Content and views that were saved before a module added a page at their
+    /// path, and are now hidden by it. Writes a warning for each. They cannot be
+    /// saved again until they have another path.
+    pub async fn warn_about_hidden_paths(&self) -> Result<Vec<String>> {
+        let reserved = &self.content.reserved_paths;
+        let aliases = sqlx::query_scalar!("SELECT alias FROM path_alias")
+            .fetch_all(&self.db)
+            .await?;
+        let hidden: Vec<String> = aliases
+            .into_iter()
+            .filter(|alias| reserved.contains(alias))
+            .collect();
+        for alias in &hidden {
+            tracing::warn!(%alias, "a page of a module hides the content or view at this path");
+        }
+        Ok(hidden)
+    }
+
     /// Tells the module that checks the server about settings made after
     /// `new`.
     fn update_web_module(&mut self) {
@@ -176,14 +195,17 @@ impl App {
     }
 
     /// `dist` is the folder with the built frontend.
-    pub fn router(self, dist: &Path) -> Router {
+    ///
+    /// Fails if a page of a module has the path of a page of the site.
+    pub fn router(self, dist: &Path) -> Result<Router> {
         let api = Api::new(self.db.clone(), self.content.clone(), self.media.clone())
             .router()
             .layer(from_fn_with_state(
                 self.clone(),
                 middleware::add_client_address,
             ));
-        Router::new()
+        let routes = self.modules.routes()?;
+        let router = Routes::new()
             .route("/", get(node::home))
             .route("/user/login", get(session::form).post(session::log_in))
             .route("/user/logout", post(session::log_out))
@@ -297,10 +319,10 @@ impl App {
                 get(admin::account_settings).post(admin::save_account_settings),
             )
             .route("/admin/people/{id}", post(admin::update_user))
-            .route("/admin/reports/logs", get(reports::logs))
             .route("/admin/reports/status", get(reports::status))
             .route("/admin/reports/jobs/{id}/retry", post(reports::retry_job))
             .route("/admin/reports/jobs/{id}/delete", post(reports::delete_job))
+            .with_module_routes(routes)?
             .fallback(node::show_alias)
             .layer(from_fn_with_state(self.clone(), middleware::identify))
             .layer(from_fn_with_state(self.clone(), middleware::cache_pages))
@@ -310,6 +332,7 @@ impl App {
             .route("/files/styles/{style}/{name}", get(media::styled_file))
             .nest_service("/assets", ServeDir::new(dist.join("assets")))
             .layer(TraceLayer::new_for_http())
-            .with_state(self)
+            .with_state(self);
+        Ok(router)
     }
 }

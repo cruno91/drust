@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use rustpal_auth::{AccountPermissions, PermissionId, PermissionRegistry};
 use rustpal_core::{
-    Access, CacheMetadata, EntityId, FieldType, FieldValue, PluginRegistry,
+    Access, CacheMetadata, EntityId, FieldType, FieldValue, PluginRegistry, ReservedPaths,
     is_date as is_date_text, is_date_time,
 };
 use rustpal_entity::{ACCESS_CONTENT, ContentType, FieldDefinition, Term, id_error, path_error};
@@ -13,6 +13,8 @@ pub struct Known<'a> {
     pub field_types: &'a PluginRegistry<dyn FieldType>,
     pub types: &'a [ContentType],
     pub terms: &'a [EntityId],
+    /// Paths of the pages that modules add.
+    pub reserved_paths: &'a ReservedPaths,
 }
 
 /// A list of published content at its own path.
@@ -323,7 +325,7 @@ impl View {
         if self.label.trim().is_empty() {
             errors.insert("label".into(), "Enter a name.".into());
         }
-        if let Some(error) = path_error(&self.path) {
+        if let Some(error) = path_error(&self.path, known.reserved_paths) {
             errors.insert("path".into(), error.into());
         }
         let exists = |id: &String| permissions.contains(&PermissionId::from(id.clone()));

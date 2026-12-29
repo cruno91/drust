@@ -8,7 +8,6 @@ use std::{
 
 use anyhow::{Context, bail};
 use object_store::{local::LocalFileSystem, memory::InMemory};
-use rustpal_entity::Content;
 use rustpal_layout::Layout;
 use rustpal_mail::Mailer;
 use rustpal_media::MediaLibrary;
@@ -97,10 +96,7 @@ async fn import(db: &sqlx::PgPool, folder: &Path, mode: Mode) -> anyhow::Result<
     // Importing does not touch uploads.
     let files = Arc::new(InMemory::new());
     let modules = rustpal_web::modules_with(db, files.clone(), added_modules())?;
-    let content = Arc::new(Content::with_field_types(
-        db.clone(),
-        modules.field_types()?,
-    ));
+    let content = Arc::new(modules.content(db.clone())?);
     let views = Views::new(db.clone(), content.clone());
     let media = MediaLibrary::new(db.clone(), files);
     let layout = Layout::with_block_types(
@@ -167,9 +163,10 @@ async fn serve(db: sqlx::PgPool) -> anyhow::Result<()> {
     if env::var("BEHIND_PROXY").is_ok() {
         app = app.behind_proxy();
     }
+    app.warn_about_hidden_paths().await?;
     let modules = app.modules().clone();
     let router = app
-        .router(&dist)
+        .router(&dist)?
         .into_make_service_with_connect_info::<SocketAddr>();
 
     let listener = TcpListener::bind(&address)

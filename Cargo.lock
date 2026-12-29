@@ -1992,6 +1992,7 @@ version = "0.1.0"
 dependencies = [
  "ammonia",
  "async-trait",
+ "matchit",
  "serde",
  "serde_json",
  "thiserror",

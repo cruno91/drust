@@ -5,7 +5,7 @@ use rustpal_core::FieldType;
 use rustpal_layout::BlockType;
 use rustpal_system::{JobHandler, ScheduledTask, StatusCheck};
 
-use crate::{AdminLink, SiteDefinition};
+use crate::{AdminLink, Route, SiteDefinition};
 
 /// A feature of the site. Everything it adds is optional.
 pub trait Module: Send + Sync {
@@ -44,6 +44,12 @@ pub trait Module: Send + Sync {
 
     /// Handlers for the background jobs that the module adds.
     fn job_handlers(&self) -> Vec<Arc<dyn JobHandler>> {
+        vec![]
+    }
+
+    /// Pages, with who may see each. The server checks that before it runs the
+    /// code of the page. Two pages cannot have the same method and path.
+    fn routes(&self) -> Vec<Route> {
         vec![]
     }
 }

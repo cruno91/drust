@@ -1,11 +1,13 @@
 use std::sync::Arc;
 
 use rustpal_auth::{AccountPermissions, PermissionRegistry};
-use rustpal_core::{FieldType, PluginRegistry};
+use rustpal_core::{FieldType, PathError, PluginRegistry, ReservedPaths};
+use rustpal_entity::Content;
 use rustpal_layout::BlockType;
 use rustpal_system::{JobHandler, ScheduledTask, StatusCheck, StatusChecks};
+use sqlx::PgPool;
 
-use crate::{AdminLink, Module, SiteDefinition, link::ShownLink};
+use crate::{AdminLink, Method, Module, Route, SiteDefinition, link::ShownLink, normalize_path};
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
@@ -13,6 +15,12 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 pub enum Error {
     #[error("module `{0}` is added twice")]
     DuplicateModule(String),
+    #[error("two pages have the same path: {0} {1}")]
+    DuplicateRoute(Method, String),
+    #[error("the path of the page `{0}` overlaps with the path of another page")]
+    ConflictingRoute(String),
+    #[error("`{0}` cannot be the path of a page")]
+    InvalidRoute(String),
     /// Two modules define the same permission.
     #[error(transparent)]
     Permission(#[from] rustpal_auth::Error),
@@ -69,6 +77,14 @@ impl Modules {
         Ok(registry)
     }
 
+    /// Content with the field types of the modules, which cannot be given an
+    /// alias that a page of a module has. Every program that works with content
+    /// makes it here, so that none of them can forget either.
+    pub fn content(&self, db: PgPool) -> Result<Content> {
+        Ok(Content::with_field_types(db, self.field_types()?)
+            .with_reserved_paths(self.reserved_paths()?))
+    }
+
     pub fn block_types(&self) -> Result<PluginRegistry<dyn BlockType>> {
         let mut registry = PluginRegistry::default();
         for block_type in self.0.iter().flat_map(|module| module.block_types()) {
@@ -94,6 +110,41 @@ impl Modules {
                 url: link.url,
             })
             .collect()
+    }
+
+    /// The pages of every module. Fails when a path cannot be used, or when two
+    /// pages have the same method and path.
+    pub fn routes(&self) -> Result<Vec<Route>> {
+        let routes: Vec<Route> = self.0.iter().flat_map(|module| module.routes()).collect();
+        let mut seen: Vec<(Method, String)> = vec![];
+        for route in &routes {
+            if !route.is_valid() {
+                return Err(Error::InvalidRoute(route.path.clone()));
+            }
+            let key = (route.method, normalize_path(&route.path));
+            if seen.contains(&key) {
+                return Err(Error::DuplicateRoute(route.method, route.path.clone()));
+            }
+            seen.push(key);
+        }
+        // Paths that differ in the names of their parts, or that one catches
+        // what the other has, cannot be told apart by the server.
+        self.reserved_paths_of(&routes)?;
+        Ok(routes)
+    }
+
+    fn reserved_paths_of(&self, routes: &[Route]) -> Result<ReservedPaths> {
+        ReservedPaths::new(routes.iter().map(|route| route.path.as_str())).map_err(|error| {
+            match error {
+                PathError::Conflict(path) => Error::ConflictingRoute(path),
+                PathError::Invalid(path) => Error::InvalidRoute(path),
+            }
+        })
+    }
+
+    /// The paths of the pages of the modules. Content and views cannot use them.
+    pub fn reserved_paths(&self) -> Result<ReservedPaths> {
+        self.reserved_paths_of(&self.routes()?)
     }
 
     pub fn status_checks(&self) -> StatusChecks {
