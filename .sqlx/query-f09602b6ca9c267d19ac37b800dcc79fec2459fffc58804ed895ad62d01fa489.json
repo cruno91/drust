@@ -1,11 +1,11 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT count(*) AS \"count!\" FROM oidc_login",
+  "query": "SELECT count(*) AS \"n!\" FROM recovery_code WHERE used_at IS NULL",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "count!",
+        "name": "n!",
         "type_info": "Int8",
         "origin": "Expression"
       }
@@ -17,5 +17,5 @@
       null
     ]
   },
-  "hash": "16f83ca35a4514c3a9e4a7250acca8725aad3ed747bcac1db8090dfbe838a3d0"
+  "hash": "f09602b6ca9c267d19ac37b800dcc79fec2459fffc58804ed895ad62d01fa489"
 }

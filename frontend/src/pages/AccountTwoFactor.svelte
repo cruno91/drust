@@ -17,7 +17,7 @@
 
   const confirm = useForm({ code: '' });
   const disable = useForm({ password: '', code: '' });
-  const renew = useForm({ code: '' });
+  const renew = useForm({ password: '', code: '' });
   const begin = useForm({ password: '' });
 
   function start(event: SubmitEvent) {
@@ -67,6 +67,14 @@
   <h2>Make new recovery codes</h2>
   <p class="muted">The old ones stop working.</p>
   <form onsubmit={newCodes}>
+    <Field label="Password" error={renew.errors.password}>
+      <input
+        type="password"
+        autocomplete="current-password"
+        required
+        bind:value={renew.password}
+      />
+    </Field>
     <Field label="Code from your app" error={renew.errors.code}>
       <input type="text" autocomplete="one-time-code" required bind:value={renew.code} />
     </Field>

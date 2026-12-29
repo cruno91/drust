@@ -369,10 +369,10 @@ async fn setting_up_again_is_refused_once_confirmed(db: PgPool) {
 async fn new_recovery_codes_need_a_code_first(db: PgPool) {
     let (id, _, codes) = set_up(&db, "ada").await;
     assert!(matches!(
-        User::renew_recovery_codes(&db, &key(), id, "999999", HOME).await,
+        User::renew_recovery_codes(&db, &key(), id, PASSWORD, "999999", HOME).await,
         Err(Error::WrongCode)
     ));
-    let fresh = User::renew_recovery_codes(&db, &key(), id, &codes[0], HOME)
+    let fresh = User::renew_recovery_codes(&db, &key(), id, PASSWORD, &codes[0], HOME)
         .await
         .unwrap();
     assert_eq!(fresh.len(), 10);
@@ -497,4 +497,25 @@ async fn setting_up_asks_for_the_password(db: PgPool) {
 async fn recovery_codes_have_sixteen_characters(db: PgPool) {
     let (_, _, codes) = set_up(&db, "ada").await;
     assert!(codes.iter().all(|code| code.replace('-', "").len() == 16));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn new_recovery_codes_need_the_password_too(db: PgPool) {
+    let (id, secret, codes) = set_up(&db, "ada").await;
+    let result = User::renew_recovery_codes(
+        &db,
+        &key(),
+        id,
+        "not the password",
+        &now_code(&secret, 1),
+        HOME,
+    )
+    .await;
+    assert!(matches!(result, Err(Error::WrongPassword)));
+    // The old codes still work, and nothing was renewed.
+    assert!(
+        User::check_second_step(&db, Some(&key()), id, &codes[0], HOME)
+            .await
+            .unwrap()
+    );
 }

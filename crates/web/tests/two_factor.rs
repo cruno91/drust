@@ -606,3 +606,32 @@ async fn without_a_required_role_a_missing_key_is_only_a_warning(db: PgPool) {
         .unwrap();
     assert_eq!(key["severity"], "warning");
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn new_recovery_codes_need_the_password_and_a_code(db: PgPool) {
+    let site = Client::site(&db, true).await;
+    person(&db, "ada", &[]).await;
+    let (ada, codes, secret) = enrol(&site, &db, "ada").await;
+    let refused = ada
+        .post(
+            "/user/account/two-factor/recovery",
+            json!({ "password": "not the password", "code": now_code(&secret, 1) }),
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM recovery_code WHERE used_at IS NULL"#)
+            .fetch_one(&db)
+            .await
+            .unwrap(),
+        codes.len() as i64
+    );
+    let renewed = ada
+        .post(
+            "/user/account/two-factor/recovery",
+            json!({ "password": PASSWORD, "code": now_code(&secret, 1) }),
+        )
+        .await;
+    assert_eq!(renewed.cache_control.as_deref(), Some("no-store"));
+    assert_ne!(renewed.props()["recoveryCodes"], Value::Null);
+}

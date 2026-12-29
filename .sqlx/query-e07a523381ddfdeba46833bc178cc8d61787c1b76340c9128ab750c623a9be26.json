@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO oidc_login (state_hash, provider, secret, link_user_id, network, expires_at)\n        VALUES ($1, $2, $3, $4, $5, now() + make_interval(mins => $6))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Text",
+        "Bytea",
+        "Int8",
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e07a523381ddfdeba46833bc178cc8d61787c1b76340c9128ab750c623a9be26"
+}

@@ -61,8 +61,11 @@ CREATE TABLE oidc_login (
     secret bytea NOT NULL,
     -- Set when a person who is logged in links the account to the provider.
     link_user_id bigint REFERENCES users ON DELETE CASCADE,
+    -- Where it was started, so that one network cannot fill the table.
+    network text NOT NULL,
     expires_at timestamptz NOT NULL
 );
+CREATE INDEX oidc_login_network ON oidc_login (network, expires_at);
 
 -- Which account belongs to whom at which provider.
 CREATE TABLE user_identity (

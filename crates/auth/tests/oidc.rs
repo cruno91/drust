@@ -1,5 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
+use std::net::{IpAddr, Ipv4Addr};
+
 mod common {
     pub mod mock_oidc;
 }
@@ -28,6 +30,8 @@ fn ada(verified: bool) -> Identity {
         name: Some("ada"),
     }
 }
+
+const HOME: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
 
 async fn provider(db: &PgPool, mock: &Mock) {
     provider_linking(db, mock, true).await;
@@ -67,7 +71,7 @@ async fn sign_in(
     link: Option<UserId>,
     tricks: Tricks,
 ) -> Result<SignedIn, Error> {
-    let start = oidc::begin(db, &key(), "work", REDIRECT, link)
+    let start = oidc::begin(db, &key(), "work", REDIRECT, link, HOME)
         .await
         .unwrap();
     let (code, state) = mock.sign_in(&start.url, identity, tricks);
@@ -249,7 +253,7 @@ async fn accounts_that_need_approval_wait_for_it(db: PgPool) {
 async fn a_state_that_does_not_match_the_browser_is_refused(db: PgPool) {
     let mock = Mock::start().await;
     provider(&db, &mock).await;
-    let start = oidc::begin(&db, &key(), "work", REDIRECT, None)
+    let start = oidc::begin(&db, &key(), "work", REDIRECT, None, HOME)
         .await
         .unwrap();
     let (code, state) = mock.sign_in(&start.url, ada(true), Tricks::default());
@@ -295,7 +299,7 @@ async fn a_state_that_does_not_match_the_browser_is_refused(db: PgPool) {
 async fn an_answer_can_be_used_once(db: PgPool) {
     let mock = Mock::start().await;
     provider(&db, &mock).await;
-    let start = oidc::begin(&db, &key(), "work", REDIRECT, None)
+    let start = oidc::begin(&db, &key(), "work", REDIRECT, None, HOME)
         .await
         .unwrap();
     let (code, state) = mock.sign_in(&start.url, ada(true), Tricks::default());
@@ -427,7 +431,7 @@ async fn linking_must_be_finished_by_the_person_who_started_it(db: PgPool) {
     provider(&db, &mock).await;
     let ada_id = person(&db, "ada", None).await;
     let grace = person(&db, "grace", None).await;
-    let start = oidc::begin(&db, &key(), "work", REDIRECT, Some(ada_id))
+    let start = oidc::begin(&db, &key(), "work", REDIRECT, Some(ada_id), HOME)
         .await
         .unwrap();
     let (code, state) = mock.sign_in(&start.url, ada(true), Tricks::default());
@@ -437,7 +441,7 @@ async fn linking_must_be_finished_by_the_person_who_started_it(db: PgPool) {
         cookie_state: &start.state,
     };
     for current in [None, Some(grace)] {
-        let start = oidc::begin(&db, &key(), "work", REDIRECT, Some(ada_id))
+        let start = oidc::begin(&db, &key(), "work", REDIRECT, Some(ada_id), HOME)
             .await
             .unwrap();
         let (code, state) = mock.sign_in(&start.url, ada(true), Tricks::default());
@@ -526,7 +530,7 @@ async fn the_client_secret_is_sealed_and_never_listed(db: PgPool) {
 async fn the_state_is_stored_only_as_a_hash(db: PgPool) {
     let mock = Mock::start().await;
     provider(&db, &mock).await;
-    let start = oidc::begin(&db, &key(), "work", REDIRECT, None)
+    let start = oidc::begin(&db, &key(), "work", REDIRECT, None, HOME)
         .await
         .unwrap();
     let stored = sqlx::query_scalar!("SELECT state_hash FROM oidc_login")
@@ -545,10 +549,10 @@ async fn providers_that_are_off_or_unreachable_fail_like_everything_else(db: PgP
         .execute(&db)
         .await
         .unwrap();
-    let result = oidc::begin(&db, &key(), "work", REDIRECT, None).await;
+    let result = oidc::begin(&db, &key(), "work", REDIRECT, None, HOME).await;
     assert!(matches!(result, Err(Error::SignIn(_))));
     assert!(matches!(
-        oidc::begin(&db, &key(), "nothing", REDIRECT, None).await,
+        oidc::begin(&db, &key(), "nothing", REDIRECT, None, HOME).await,
         Err(Error::SignIn(_))
     ));
     sqlx::query!("UPDATE oidc_provider SET enabled = true, issuer = 'http://127.0.0.1:1'")
@@ -556,7 +560,7 @@ async fn providers_that_are_off_or_unreachable_fail_like_everything_else(db: PgP
         .await
         .unwrap();
     assert!(matches!(
-        oidc::begin(&db, &key(), "work", REDIRECT, None).await,
+        oidc::begin(&db, &key(), "work", REDIRECT, None, HOME).await,
         Err(Error::SignIn(_))
     ));
 }
@@ -592,7 +596,7 @@ async fn deleting_a_user_removes_their_links_to_providers(db: PgPool) {
     plain(&db, &mock, ada(true), NewAccounts::Closed)
         .await
         .unwrap();
-    oidc::begin(&db, &key(), "work", REDIRECT, Some(id))
+    oidc::begin(&db, &key(), "work", REDIRECT, Some(id), HOME)
         .await
         .unwrap();
     assert_eq!(count(&db, "identity").await, 1);
@@ -615,7 +619,7 @@ async fn many_sign_ins_can_start_from_one_address(db: PgPool) {
     let mock = Mock::start().await;
     provider(&db, &mock).await;
     for _ in 0..12 {
-        oidc::begin(&db, &key(), "work", REDIRECT, None)
+        oidc::begin(&db, &key(), "work", REDIRECT, None, HOME)
             .await
             .unwrap();
     }
@@ -707,7 +711,7 @@ async fn a_provider_with_a_token_address_without_https_is_refused(db: PgPool) {
     let mock = Mock::start().await;
     provider(&db, &mock).await;
     mock.set_token_endpoint("http://tokens.example.com/token");
-    let result = oidc::begin(&db, &key(), "work", REDIRECT, None).await;
+    let result = oidc::begin(&db, &key(), "work", REDIRECT, None, HOME).await;
     assert!(matches!(result, Err(Error::SignIn(_))));
 }
 
@@ -795,4 +799,96 @@ async fn new_providers_do_not_link_by_email_until_an_administrator_says_so(db: P
     assert!(!listed[0].link_by_email);
     provider_linking(&db, &mock, true).await;
     assert!(Provider::list(&db).await.unwrap()[0].link_by_email);
+}
+
+async fn open_sign_ins(db: &PgPool, from: IpAddr, count: usize) -> Vec<Result<(), Error>> {
+    let mut results = Vec::new();
+    for _ in 0..count {
+        results.push(
+            oidc::begin(db, &key(), "work", REDIRECT, None, from)
+                .await
+                .map(|_| ()),
+        );
+    }
+    results
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn one_network_cannot_keep_more_than_twenty_sign_ins_open(db: PgPool) {
+    let mock = Mock::start().await;
+    provider(&db, &mock).await;
+    let results = open_sign_ins(&db, HOME, 21).await;
+    assert!(results[..20].iter().all(Result::is_ok));
+    assert!(matches!(results[20], Err(Error::TooManyAttempts)));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn one_network_filling_its_share_does_not_block_another(db: PgPool) {
+    let mock = Mock::start().await;
+    provider(&db, &mock).await;
+    open_sign_ins(&db, HOME, 25).await;
+    let other = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 2));
+    assert!(
+        open_sign_ins(&db, other, 20)
+            .await
+            .iter()
+            .all(Result::is_ok)
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn ipv6_addresses_in_one_64_share_the_limit(db: PgPool) {
+    let mock = Mock::start().await;
+    provider(&db, &mock).await;
+    let first: IpAddr = "2001:db8:1:2::1".parse().unwrap();
+    let same_64: IpAddr = "2001:db8:1:2:ffff::9".parse().unwrap();
+    let another_64: IpAddr = "2001:db8:1:3::1".parse().unwrap();
+    assert!(
+        open_sign_ins(&db, first, 20)
+            .await
+            .iter()
+            .all(Result::is_ok)
+    );
+    assert!(matches!(
+        open_sign_ins(&db, same_64, 1).await[0],
+        Err(Error::TooManyAttempts)
+    ));
+    assert!(open_sign_ins(&db, another_64, 1).await[0].is_ok());
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn expired_sign_ins_do_not_count_toward_the_limit(db: PgPool) {
+    let mock = Mock::start().await;
+    provider(&db, &mock).await;
+    open_sign_ins(&db, HOME, 20).await;
+    assert!(matches!(
+        open_sign_ins(&db, HOME, 1).await[0],
+        Err(Error::TooManyAttempts)
+    ));
+    sqlx::query!("UPDATE oidc_login SET expires_at = now() - interval '1 minute'")
+        .execute(&db)
+        .await
+        .unwrap();
+    assert!(open_sign_ins(&db, HOME, 20).await.iter().all(Result::is_ok));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn starting_sign_ins_at_the_same_moment_cannot_pass_the_limit(db: PgPool) {
+    let mock = Mock::start().await;
+    provider(&db, &mock).await;
+    let starts: Vec<_> = (0..30)
+        .map(|_| {
+            let db = db.clone();
+            tokio::spawn(
+                async move { oidc::begin(&db, &key(), "work", REDIRECT, None, HOME).await },
+            )
+        })
+        .collect();
+    let mut started = 0;
+    for start in starts {
+        if start.await.unwrap().is_ok() {
+            started += 1;
+        }
+    }
+    assert_eq!(started, 20);
 }

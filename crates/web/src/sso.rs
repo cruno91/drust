@@ -1,11 +1,11 @@
 //! Signing in with an identity provider (OpenID Connect), and the pages that
 //! administrators use to set providers up.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, net::SocketAddr};
 
 use axum::{
     Extension, Json,
-    extract::{Path, Query, State},
+    extract::{ConnectInfo, Path, Query, State},
     http::{HeaderMap, header},
     response::{AppendHeaders, IntoResponse, Redirect, Response},
 };
@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use crate::{
     App, Error, Result,
     accounts::notice,
-    session::{audit_name, session_cookie},
+    session::{audit_name, client_address, session_cookie},
     visitor::Visitor,
 };
 
@@ -69,7 +69,14 @@ fn secret_key(app: &App) -> Option<&SecretKey> {
 }
 
 /// Sends the person to the provider.
-async fn start(app: &App, visitor: &Visitor, provider: &str, link: bool) -> Result<Response> {
+async fn start(
+    app: &App,
+    visitor: &Visitor,
+    headers: &HeaderMap,
+    peer: SocketAddr,
+    provider: &str,
+    link: bool,
+) -> Result<Response> {
     let link_user = if link {
         Some(visitor.account.id().ok_or(Error::Denied)?)
     } else {
@@ -78,7 +85,9 @@ async fn start(app: &App, visitor: &Visitor, provider: &str, link: bool) -> Resu
     let Some(key) = secret_key(app) else {
         return Ok(failed(visitor));
     };
-    match oidc::begin(&app.db, key, provider, &callback(app, provider), link_user).await {
+    let address = client_address(app, headers, peer);
+    let callback = callback(app, provider);
+    match oidc::begin(&app.db, key, provider, &callback, link_user, address).await {
         Ok(started) => Ok((
             AppendHeaders([state_cookie(app, &started.state, STATE_SECONDS)]),
             Redirect::to(&started.url),
@@ -88,6 +97,15 @@ async fn start(app: &App, visitor: &Visitor, provider: &str, link: bool) -> Resu
             tracing::info!(target: "audit", provider, reason, "single sign-on could not start");
             Ok(failed(visitor))
         }
+        Err(AuthError::TooManyAttempts) => {
+            tracing::info!(target: "audit", provider, "single sign-on refused: too many open");
+            Ok(notice(
+                visitor,
+                "Too many sign-in attempts",
+                "Try again in a few minutes.",
+                Some(("/user/login", "Log in")),
+            ))
+        }
         Err(error) => Err(error.into()),
     }
 }
@@ -95,21 +113,25 @@ async fn start(app: &App, visitor: &Visitor, provider: &str, link: bool) -> Resu
 pub(crate) async fn sign_in(
     State(app): State<App>,
     Extension(visitor): Extension<Visitor>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     Path(provider): Path<String>,
 ) -> Result<Response> {
     if visitor.user.is_some() {
         return Ok(Redirect::to("/").into_response());
     }
-    start(&app, &visitor, &provider, false).await
+    start(&app, &visitor, &headers, peer, &provider, false).await
 }
 
 /// For someone who is logged in and adds a provider to their account.
 pub(crate) async fn link(
     State(app): State<App>,
     Extension(visitor): Extension<Visitor>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     Path(provider): Path<String>,
 ) -> Result<Response> {
-    start(&app, &visitor, &provider, true).await
+    start(&app, &visitor, &headers, peer, &provider, true).await
 }
 
 #[derive(Deserialize)]

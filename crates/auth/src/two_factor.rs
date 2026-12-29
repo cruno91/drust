@@ -284,26 +284,34 @@ impl User {
         code: &str,
         address: IpAddr,
     ) -> Result<()> {
-        let hash = sqlx::query_scalar!("SELECT password_hash FROM users WHERE id = $1", id.0)
-            .fetch_one(db)
-            .await?;
-        if !verify_password(password.to_owned(), hash).await? {
-            return Err(Error::WrongPassword);
-        }
+        Self::confirm_password(db, id, password).await?;
         if !Self::check_second_step(db, Some(key), id, code, address).await? {
             return Err(Error::WrongCode);
         }
         Self::remove_two_factor(db, id).await
     }
 
-    /// Replaces the recovery codes, after checking a code.
+    async fn confirm_password(db: &PgPool, id: UserId, password: &str) -> Result<()> {
+        let hash = sqlx::query_scalar!("SELECT password_hash FROM users WHERE id = $1", id.0)
+            .fetch_one(db)
+            .await?;
+        if verify_password(password.to_owned(), hash).await? {
+            Ok(())
+        } else {
+            Err(Error::WrongPassword)
+        }
+    }
+
+    /// Replaces the recovery codes, after checking the password and a code.
     pub async fn renew_recovery_codes(
         db: &PgPool,
         key: &SecretKey,
         id: UserId,
+        password: &str,
         code: &str,
         address: IpAddr,
     ) -> Result<Vec<String>> {
+        Self::confirm_password(db, id, password).await?;
         if !Self::check_second_step(db, Some(key), id, code, address).await? {
             return Err(Error::WrongCode);
         }

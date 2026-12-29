@@ -320,11 +320,12 @@ pub(crate) async fn new_recovery_codes(
     Extension(visitor): Extension<Visitor>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
-    Json(form): Json<Code>,
+    Json(form): Json<Disable>,
 ) -> Result<Response> {
     let id = user_id(&visitor)?;
     let address = client_address(&app, &headers, peer);
-    match User::renew_recovery_codes(&app.db, key(&app)?, id, &form.code, address).await {
+    let key = key(&app)?;
+    match User::renew_recovery_codes(&app.db, key, id, &form.password, &form.code, address).await {
         Ok(codes) => show_codes(&app, &visitor, codes).await,
         Err(error) => {
             let (field, message) = code_error(error)?;

@@ -497,3 +497,20 @@ async fn providers_do_not_link_by_email_unless_the_form_says_so(db: PgPool) {
     let page = admin.get("/admin/people/sso").await;
     assert_eq!(page.props()["providers"][0]["linkByEmail"], true);
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn too_many_open_sign_ins_from_one_network_get_a_calm_page(db: PgPool) {
+    let mock = Mock::start().await;
+    let site = Client::site(&db, true).await;
+    provider(&db, &mock).await;
+    for _ in 0..20 {
+        assert_eq!(
+            site.get("/user/sso/work").await.status,
+            StatusCode::SEE_OTHER
+        );
+    }
+    let refused = site.get("/user/sso/work").await;
+    assert_eq!(refused.status, StatusCode::OK);
+    assert!(refused.body.contains("Too many sign-in attempts"));
+    assert!(refused.body.contains("Try again in a few minutes."));
+}

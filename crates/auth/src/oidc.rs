@@ -17,6 +17,8 @@ use openidconnect::{
 };
 use rustpal_core::SecretKey;
 use serde::{Deserialize, Serialize};
+use std::net::IpAddr;
+
 use sqlx::PgPool;
 
 use crate::{
@@ -30,10 +32,10 @@ const LOGIN_SECRET: &str = "oidc-login";
 const LOGIN_MINUTES: i32 = 10;
 const TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_ID_LENGTH: usize = 40;
-/// Sign-ins that can be open at once, so that nobody can fill the table by
-/// starting many. Starting one reveals nothing and costs only a redirect, so
-/// it is not counted against the login limits.
-const MAX_OPEN_LOGINS: i64 = 10_000;
+/// Sign-ins that one network can have open at once. Starting one reveals
+/// nothing and costs only a redirect, so it is not counted against the login
+/// limits, but nobody can fill the table, or use up what others may start.
+const MAX_OPEN_PER_NETWORK: i64 = 20;
 
 /// A provider as administrators see it. The client secret is never given out.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -329,6 +331,7 @@ pub async fn begin(
     provider: &str,
     redirect_url: &str,
     link_user: Option<UserId>,
+    address: IpAddr,
 ) -> Result<Start> {
     let stored = stored(db, provider).await?;
     let (client, _) = connect(key, &stored, redirect_url).await?;
@@ -356,23 +359,41 @@ pub async fn begin(
     sqlx::query!("DELETE FROM oidc_login WHERE expires_at < now()")
         .execute(db)
         .await?;
-    let open = sqlx::query_scalar!(r#"SELECT count(*) AS "count!" FROM oidc_login"#)
-        .fetch_one(db)
+    let network = crate::network(address);
+    let mut tx = db.begin().await?;
+    // One start at a time for a network, so that the count and the insert
+    // cannot be raced past the limit.
+    sqlx::query!(
+        "SELECT pg_advisory_xact_lock(hashtext($1))",
+        format!("oidc:{network}")
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query!("DELETE FROM oidc_login WHERE expires_at < now()")
+        .execute(&mut *tx)
         .await?;
-    if open >= MAX_OPEN_LOGINS {
-        return Err(Error::SignIn("too many sign-ins are open"));
+    let open = sqlx::query_scalar!(
+        r#"SELECT count(*) AS "count!" FROM oidc_login WHERE network = $1 AND expires_at > now()"#,
+        network
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    if open >= MAX_OPEN_PER_NETWORK {
+        return Err(Error::TooManyAttempts);
     }
     sqlx::query!(
-        "INSERT INTO oidc_login (state_hash, provider, secret, link_user_id, expires_at)
-        VALUES ($1, $2, $3, $4, now() + make_interval(mins => $5))",
+        "INSERT INTO oidc_login (state_hash, provider, secret, link_user_id, network, expires_at)
+        VALUES ($1, $2, $3, $4, $5, now() + make_interval(mins => $6))",
         hash_token(csrf.secret()),
         provider,
         sealed,
         link_user.map(|user| user.0),
+        network,
         LOGIN_MINUTES
     )
-    .execute(db)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(Start {
         url: url.to_string(),
         state: csrf.secret().clone(),
