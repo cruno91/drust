@@ -306,10 +306,11 @@ for (const theme of themes) {
     await visit(page, own, '/user/account/two-factor', theme, `${dir}/two-factor-start.png`);
     await page.getByLabel('Your password').fill('a long enough password');
     await page.getByRole('button', { name: 'Set up' }).click();
+    await expect(page.getByRole('button', { name: 'Turn on two-factor login' })).toBeVisible();
     const secret = (await page.locator('code').first().textContent()) ?? '';
     await page.waitForLoadState('networkidle');
     await page.screenshot({ path: `${dir}/two-factor-pending.png`, fullPage: true });
-    await page.getByLabel('Code from your app').fill(totp(secret, -1));
+    await page.getByLabel('Code from your app').fill(totp(secret));
     await page.getByRole('button', { name: 'Turn on two-factor login' }).click();
     await expect(page.getByText('Your recovery codes')).toBeVisible();
     await page.screenshot({ path: `${dir}/two-factor-recovery.png`, fullPage: true });
