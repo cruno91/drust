@@ -1395,6 +1395,60 @@ async fn a_live_page_can_be_archived_while_a_draft_waits(db: PgPool) {
 }
 
 #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_role_that_may_only_archive_can_archive_but_not_edit(db: PgPool) {
+    let (visitor, admin, _ada) = moderated_site(&db).await;
+    admin.post("/node/add/article", article("Live", None)).await;
+    admin
+        .post(
+            "/admin/roles",
+            json!({ "id": "archivist", "label": "Archivist" }),
+        )
+        .await;
+    let grant = json!({
+        "role": "archivist",
+        "permission": "use editorial transition archive",
+        "granted": true
+    });
+    admin.post("/admin/permissions", grant).await;
+    let role = rustpal_auth::RoleId::new("archivist").unwrap();
+    User::create(&db, "ola", PASSWORD, &[role]).await.unwrap();
+    let ola = visitor.log_in("ola").await;
+
+    let page = ola.get("/hello").await.props();
+    let id = &page["node"]["id"];
+    let revision = page["moderation"]["revision"].as_i64();
+    // No edit access: not the form, not a change of fields, not a restore.
+    let edit = format!("/node/{id}/edit");
+    assert_eq!(ola.get(&edit).await.status, StatusCode::FORBIDDEN);
+    let mut change = article("Changed", revision);
+    change["state"] = json!("archived");
+    assert_eq!(ola.post(&edit, change).await.status, StatusCode::FORBIDDEN);
+    let history = format!("/node/{id}/history");
+    let first = admin.get(&history).await.props()["revisions"][0]["id"].clone();
+    let restore = format!("{history}/{first}/restore");
+    assert_eq!(
+        ola.post(&restore, json!({})).await.status,
+        StatusCode::FORBIDDEN
+    );
+    // Moving it to another state they have no transition for is refused too.
+    let state = format!("/node/{id}/state");
+    let publish = json!({ "state": "review", "revision": revision });
+    assert_eq!(
+        ola.post(&state, publish).await.status,
+        StatusCode::FORBIDDEN
+    );
+
+    let archive = json!({ "state": "archived", "revision": revision, "note": "Outdated" });
+    let reply = ola.post(&state, archive).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+    assert_eq!(visitor.get("/hello").await.status, StatusCode::FORBIDDEN);
+    // Only the state changed.
+    let page = admin.get("/hello").await.props();
+    assert_eq!(page["node"]["title"], "Live");
+    assert_eq!(page["moderation"]["state"], "archived");
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
 async fn notes_and_the_review_list_are_for_the_team(db: PgPool) {
     let (visitor, admin, ada) = moderated_site(&db).await;
     admin.post("/node/add/article", article("Live", None)).await;

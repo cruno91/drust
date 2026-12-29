@@ -261,7 +261,7 @@ async fn moderation_props(
         .any(|transition| {
             workflow
                 .state(&transition.to)
-                .is_some_and(|state| state.published)
+                .is_some_and(|state| state.published || state.live)
         });
     if !can_edit && !reviews {
         changes.clear();
@@ -425,13 +425,15 @@ pub(crate) async fn change_state(
     // content moderation. Reviewers are the exception: whoever can publish
     // from a state, without editing, can also use their other transitions
     // from it, such as sending content back. Only the state changes then.
+    // Taking content offline counts too, as before workflows: states that
+    // are published or that are live decide what visitors see.
     let from = if on_live { &live } else { &node };
     let reviews = workflow
         .usable(std::slice::from_ref(&from.state), &visitor.permissions)
         .any(|transition| {
             workflow
                 .state(&transition.to)
-                .is_some_and(|state| state.published)
+                .is_some_and(|state| state.published || state.live)
         });
     if !can_edit && !reviews {
         return Err(Error::Denied);
@@ -608,19 +610,24 @@ async fn save(app: &App, visitor: &Visitor, node: Node, note: &str) -> Result<Re
     save_with(app, visitor, node, note, None).await
 }
 
-/// `kept` holds the fields of an earlier version that is being restored.
+/// `restoring` is the ID of an earlier version that is being restored.
 async fn save_with(
     app: &App,
     visitor: &Visitor,
     node: Node,
     note: &str,
-    kept: Option<&Fields>,
+    restoring: Option<i64>,
 ) -> Result<Response> {
     let content_type = app.content.content_type(&node.content_type).await?;
-    let saved = match kept {
-        Some(kept) => {
+    let saved = match restoring {
+        Some(revision) => {
             app.content
-                .restore_as(node.clone(), &visitor.account, &visitor.permissions, kept)
+                .restore_as(
+                    node.clone(),
+                    revision,
+                    &visitor.account,
+                    &visitor.permissions,
+                )
                 .await
         }
         None => {
@@ -882,8 +889,5 @@ pub(crate) async fn restore(
             return Err(EntityError::invalid("state", message).into());
         }
     }
-    node.title = revision.node.title;
-    node.fields = revision.node.fields.clone();
-    app.content.fit(&content_type, &mut node.fields).await?;
-    save_with(&app, &visitor, node, "", Some(&revision.node.fields)).await
+    save_with(&app, &visitor, node, "", Some(revision.id)).await
 }
