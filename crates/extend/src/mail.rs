@@ -11,7 +11,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use rustpal_core::Plugin;
 use rustpal_mail::{Mailer, Message};
-use rustpal_system::{JobError, JobHandler, enqueue};
+use rustpal_system::{JobError, JobHandler, describe, enqueue};
 use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
 
@@ -26,6 +26,9 @@ struct Payload {
     to: String,
     subject: String,
     text: String,
+    /// Why the last try failed, kept when the text is removed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
 }
 
 /// Queues an email. Takes a connection so that the job is saved in the same
@@ -35,6 +38,7 @@ pub async fn send_later(db: &mut PgConnection, message: Message) -> rustpal_syst
         to: message.to,
         subject: message.subject,
         text: message.text,
+        error: None,
     };
     enqueue(db, SEND_EMAIL, &payload, None).await
 }
@@ -56,9 +60,12 @@ impl JobHandler for SendEmail {
     async fn run(&self, payload: serde_json::Value) -> Result<(), JobError> {
         let payload: Payload = serde_json::from_value(payload)?;
         if payload.text.is_empty() {
-            return Err(JobError::Failed(
-                "the text of this email was removed after it could not be sent".into(),
-            ));
+            let mut reason =
+                "the text of this email was removed after it could not be sent".to_owned();
+            if let Some(error) = payload.error {
+                reason = format!("{reason}; the error was: {error}");
+            }
+            return Err(JobError::Failed(reason));
         }
         self.0
             .send(Message {
@@ -67,12 +74,13 @@ impl JobHandler for SendEmail {
                 text: payload.text,
             })
             .await
-            .map_err(|error| JobError::Failed(error.to_string()))
+            .map_err(|error| JobError::Failed(describe(&error)))
     }
 
-    fn redact(&self, payload: &serde_json::Value) -> Option<serde_json::Value> {
+    fn redact(&self, payload: &serde_json::Value, error: &str) -> Option<serde_json::Value> {
         let mut payload: Payload = serde_json::from_value(payload.clone()).ok()?;
         payload.text.clear();
+        payload.error = Some(error.to_owned());
         serde_json::to_value(payload).ok()
     }
 }

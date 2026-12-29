@@ -8,7 +8,7 @@ mod runner;
 mod status;
 mod tasks;
 
-pub use error::{Error, Result};
+pub use error::{Error, Result, describe};
 pub use jobs::{
     JobCounts, JobError, JobHandler, JobSummary, counts as job_counts, delete_failed, enqueue,
     failed as failed_jobs, retry,

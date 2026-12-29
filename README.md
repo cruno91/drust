@@ -35,7 +35,7 @@ five times, with longer waits between tries. A message that never gets through s
 job on the status page, where an administrator can see the recipient, the subject and the error.
 Messages hold one-time links, so the text of a message waits in the job only until it is sent:
 the job is deleted as soon as the mail server accepts the message, and after the last failed try
-the text is removed, so a failed job keeps only the recipient, the subject and the error. To send
+the text is removed, so a failed job keeps only the recipient, the subject and the error. Until Postgres vacuums its files (and while backups made in the meantime exist), the link can still be found in the database files and in those backups. To send
 a failed message again, repeat the action that caused it (for example, ask for a new reset link).
 Without `SMTP_URL`, messages are written to the log in full, with their links, which is only meant
 for development.

@@ -37,8 +37,8 @@ pub trait JobHandler: Plugin {
     /// What a job that failed for the last time keeps as its data. Return
     /// `None` to keep it all. A handler whose data holds a secret removes it
     /// here, because failed jobs stay in the database and are shown to
-    /// administrators.
-    fn redact(&self, _payload: &serde_json::Value) -> Option<serde_json::Value> {
+    /// administrators. `error` is why the last try failed.
+    fn redact(&self, _payload: &serde_json::Value, _error: &str) -> Option<serde_json::Value> {
         None
     }
 }
@@ -165,11 +165,12 @@ pub async fn run_due(
     while !*shutdown.borrow() {
         let Some(job) = claim(db).await? else { break };
         ran += 1;
-        let mut redacted = None;
+        let mut handler_of_job = None;
+        let payload = job.payload.clone();
         let result = match handlers.get(&job.kind) {
             None => Err(JobError::UnknownKind(job.kind)),
             Some(handler) => {
-                redacted = handler.redact(&job.payload);
+                handler_of_job = Some(handler.clone());
                 let handler: Arc<dyn JobHandler> = handler.clone();
                 // A separate task, so that a panic fails the job and nothing else.
                 let task = tokio::spawn(async move { handler.run(job.payload).await });
@@ -184,6 +185,12 @@ pub async fn run_due(
                     }
                 }
             }
+        };
+        // A kind without a handler cannot say what to keep, so it keeps nothing.
+        let redacted = match (&result, &handler_of_job) {
+            (Err(error), Some(handler)) => handler.redact(&payload, &describe(error)),
+            (Err(_), None) => Some(serde_json::json!({})),
+            (Ok(()), _) => None,
         };
         finish(db, job.id, job.attempts, result, redacted).await?;
     }
@@ -201,9 +208,10 @@ async fn redact_abandoned(db: &PgPool, handlers: &PluginRegistry<dyn JobHandler>
     .fetch_all(db)
     .await?;
     for job in abandoned {
+        let error = "the server stopped during the last try";
         let redacted = handlers
             .get(&job.kind)
-            .and_then(|handler| handler.redact(&job.payload));
+            .and_then(|handler| handler.redact(&job.payload, error));
         sqlx::query!(
             "UPDATE jobs SET locked_until = NULL, payload = COALESCE($2, payload),
                 last_error = 'the server stopped during the last try'

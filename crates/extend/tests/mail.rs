@@ -96,7 +96,10 @@ async fn a_message_that_failed_for_good_loses_its_text(db: PgPool) {
     let jobs = failed(&db).await.unwrap();
     assert_eq!(jobs.len(), 1);
     assert_eq!(jobs[0].kind, "send_email");
-    assert!(jobs[0].last_error.is_some());
+    // The reason is kept, not only "could not send the message".
+    let error = jobs[0].last_error.clone().unwrap();
+    assert!(error.len() > "could not send the message".len(), "{error}");
+    assert!(error.starts_with("could not send the message: "), "{error}");
     let payload: serde_json::Value = sqlx::query_scalar("SELECT payload FROM jobs")
         .fetch_one(&db)
         .await
@@ -137,6 +140,47 @@ async fn a_job_abandoned_during_its_last_try_loses_the_text_too(db: PgPool) {
     .await
     .unwrap();
     system.tick().await.unwrap();
+    assert_eq!(rows_with_link(&db).await, 0);
+    assert_eq!(failed(&db).await.unwrap().len(), 1);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_retry_of_a_blanked_message_still_reports_the_original_error(db: PgPool) {
+    let system = system(&db, broken());
+    let id = queue(&db).await;
+    for _ in 0..5 {
+        sqlx::query("UPDATE jobs SET run_at = now()")
+            .execute(&db)
+            .await
+            .unwrap();
+        system.tick().await.unwrap();
+    }
+    let first = failed(&db).await.unwrap()[0].last_error.clone().unwrap();
+    rustpal_system::retry(&db, id).await.unwrap();
+    system.tick().await.unwrap();
+    let error: String = sqlx::query_scalar("SELECT last_error FROM jobs WHERE id = $1")
+        .bind(id)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert!(
+        error.contains("removed") && error.contains(&first),
+        "{error}"
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_job_of_an_unknown_kind_loses_its_data_after_its_last_try(db: PgPool) {
+    // No handler is registered for the kind, as on a server that is older.
+    let system = System::new(db.clone());
+    queue(&db).await;
+    for _ in 0..5 {
+        sqlx::query("UPDATE jobs SET run_at = now()")
+            .execute(&db)
+            .await
+            .unwrap();
+        system.tick().await.unwrap();
+    }
     assert_eq!(rows_with_link(&db).await, 0);
     assert_eq!(failed(&db).await.unwrap().len(), 1);
 }
