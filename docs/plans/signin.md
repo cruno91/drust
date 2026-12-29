@@ -29,6 +29,8 @@ impl SecretKey {
 - `oidc_login(state_hash bytea PK, provider, secret bytea sealed {nonce, pkce verifier}, link_user_id bigint NULL, expires_at)`: one row per sign-in in progress.
 - `user_identity(provider, subject, user_id, PK(provider, subject))`.
 
+**Deleting a user.** Every table above that points at `users` (`user_totp`, `recovery_code`, `login_challenge`, `oidc_login.link_user_id`, `user_identity`) uses `ON DELETE CASCADE`, because accounts are removed with a plain `DELETE FROM users`. A test deletes a user and checks that all those rows are gone.
+
 ## Code, by crate (crate order kept)
 
 - `auth`: `totp.rs` (RFC 6238, SHA-1, 6 digits, ±1 step; new deps `hmac`, `sha1`; base32 by hand, 20 lines), `two_factor.rs` (enrol start/confirm, verify code with `last_step` replay refusal, use recovery code, regenerate, disable, admin reset, `is_enrolled`), `oidc.rs` (providers CRUD, begin, finish, identity find/link/unlink; dep `openidconnect` for discovery, PKCE, state, nonce and ID token checks).
