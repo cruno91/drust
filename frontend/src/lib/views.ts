@@ -4,6 +4,7 @@ import type { ContentType, FieldValue, ListOption } from './types';
 export type Filter =
   | { test: 'tagged'; term: number }
   | { test: 'title_contains'; text: string }
+  | { test: 'keywords'; text: string }
   | { test: 'contains'; field: string; text: string }
   | { test: 'equals'; field: string; value: FieldValue }
   | { test: 'at_least' | 'at_most'; field: string; value: number | string };
@@ -15,10 +16,33 @@ export interface View {
   permission: string | null;
   content_type: string | null;
   filters: Filter[];
-  sort: { by: 'created' | 'title' | { field: string }; descending: boolean };
+  sort: { by: 'created' | 'title' | 'relevance' | { field: string }; descending: boolean };
   page_size: number;
   display?: Display;
   group_by?: Column | null;
+  exposed?: ExposedFilter[];
+}
+
+/** A filter that visitors choose. Its values are in the address, under `key`. */
+export interface ExposedFilter {
+  key: string;
+  label: string;
+  kind:
+    | { type: 'keywords' }
+    | { type: 'term'; vocabulary: string }
+    | { type: 'equals'; field: string }
+    | { type: 'range'; field: string };
+}
+
+/** How a page shows one exposed filter, with what visitors chose. */
+export interface Control {
+  key: string;
+  label: string;
+  input: 'text' | 'select' | 'number' | 'date' | 'range';
+  value: string;
+  value_to: string;
+  /** For `select`, the choices. For `range`, one choice that says `date` or `number`. */
+  options: { value: string; label: string }[];
 }
 
 export type Display =
@@ -116,6 +140,12 @@ export function filterKinds(type?: ContentType): FilterKind[] {
       input: 'text',
       make: (text) => ({ test: 'title_contains', text }),
     },
+    {
+      id: 'keywords',
+      label: 'Has the words',
+      input: 'text',
+      make: (text) => ({ test: 'keywords', text }),
+    },
   ];
   for (const { name: field, label, field_type, options } of type?.fields ?? []) {
     const add = (
@@ -195,6 +225,8 @@ export function toRow(filter: Filter): FilterRow {
       return { kind: 'tagged', value: filter.term };
     case 'title_contains':
       return { kind: 'title_contains', value: filter.text };
+    case 'keywords':
+      return { kind: 'keywords', value: filter.text };
     case 'contains':
       return { kind: `contains:${filter.field}`, value: filter.text };
     case 'equals':

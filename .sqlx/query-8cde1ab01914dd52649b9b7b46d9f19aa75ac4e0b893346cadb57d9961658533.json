@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"published!\",\n            count(si.entity_id) AS \"indexed!\"\n        FROM entity\n        JOIN revision_translation AS live\n            ON live.revision_id = current_revision AND live.langcode = $1\n        LEFT JOIN search_index AS si ON si.entity_id = entity.id\n            AND si.revision_id = current_revision AND si.langcode = live.langcode\n        WHERE entity_type = 'node' AND live.published",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "published!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "indexed!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "8cde1ab01914dd52649b9b7b46d9f19aa75ac4e0b893346cadb57d9961658533"
+}

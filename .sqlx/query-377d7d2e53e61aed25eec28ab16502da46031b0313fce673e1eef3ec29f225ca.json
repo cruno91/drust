@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT title AS \"title!\" FROM entity\n        JOIN revision_translation ON revision_id = current_revision AND langcode = $1\n        WHERE entity.id = ANY($2) AND entity_type = 'term'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "title!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "revision_translation",
+            "name": "title"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8Array"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "377d7d2e53e61aed25eec28ab16502da46031b0313fce673e1eef3ec29f225ca"
+}

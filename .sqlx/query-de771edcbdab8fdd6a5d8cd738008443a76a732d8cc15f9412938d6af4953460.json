@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT bundle FROM entity WHERE id = $1 AND entity_type = 'node' FOR SHARE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "bundle",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "entity",
+            "name": "bundle"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "de771edcbdab8fdd6a5d8cd738008443a76a732d8cc15f9412938d6af4953460"
+}

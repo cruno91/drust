@@ -47,6 +47,9 @@ pub async fn import(
     let themes_missing = items
         .get("site")
         .is_some_and(|site| site.get("theme").is_none() && site.get("admin_theme").is_none());
+    let search_missing = items
+        .get("site")
+        .is_some_and(|site| site.get("search_language").is_none());
     for (name, item) in &mut items {
         fill_defaults(name, item);
     }
@@ -96,6 +99,16 @@ pub async fn import(
         }
         site["theme"] = theme;
         site["admin_theme"] = admin;
+    }
+    // Files from before search say nothing about its language, so the site
+    // keeps its own.
+    if search_missing
+        && let Some(site) = items.get_mut("site")
+        && let Some(own) = current
+            .get("site")
+            .and_then(|own| own.get("search_language"))
+    {
+        site["search_language"] = own.clone();
     }
     // Files from before image styles were exported have none. They leave the
     // site's own as they are, but the ones they do have are imported.
@@ -660,6 +673,8 @@ async fn apply(
             .push("Nobody would be an administrator any more.".into());
     }
 
+    // Types, vocabularies and the search language decide what is searchable.
+    rustpal_entity::enqueue_reindex(db).await?;
     let names = current.keys().chain(items.keys());
     let mut tags: Vec<_> = names.map(|name| name.replacen('.', ":", 1)).collect();
     tags.push(NODE_LIST_TAG.to_owned());

@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, net::SocketAddr, sync::Arc};
 use axum::{
     body::{Body, Bytes, to_bytes},
     extract::{ConnectInfo, Request, State},
-    http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header},
+    http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, header},
     middleware::Next,
     response::{IntoResponse, Response},
 };
@@ -97,13 +97,14 @@ pub(crate) async fn cache_pages(
     let key = format!(
         "{} {}",
         request.headers().contains_key(INERTIA),
-        request.uri()
+        page_address(request.uri())
     );
     if let Some(page) = app.pages.get(&key).await? {
         return Ok((page.headers, page.body).into_response());
     }
 
     let snapshot = Snapshot::take(&app.db).await?;
+    let names = query_names(request.uri());
     let mut response = next.run(request).await;
     let Some(metadata) = response.extensions().get::<CacheMetadata>().cloned() else {
         return Ok(response);
@@ -136,8 +137,41 @@ pub(crate) async fn cache_pages(
         headers: parts.headers.clone(),
         body: body.clone(),
     };
-    app.pages.set(key, page, &metadata, snapshot);
+    // Values that the page does not read would make a copy for each one.
+    let reads = parts.extensions.get::<QueryNames>();
+    if names
+        .iter()
+        .all(|name| reads.is_some_and(|reads| reads.0.contains(name)))
+    {
+        app.pages.set(key, page, &metadata, snapshot);
+    }
     Ok(Response::from_parts(parts, Body::from(body)))
+}
+
+/// The names in the address that a page reads, put in its response so that the
+/// copy in the cache is only kept for addresses with these.
+#[derive(Clone)]
+pub(crate) struct QueryNames(pub Vec<String>);
+
+fn query_names(uri: &Uri) -> Vec<String> {
+    let query = uri.query().unwrap_or_default();
+    query
+        .split('&')
+        .filter(|part| !part.is_empty())
+        .map(|part| part.split('=').next().unwrap_or_default().to_owned())
+        .collect()
+}
+
+/// The address a page is kept under. The values in the address change what
+/// pages show, such as search words and view filters, so they are part of it,
+/// in a fixed order: the same choices are one page, whatever order they come in.
+fn page_address(uri: &Uri) -> String {
+    let Some(query) = uri.query() else {
+        return uri.path().to_owned();
+    };
+    let mut parts: Vec<_> = query.split('&').filter(|part| !part.is_empty()).collect();
+    parts.sort_unstable();
+    format!("{}?{}", uri.path(), parts.join("&"))
 }
 
 /// Whether the page is for visitors, and not for running the site.
@@ -213,4 +247,18 @@ pub(crate) async fn add_client_address(
     let address = client_address(&app, request.headers(), peer);
     request.extensions_mut().insert(ClientAddress(address));
     next.run(request).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pages_are_kept_under_their_values_in_a_fixed_order() {
+        let address = |uri: &str| page_address(&uri.parse().unwrap());
+        assert_eq!(address("/news"), "/news");
+        assert_eq!(address("/news?b=2&a=1"), address("/news?a=1&b=2"));
+        assert_ne!(address("/search?q=cats"), address("/search?q=dogs"));
+        assert_ne!(address("/news?a=1"), address("/news"));
+    }
 }

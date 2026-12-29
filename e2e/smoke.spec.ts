@@ -186,7 +186,31 @@ async function addEvent(page: Page): Promise<string> {
   return '/party';
 }
 
-const name = (path: string) => path.replace(/^\//, '').replace(/\//g, '_') || 'home';
+const name = (path: string) =>
+  path.replace(/^\//, '').replace(/[/?=&]/g, '_') || 'home';
+
+/** Makes a list of articles at /stories with filters that visitors choose. */
+async function addStories(page: Page) {
+  // The site is shared by all the runs.
+  if ((await page.request.get('/stories')).status() !== 404) return;
+  const view = {
+    id: 'stories',
+    label: 'Stories',
+    path: '/stories',
+    permission: null,
+    content_type: 'article',
+    filters: [],
+    sort: { by: 'title', descending: false },
+    page_size: 10,
+    exposed: [{ key: 'q', label: 'Search', kind: { type: 'keywords' } }],
+  };
+  const response = await page.request.post('/admin/views', {
+    data: { original: null, changed: view },
+    headers: { 'x-inertia': 'true' },
+    maxRedirects: 0,
+  });
+  expect(response.status()).toBeLessThan(400);
+}
 
 for (const theme of themes) {
   test(`every page works with the ${theme} theme`, async ({ browser }, info) => {
@@ -200,6 +224,7 @@ for (const theme of themes) {
     await openRegistration(admin);
     const article = await addArticle(admin, `A page in the ${theme} theme`);
     const event = await addEvent(admin);
+    await addStories(admin);
     for (const path of [...adminPages, event, '/events', '/long', '/node/add/event']) {
       await visit(admin, adminProblems, path, theme, `${dir}/admin-${name(path)}.png`);
     }
@@ -207,7 +232,9 @@ for (const theme of themes) {
     // A visitor who is not logged in, so server-side rendering is used.
     const visitor = await browser.newPage();
     const visitorProblems = watch(visitor);
-    for (const path of [...publicPages, article, event, '/events', '/long']) {
+    const found = ['/search', '/search?q=theme', '/search?q=nothingmatchesthis'];
+    const stories = ['/stories', '/stories?q=theme', '/stories?q=nothingmatchesthis'];
+    for (const path of [...publicPages, article, event, '/events', '/long', ...found, ...stories]) {
       await visit(visitor, visitorProblems, path, theme, `${dir}/visitor-${name(path)}.png`);
     }
     await visit(visitor, visitorProblems, '/node/999999', theme, `${dir}/visitor-missing.png`, 404);

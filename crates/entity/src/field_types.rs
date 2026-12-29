@@ -88,6 +88,14 @@ impl FieldType for BuiltIn {
     fn formatter(&self) -> &str {
         self.formatter
     }
+    fn search_text(&self, value: &FieldValue) -> Option<String> {
+        match (self.id, value) {
+            ("text" | "long_text" | "email", FieldValue::Text(text)) => Some(text.clone()),
+            (RICH_TEXT, FieldValue::Html(html)) => Some(html.text()),
+            ("link", FieldValue::Link(link)) => Some(link.title.clone()),
+            _ => None,
+        }
+    }
 }
 
 /// The field types that come with the site.
