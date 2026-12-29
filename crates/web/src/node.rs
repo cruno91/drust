@@ -584,11 +584,15 @@ pub(crate) async fn show_alias(
                 // The old path answers as if it did not exist when the
                 // visitor may not see where it leads.
                 if let Some(id) = found.content {
-                    let visible = app
-                        .content
-                        .load(id)
-                        .await?
-                        .is_some_and(|node| can_view(&visitor, &node));
+                    // With the workflow, as the API does.
+                    let visible = match app.content.load(id).await? {
+                        Some(node) => {
+                            let kind = app.content.content_type(&node.content_type).await?;
+                            let workflow = app.content.workflow_of(&kind).await?;
+                            can_view_in(&visitor, &node, workflow.as_ref())
+                        }
+                        None => false,
+                    };
                     if !visible {
                         return Err(Error::NotFound);
                     }

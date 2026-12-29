@@ -86,7 +86,10 @@ async fn new_content_cannot_take_the_old_path_of_other_content(db: PgPool) {
     content.save(node("A", "/a"), None).await.unwrap();
     move_to(&content, "/a", "/b").await;
     let refused = content.save(node("New", "/a"), None).await.unwrap_err();
-    assert!(refused.to_string().contains("/a"), "{refused}");
+    assert!(
+        refused.to_string().contains("A redirect uses this path"),
+        "{refused}"
+    );
     assert_eq!(
         content.redirect_at("/a").await.unwrap().unwrap().location,
         "/b"
@@ -129,7 +132,14 @@ async fn an_editor_cannot_take_a_path_that_a_redirect_uses(db: PgPool) {
         .save_as(node("Partner", "/partner"), &editor, &rules, "")
         .await
         .unwrap_err();
-    assert!(refused.to_string().contains("/partner"), "{refused}");
+    assert!(
+        refused.to_string().contains("A redirect uses this path"),
+        "{refused}"
+    );
+    assert!(
+        !refused.to_string().contains("partner.example"),
+        "{refused}"
+    );
     // The redirect is still there.
     assert_eq!(
         content
@@ -288,4 +298,83 @@ async fn redirects_are_listed_with_paging(db: PgPool) {
     }
     let (page, total) = content.redirects(2, 0).await.unwrap();
     assert_eq!((page.len(), total), (2, 3));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_waiting_draft_keeps_the_redirect_until_its_path_goes_live(db: PgPool) {
+    use rustpal_entity::{State, Transition, Workflow, WorkflowState};
+    let state = |id: &str, published: bool| WorkflowState {
+        id: id.into(),
+        label: id.into(),
+        published,
+        live: published,
+    };
+    let transition = |id: &str, from: &[&str], to: &str| Transition {
+        id: id.into(),
+        label: id.into(),
+        from: from.iter().map(|id| (*id).to_owned()).collect(),
+        to: to.into(),
+    };
+    let content = content(&db).await;
+    content
+        .create_workflow(&Workflow {
+            id: "review".into(),
+            label: "Review".into(),
+            initial: "draft".into(),
+            states: vec![
+                state("draft", false),
+                state("review", false),
+                state("published", true),
+            ],
+            transitions: vec![
+                transition("edit", &["draft", "review", "published"], "draft"),
+                transition("check", &["draft"], "review"),
+                transition("approve", &["review"], "published"),
+            ],
+        })
+        .await
+        .unwrap();
+    let original = content.content_type("article").await.unwrap();
+    let mut moderated = original.clone();
+    moderated.workflow = Some("review".into());
+    content.update_type(&original, &moderated).await.unwrap();
+
+    let mut first = node("Page", "/a");
+    first.state = State::new("draft");
+    let id = content.save(first, None).await.unwrap();
+    for to in ["review", "published"] {
+        let mut next = content
+            .latest(content.load(id).await.unwrap().unwrap())
+            .await
+            .unwrap();
+        next.state = State::new(to);
+        content.save(next, None).await.unwrap();
+    }
+    content
+        .add_redirect("/partner", "https://partner.example/offer", 301, None, true)
+        .await
+        .unwrap();
+
+    let (manager, rules) = account_for(&db, &["administer redirects", "bypass node access"]).await;
+    let mut draft = content
+        .latest(content.load(id).await.unwrap().unwrap())
+        .await
+        .unwrap();
+    draft.state = State::new("draft");
+    draft.alias = Some("/partner".into());
+    content.save_as(draft, &manager, &rules, "").await.unwrap();
+    // The page still lives at /a, so /partner keeps going where it went.
+    assert!(content.redirect_at("/partner").await.unwrap().is_some());
+    assert!(content.load_by_alias("/partner").await.unwrap().is_none());
+
+    for to in ["review", "published"] {
+        let mut next = content
+            .latest(content.load(id).await.unwrap().unwrap())
+            .await
+            .unwrap();
+        next.state = State::new(to);
+        content.save_as(next, &manager, &rules, "").await.unwrap();
+    }
+    assert_eq!(content.redirect_at("/partner").await.unwrap(), None);
+    assert!(content.load_by_alias("/partner").await.unwrap().is_some());
 }

@@ -253,6 +253,8 @@ pub(crate) async fn claim(
     alias: Option<&str>,
     node: i64,
     may_replace: bool,
+    // Without it, nothing is replaced: it is only checked that it could be.
+    replace_now: bool,
     actor: Option<UserId>,
 ) -> Result<()> {
     let Some(alias) = alias else {
@@ -275,12 +277,11 @@ pub(crate) async fn claim(
         .or_else(|| found.target_entity.map(|id| format!("content {id}")))
         .unwrap_or_default();
     if !may_replace {
-        return Err(Error::invalid(
-            "alias",
-            format!(
-                "The path {alias} is used by a redirect to {target}. Choose another path, or ask someone who manages redirects."
-            ),
-        ));
+        // Nothing of where it leads: the editor may not be allowed to know.
+        return Err(Error::invalid("alias", "A redirect uses this path."));
+    }
+    if !replace_now {
+        return Ok(());
     }
     sqlx::query!("DELETE FROM redirect WHERE source = $1", alias)
         .execute(db)

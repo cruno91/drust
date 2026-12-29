@@ -127,7 +127,7 @@ impl Content {
             if node.alias.as_deref() == Some(alias.as_str()) {
                 continue;
             }
-            claim(&mut tx, Some(&alias), id, false, None).await?;
+            claim(&mut tx, Some(&alias), id, false, true, None).await?;
             set_alias(&mut tx, Some(&alias), id).await?;
             // The live version, and every newer one that waits as a draft, so
             // that publishing one does not bring the old path back.

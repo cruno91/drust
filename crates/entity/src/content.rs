@@ -899,7 +899,17 @@ impl Content {
         .execute(&mut *tx)
         .await?;
         let may_replace = permissions.is_some_and(|rules| rules.has(&ADMINISTER_REDIRECTS));
-        redirect::claim(&mut tx, node.alias.as_deref(), id, may_replace, author).await?;
+        // A draft that waits only checks: the path is not the content's yet, so
+        // the redirect stays until the version with the path goes live.
+        redirect::claim(
+            &mut tx,
+            node.alias.as_deref(),
+            id,
+            may_replace,
+            !waits,
+            author,
+        )
+        .await?;
         if waits {
             check_alias(&mut tx, node.alias.as_deref(), id).await?;
         } else {
