@@ -4034,3 +4034,58 @@ async fn a_failed_email_shows_who_and_what_and_cannot_be_retried(db: PgPool) {
         .await;
     assert_eq!(delete.status, StatusCode::SEE_OTHER);
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn mistakes_are_explained_in_plain_sentences(db: PgPool) {
+    let admin = Client::site(&db).await.log_in("admin").await;
+    let errors = |reply: &Reply| reply.props()["errors"].clone();
+
+    let role = json!({ "id": "anonymous", "label": "Again" });
+    let reply = admin.post("/admin/roles", role).await;
+    assert_eq!(errors(&reply)["id"], "A role with this ID already exists.");
+    let role = json!({ "id": "Bad Role", "label": "Bad" });
+    let reply = admin.post("/admin/roles", role).await;
+    assert_eq!(
+        errors(&reply)["id"],
+        "Use lowercase letters, digits and underscores."
+    );
+
+    let reply = admin.post("/admin/roles/anonymous/delete", json!({})).await;
+    assert_eq!(
+        reply.props()["message"],
+        "This role is built in, so it cannot be deleted or made an administrator."
+    );
+
+    // A whole number field refuses text, and says what to enter.
+    let kind = json!({
+        "id": "counted", "label": "Counted",
+        "fields": [{ "name": "count", "label": "Count", "field_type": "integer" }],
+    });
+    admin.post("/admin/types", kind).await;
+    let wrong = json!({
+        "title": "Wrong", "state": "published", "alias": "",
+        "fields": { "count": [{ "type": "text", "value": "many" }] },
+    });
+    let reply = admin.post("/node/add/counted", wrong).await;
+    assert_eq!(errors(&reply)["fields.count"], "Enter a whole number.");
+
+    // Saving old content again says so, with a full sentence.
+    admin.post("/node/add/article", article("Old", None)).await;
+    let id = admin.get("/hello").await.props()["node"]["id"].to_string();
+    let edit = admin.get(&format!("/node/{id}/edit")).await.props();
+    let stale = edit["node"]["revision"].as_i64().unwrap() + 100;
+    let reply = admin
+        .post(&format!("/node/{id}/edit"), article("Newer", Some(stale)))
+        .await;
+    assert_eq!(
+        errors(&reply)["form"],
+        "Someone else has changed this content since you opened it."
+    );
+
+    let token = json!({ "name": "t", "read_only": true, "days": 0 });
+    let reply = admin.post("/user/account/tokens", token).await;
+    assert_eq!(
+        serde_json::from_str::<Value>(&reply.body).unwrap()["errors"]["name"],
+        "Choose how long the token works."
+    );
+}

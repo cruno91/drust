@@ -42,7 +42,7 @@ impl FieldType for Temperature {
     fn validate(&self, value: &FieldValue) -> CoreResult<()> {
         match value {
             FieldValue::Float(_) => Ok(()),
-            _ => Err(Error::InvalidField("expected a number".into())),
+            _ => Err(Error::InvalidField("Enter a number.".into())),
         }
     }
     fn widget(&self) -> &str {

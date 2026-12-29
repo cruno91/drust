@@ -114,7 +114,7 @@ pub(crate) async fn save_menu(
             return Ok(Redirect::to(&format!("/admin/menus/{}", changed.id)).into_response());
         }
         Err(EntityError::Invalid(errors)) => errors,
-        Err(EntityError::Conflict) => conflict("menu"),
+        Err(EntityError::Conflict) => conflict("this menu"),
         Err(error) => return Err(error.into()),
     };
     match original {
@@ -133,7 +133,7 @@ pub(crate) async fn save_menu(
 }
 
 fn conflict(what: &str) -> BTreeMap<String, String> {
-    let message = format!("Someone else has changed this {what} since you opened it.");
+    let message = format!("Someone else has changed {what} since you opened it.");
     BTreeMap::from([("form".to_owned(), message)])
 }
 
@@ -192,7 +192,7 @@ pub(crate) async fn save_blocks(
     {
         Ok(()) => return Ok(Redirect::to("/admin/blocks").into_response()),
         Err(EntityError::Invalid(errors)) => errors,
-        Err(EntityError::Conflict) => conflict("layout"),
+        Err(EntityError::Conflict) => conflict("the layout"),
         Err(error) => return Err(error.into()),
     };
     Ok(visitor.invalid("AdminBlocks", block_props(&app).await?, &errors))
@@ -228,7 +228,7 @@ pub(crate) async fn save_site(
     let errors = match app.layout.save_site(&original, &changed).await {
         Ok(()) => return Ok(Redirect::to("/admin/site").into_response()),
         Err(EntityError::Invalid(errors)) => errors,
-        Err(EntityError::Conflict) => conflict("page"),
+        Err(EntityError::Conflict) => conflict("the site settings"),
         Err(error) => return Err(error.into()),
     };
     Ok(visitor.invalid("AdminSite", site_props(&app).await?, &errors))

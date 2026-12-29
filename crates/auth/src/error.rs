@@ -6,17 +6,17 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 pub enum Error {
     #[error("permission `{0}` is already defined")]
     DuplicatePermission(PermissionId),
-    #[error("permission `{0}` does not exist")]
+    #[error("This permission does not exist.")]
     UnknownPermission(PermissionId),
-    #[error("role `{0}` already exists")]
+    #[error("A role with this ID already exists.")]
     DuplicateRole(RoleId),
-    #[error("role `{0}` does not exist")]
+    #[error("This role does not exist.")]
     UnknownRole(RoleId),
-    #[error("`{0}` is not a valid role ID: use lowercase letters, digits and underscores")]
+    #[error("Use lowercase letters, digits and underscores.")]
     InvalidRoleId(String),
-    #[error("role `{0}` is built in, so it cannot be deleted or made an administrator")]
+    #[error("This role is built in, so it cannot be deleted or made an administrator.")]
     BuiltInRole(RoleId),
-    #[error("role `{0}` is an administrator and always has every permission")]
+    #[error("Administrators always have every permission, so they cannot be changed here.")]
     AdministratorRole(RoleId),
     #[error("This name is already taken.")]
     NameTaken(String),
@@ -34,7 +34,7 @@ pub enum Error {
     EmptyName,
     #[error("Use at least {0} characters for the password.")]
     ShortPassword(usize),
-    #[error("choose how long the token works")]
+    #[error("Choose how long the token works.")]
     TokenLifetime,
     #[error("Too many attempts. Try again in a while.")]
     TooManyAttempts,

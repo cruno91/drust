@@ -7,13 +7,13 @@ pub enum Error {
     /// What is wrong, by form field.
     #[error("{}", .0.values().cloned().collect::<Vec<_>>().join(" "))]
     Invalid(BTreeMap<String, String>),
-    #[error("content type `{0}` does not exist")]
+    #[error("This content type does not exist.")]
     UnknownType(String),
     #[error("You do not have access to this.")]
     Denied,
-    #[error("this content no longer exists")]
+    #[error("This content no longer exists.")]
     NotFound,
-    #[error("someone else has changed this content since you opened it")]
+    #[error("Someone else has changed this content since you opened it.")]
     Conflict,
     #[error(transparent)]
     Core(#[from] rustpal_core::Error),
