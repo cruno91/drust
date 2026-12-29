@@ -1,12 +1,16 @@
 //! REST API, described by the OpenAPI document that it serves.
 
+mod cache;
 mod caller;
 mod content;
+mod include;
 mod library;
 mod nul;
 mod openapi;
 mod problem;
+mod query;
 mod rate_limit;
+mod site;
 mod write;
 
 use std::sync::Arc;
@@ -19,7 +23,9 @@ use axum::{
     routing::get,
 };
 use rustpal_entity::Content;
+use rustpal_layout::Layout;
 use rustpal_media::MediaLibrary;
+use rustpal_views::Views;
 use sqlx::PgPool;
 use tower_http::cors::{Any, CorsLayer};
 
@@ -34,15 +40,28 @@ pub struct Api {
     db: PgPool,
     content: Arc<Content>,
     media: MediaLibrary,
+    views: Views,
+    layout: Layout,
     limiter: rate_limit::Limiter,
 }
 
 impl Api {
     pub fn new(db: PgPool, content: Arc<Content>, media: MediaLibrary) -> Self {
+        // Menus only need the links, so the block types are not needed.
+        let views = Views::new(db.clone(), content.clone());
+        let layout = Layout::with_block_types(
+            db.clone(),
+            content.clone(),
+            views.clone(),
+            media.clone(),
+            rustpal_core::PluginRegistry::default(),
+        );
         Self {
             db,
             content,
             media,
+            views,
+            layout,
             limiter: rate_limit::Limiter::default(),
         }
     }
@@ -68,8 +87,13 @@ impl Api {
             .route("/terms/{vocabulary}", get(library::terms))
             .route("/media", get(library::media_list))
             .route("/media/{id}", get(library::media))
+            .route("/route", get(site::route))
+            .route("/menus/{id}", get(site::menu))
+            .route("/site", get(site::site))
+            .route("/views/{id}", get(site::view))
             .fallback(problem::not_found)
             .method_not_allowed_fallback(problem::method_not_allowed)
+            .layer(from_fn(cache::http_cache))
             .layer(from_fn(refuse_nul))
             .layer(from_fn_with_state(self.clone(), rate_limit::limit))
             .layer(cors)

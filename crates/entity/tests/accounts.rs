@@ -491,10 +491,70 @@ async fn deleting_the_content_of_a_person_leaves_the_content_of_others(db: PgPoo
     let theirs = saved_page(&content, true).await;
     assert_eq!(content.owned_content(owner).await.unwrap(), 1);
     let mut tx = db.begin().await.unwrap();
-    content.delete_owned_content(&mut tx, owner).await.unwrap();
+    content
+        .delete_owned_content(&mut tx, owner, None)
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
     assert!(content.load(mine).await.unwrap().is_none());
     assert!(content.load(theirs).await.unwrap().is_some());
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn deleting_the_content_of_a_person_emits_a_deleted_event_for_each_piece(db: PgPool) {
+    let owner = rustpal_auth::User::create(&db, "ann", "correct horse", &[])
+        .await
+        .unwrap();
+    let admin = rustpal_auth::User::create(&db, "root", "correct horse", &[])
+        .await
+        .unwrap();
+    let content = Content::new(db.clone()).unwrap();
+    content.create_type(&page()).await.unwrap();
+    let mut ids = vec![];
+    for title in ["One", "Two"] {
+        let mut node = Node::new("page", Some(owner));
+        node.title = title.into();
+        ids.push(content.save(node, Some(owner)).await.unwrap());
+    }
+    saved_page(&content, true).await;
+    sqlx::query!("DELETE FROM jobs").execute(&db).await.unwrap();
+
+    // A rolled-back deletion emits nothing.
+    let mut tx = db.begin().await.unwrap();
+    content
+        .delete_owned_content(&mut tx, owner, Some(admin))
+        .await
+        .unwrap();
+    tx.rollback().await.unwrap();
+    let none = sqlx::query_scalar!("SELECT count(*) FROM jobs WHERE kind = 'content.event'")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(none, Some(0));
+
+    let mut tx = db.begin().await.unwrap();
+    content
+        .delete_owned_content(&mut tx, owner, Some(admin))
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let payloads = sqlx::query_scalar!("SELECT payload FROM jobs WHERE kind = 'content.event'")
+        .fetch_all(&db)
+        .await
+        .unwrap();
+    let mut events: Vec<rustpal_core::ContentEvent> = payloads
+        .into_iter()
+        .map(|payload| serde_json::from_value(payload).unwrap())
+        .collect();
+    events.sort_by_key(|event| event.entity);
+    assert_eq!(events.len(), 2);
+    for (event, id) in events.iter().zip(&ids) {
+        assert_eq!(event.kind, rustpal_core::ContentEventKind::Deleted);
+        assert_eq!(event.entity, *id);
+        assert_eq!(event.content_type, "page");
+        assert_eq!(event.actor, Some(admin.0));
+        assert!(!event.uuid.is_empty());
+    }
 }
 
 async fn answered(db: &PgPool, content: &Content) -> AccountSettings {

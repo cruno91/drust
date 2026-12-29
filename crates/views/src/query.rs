@@ -1,7 +1,7 @@
 use rustpal_entity::{Error, LANGCODE, Node, Result, SearchLanguage};
 use sqlx::{Postgres, QueryBuilder, types::Json};
 
-use crate::{Bound, Filter, SortBy, View, Views};
+use crate::{Bound, Filter, Sort, SortBy, View, Views};
 
 /// One page of a view.
 #[derive(Debug)]
@@ -13,16 +13,34 @@ pub struct Results {
     pub total: i64,
 }
 
+/// What to find: published content of one type or of all, passing every
+/// filter, in this order. Used by views and by the API.
+#[derive(Debug, Clone, Copy)]
+pub struct Selection<'a> {
+    pub content_type: Option<&'a str>,
+    pub filters: &'a [Filter],
+    /// Compared in this order. The ID, newest first, decides between equals.
+    pub sort: &'a [Sort],
+    /// Only content with a smaller ID, to read a list in parts.
+    pub before: Option<i64>,
+}
+
+impl<'a> Selection<'a> {
+    pub fn of(view: &'a View) -> Self {
+        Self {
+            content_type: view.content_type.as_deref(),
+            filters: &view.filters,
+            sort: std::slice::from_ref(&view.sort),
+            before: None,
+        }
+    }
+}
+
 impl Views {
     /// Finds a page of results, counting from 1.
     pub async fn run(&self, view: &View, page: u32) -> Result<Results> {
-        let language = match keywords(view) {
-            Some(_) => Some(SearchLanguage::current(&mut *self.db.acquire().await?).await?),
-            None => None,
-        };
-        let mut count = QueryBuilder::new("SELECT count(*)");
-        push_matches(&mut count, view, language);
-        let total: i64 = count.build_query_scalar().fetch_one(&self.db).await?;
+        let selection = Selection::of(view);
+        let total = self.count(&selection).await?;
 
         let size = i64::from(view.page_size.max(1));
         let pages = u32::try_from((total + size - 1) / size)
@@ -31,39 +49,9 @@ impl Views {
         if !(1..=pages).contains(&page) {
             return Err(Error::NotFound);
         }
-
-        let mut ids = QueryBuilder::new("SELECT entity.id");
-        push_matches(&mut ids, view, language);
-        match &view.sort.by {
-            SortBy::Relevance => match (&language, keywords(view)) {
-                // A view without the filter is refused when it is saved. This
-                // keeps an old one that has none in order.
-                (Some(language), Some(text)) => {
-                    ids.push(" ORDER BY (SELECT ts_rank_cd(si.document, ");
-                    push_query(&mut ids, *language, text);
-                    ids.push(", 32) FROM search_index AS si WHERE ")
-                        .push(LIVE_ROW)
-                        .push(")")
-                }
-                _ => ids.push(" ORDER BY created_at"),
-            },
-            SortBy::Created => ids.push(" ORDER BY created_at"),
-            SortBy::Title => ids.push(" ORDER BY lower(title)"),
-            SortBy::Field(field) => ids
-                .push(" ORDER BY fields -> ")
-                .push_bind(field.clone())
-                .push(" -> 0 -> 'value'"),
-        };
-        ids.push(if view.sort.descending {
-            " DESC"
-        } else {
-            " ASC"
-        })
-        .push(" NULLS LAST, entity.id DESC LIMIT ")
-        .push_bind(size)
-        .push(" OFFSET ")
-        .push_bind(i64::from(page - 1) * size);
-        let ids: Vec<i64> = ids.build_query_scalar().fetch_all(&self.db).await?;
+        let ids = self
+            .ids(&selection, size, i64::from(page - 1) * size)
+            .await?;
         let nodes = self.content.load_many(&ids).await?;
         Ok(Results {
             nodes,
@@ -72,20 +60,98 @@ impl Views {
             total,
         })
     }
+
+    async fn language(&self, selection: &Selection<'_>) -> Result<Option<SearchLanguage>> {
+        match keywords(selection.filters) {
+            Some(_) => Ok(Some(
+                SearchLanguage::current(&mut *self.db.acquire().await?).await?,
+            )),
+            None => Ok(None),
+        }
+    }
+
+    /// How many items the selection finds.
+    pub async fn count(&self, selection: &Selection<'_>) -> Result<i64> {
+        let language = self.language(selection).await?;
+        let mut count = QueryBuilder::new("SELECT count(*)");
+        push_matches(&mut count, selection, language);
+        Ok(count.build_query_scalar().fetch_one(&self.db).await?)
+    }
+
+    /// The IDs of `limit` items, after the first `offset`.
+    pub async fn ids(
+        &self,
+        selection: &Selection<'_>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<i64>> {
+        let language = self.language(selection).await?;
+        let mut ids = QueryBuilder::new("SELECT entity.id");
+        push_matches(&mut ids, selection, language);
+        push_order(&mut ids, selection, language);
+        ids.push(" LIMIT ")
+            .push_bind(limit)
+            .push(" OFFSET ")
+            .push_bind(offset);
+        Ok(ids.build_query_scalar().fetch_all(&self.db).await?)
+    }
+}
+
+fn push_order(
+    query: &mut QueryBuilder<Postgres>,
+    selection: &Selection<'_>,
+    language: Option<SearchLanguage>,
+) {
+    query.push(" ORDER BY ");
+    for sort in selection.sort {
+        match &sort.by {
+            SortBy::Relevance => match (&language, keywords(selection.filters)) {
+                // A view without the filter is refused when it is saved. This
+                // keeps an old one that has none in order.
+                (Some(language), Some(text)) => {
+                    query.push("(SELECT ts_rank_cd(si.document, ");
+                    push_query(query, *language, text);
+                    query
+                        .push(", 32) FROM search_index AS si WHERE ")
+                        .push(LIVE_ROW)
+                        .push(")")
+                }
+                _ => query.push("created_at"),
+            },
+            SortBy::Created => query.push("created_at"),
+            SortBy::Title => query.push("lower(title)"),
+            SortBy::Field(field) => query
+                .push("fields -> ")
+                .push_bind(field.clone())
+                .push(" -> 0 -> 'value'"),
+        };
+        query.push(if sort.descending { " DESC" } else { " ASC" });
+        query.push(" NULLS LAST, ");
+    }
+    query.push("entity.id DESC");
 }
 
 /// Adds everything from `FROM` up to the sorting. Values only ever go in as
 /// parameters.
-fn push_matches(query: &mut QueryBuilder<Postgres>, view: &View, language: Option<SearchLanguage>) {
+fn push_matches(
+    query: &mut QueryBuilder<Postgres>,
+    selection: &Selection<'_>,
+    language: Option<SearchLanguage>,
+) {
     query
         .push(" FROM entity JOIN revision_translation ON revision_id = current_revision")
         .push(" AND langcode = ")
         .push_bind(LANGCODE)
         .push(" WHERE entity_type = 'node' AND published");
-    if let Some(content_type) = &view.content_type {
-        query.push(" AND bundle = ").push_bind(content_type.clone());
+    if let Some(content_type) = selection.content_type {
+        query
+            .push(" AND bundle = ")
+            .push_bind(content_type.to_owned());
     }
-    for filter in &view.filters {
+    if let Some(before) = selection.before {
+        query.push(" AND entity.id < ").push_bind(before);
+    }
+    for filter in selection.filters {
         match filter {
             Filter::Tagged { term } => {
                 query
@@ -130,8 +196,8 @@ fn push_matches(query: &mut QueryBuilder<Postgres>, view: &View, language: Optio
 }
 
 /// The words of the first keywords filter.
-fn keywords(view: &View) -> Option<&str> {
-    view.filters.iter().find_map(|filter| match filter {
+fn keywords(filters: &[Filter]) -> Option<&str> {
+    filters.iter().find_map(|filter| match filter {
         Filter::Keywords { text } => Some(text.as_str()),
         _ => None,
     })

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT entity.id FROM entity\n        JOIN revision_translation ON revision_id = current_revision AND langcode = $1\n        WHERE entity_type = 'node' AND bundle = $2 AND state = $3\n            AND ($4::bigint IS NULL OR entity.id < $4)\n        ORDER BY entity.id DESC LIMIT $5",
+  "query": "SELECT entity.id FROM entity\n            JOIN revision_translation ON revision_id = current_revision AND langcode = $1\n            WHERE entity_type = 'node' AND bundle = $2 AND state = $3\n                AND ($4::bigint IS NULL OR entity.id < $4)\n            ORDER BY entity.id DESC LIMIT $5",
   "describe": {
     "columns": [
       {
@@ -28,5 +28,5 @@
       false
     ]
   },
-  "hash": "c670cb87667e4b9fbe3b039100bd8f5dcac10e38f8a3e7ff8918edd598d144a0"
+  "hash": "f8ea98634d93f3ab8d07f05599e9fd6a208a2f09b9eef9117c3c98df56dfbb80"
 }

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM webhook_delivery WHERE id IN (\n                SELECT id FROM (\n                    SELECT id, row_number() OVER (\n                        PARTITION BY webhook_id ORDER BY at DESC, id DESC\n                    ) AS place FROM webhook_delivery\n                ) AS ranked WHERE place > $1\n            )",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "30ca78f97aeb048dd68c2518723dcd7ec59e1e4a25ba9ab9163caa79db29181d"
+}

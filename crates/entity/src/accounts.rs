@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use rustpal_auth::{Account, AccountPermissions, UserId};
 use rustpal_cache::invalidate;
-use rustpal_core::{EntityId, FieldValue};
+use rustpal_core::{ContentEvent, ContentEventKind, EntityId, FieldValue};
 use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
 
@@ -118,20 +118,40 @@ impl Content {
         .await?)
     }
 
-    /// Deletes the content that a person owns, with all its revisions, and
-    /// tells the caches. Takes the connection of the transaction that also
-    /// deletes the account, so that either both happen or neither. Media is
-    /// left alone: its files are not this crate's to delete.
-    pub async fn delete_owned_content(&self, db: &mut PgConnection, owner: UserId) -> Result<()> {
-        let ids = sqlx::query_scalar!(
-            "DELETE FROM entity WHERE entity_type = 'node' AND owner_id = $1 RETURNING id",
+    /// Deletes the content that a person owns, with all its revisions, tells
+    /// the caches, and queues a `Deleted` event for each, as `delete_as` does
+    /// for one. Takes the connection of the transaction that also deletes the
+    /// account, so that either both happen or neither. `actor` is whoever
+    /// deletes the account. Media is left alone: its files are not this
+    /// crate's to delete.
+    pub async fn delete_owned_content(
+        &self,
+        db: &mut PgConnection,
+        owner: UserId,
+        actor: Option<UserId>,
+    ) -> Result<()> {
+        let rows = sqlx::query!(
+            r#"DELETE FROM entity WHERE entity_type = 'node' AND owner_id = $1
+            RETURNING id, bundle, uuid::text AS "uuid!""#,
             owner.0
         )
         .fetch_all(&mut *db)
         .await?;
-        let mut tags: Vec<String> = ids.iter().map(|id| format!("node:{id}")).collect();
+        let mut tags: Vec<String> = rows.iter().map(|row| format!("node:{}", row.id)).collect();
         tags.push(crate::NODE_LIST_TAG.to_owned());
-        invalidate(db, &tags).await?;
+        invalidate(&mut *db, &tags).await?;
+        for row in rows {
+            let event = ContentEvent::now(
+                ContentEventKind::Deleted,
+                EntityId(row.id),
+                row.uuid,
+                row.bundle,
+                None,
+                true,
+                actor.map(|actor| actor.0),
+            );
+            crate::content::emit(&mut *db, &event).await?;
+        }
         Ok(())
     }
 

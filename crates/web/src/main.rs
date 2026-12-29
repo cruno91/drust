@@ -250,6 +250,14 @@ async fn serve(db: sqlx::PgPool) -> anyhow::Result<()> {
         tracing::warn!("SITE_URL is not set, so links in email will only work on this computer");
         format!("http://{address}")
     });
+    if setting("WEBHOOKS_ALLOW_PRIVATE").is_some_and(|value| value == "1") {
+        tracing::warn!(
+            "WEBHOOKS_ALLOW_PRIVATE is on, so webhooks may use http and addresses inside your network; turn it off outside development"
+        );
+    }
+    if !matches!(rustpal_core::SecretKey::from_env(), Ok(Some(_))) {
+        tracing::warn!("SECRET_KEY is not set or not valid, so webhooks are off");
+    }
     if setting("SMTP_URL").is_none() {
         tracing::warn!("SMTP_URL is not set, so email is written to the log instead of sent");
     }
@@ -276,7 +284,11 @@ async fn serve(db: sqlx::PgPool) -> anyhow::Result<()> {
     for task in modules.scheduled_tasks() {
         system.add_task(task);
     }
-    for handler in modules.job_handlers() {
+    for handler in modules
+        .job_handlers()
+        .into_iter()
+        .chain(modules.content_event_handlers(&db)?)
+    {
         system.register_job(handler)?;
     }
     // Needs the field types of every module, so it is not one of theirs.

@@ -22,6 +22,7 @@ rustpal-media = { path = "crates/media" }
 rustpal-system = { path = "crates/system" }
 rustpal-transfer = { path = "crates/transfer" }
 rustpal-views = { path = "crates/views" }
+rustpal-webhooks = { path = "crates/webhooks" }
 aes-gcm = "0.11"
 ammonia = "4"
 base64 = "0.23"

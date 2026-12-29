@@ -28,6 +28,7 @@ Set these in `.env`:
 | Variable | Meaning |
 |---|---|
 | `SITE_URL` | The address of the site, such as `https://example.com`. Links in email start with it. Set it in production: without it, links only work on the computer that runs the site. |
+| `WEBHOOKS_ALLOW_PRIVATE` | `1` lets webhooks use `http` and addresses inside your network. For development only. |
 | `SMTP_URL` | The mail server, such as `smtps://user:password@mail.example.com:465`, or `smtp://user:password@mail.example.com:587?tls=required`. A password is refused unless the connection is encrypted (or the host is `localhost`). Without it, email is written to the log instead of being sent. |
 | `MAIL_FROM` | The address that email comes from. |
 
@@ -153,6 +154,34 @@ curl http://127.0.0.1:3000/api/v1/content/article \
   -d '{"title": "Hello", "fields": {"body": "<p>Hi</p>"}}'
 ```
 
+Lists take `filter[field][op]=value` (`eq`, `gte`, `lte`, `contains`), `sort=-created,title`, `q=words` (the same
+search as the search page, best matches first), `page[offset]=`, `fields=title,body` and `include=tags,related.author`
+(two levels, at most 50 items, only what the caller may see; the rest stays an ID). Other routes: `/api/v1/route?path=/about`
+(content or a view at a path), `/menus/{id}`, `/site` and `/views/{id}`. Answers without a token carry an `ETag`
+(`If-None-Match` gives 304) and a `Cache-Tag`. `/views/{id}` takes the filters that the view exposes, by their keys
+in the query. An answer over 16 MB is a 413 that says so: ask for fewer items with `limit`, `include` or `fields`.
+`/api/v1/openapi.json` describes all of it, caching headers included.
+
+```sh
+curl 'http://127.0.0.1:3000/api/v1/content/article?filter[seats][gte]=10&sort=-created&include=tags'
+```
+
+## React to content changes
+
+Every save or delete of content writes an event (`content.created`, `updated`, `published`,
+`unpublished`, `deleted`) to the job queue in the same transaction, so a change that is rolled back
+sends nothing. A save always queues one small job; it ends at once when no subscriber wants the event. There are two ways to use them:
+
+- **Webhooks:** at `/admin/config/webhooks` (permission `administer webhooks`) add an address and choose
+  events and content types. Each request is signed as the [Standard Webhooks](https://www.standardwebhooks.com)
+  specification says (`webhook-id`, `webhook-timestamp`, `webhook-signature`) and holds no field values:
+  fetch the content through the API. Addresses must be `https` and on the public internet (any port is allowed); redirects are not
+  followed. A retry of an event keeps its `webhook-id`, so receivers can drop repeats. Failed requests are tried again, and the last 100 of each webhook are shown. Secrets are shown
+  once, and are stored encrypted with `SECRET_KEY`. Webhooks are not part of an export.
+  Changes to webhooks are not written to an audit log yet.
+- **In Rust:** return a `ContentSubscriber` from `Module::content_subscribers`. Each subscriber gets its own
+  job, so one that fails never holds up another. Events are not batched.
+
 ## Search
 
 Published content can be searched at `/search` (needs the permission to view content). The index holds the live version of
@@ -243,7 +272,7 @@ What each setting does:
 |---|---|
 | `SITE_URL` | The compose file builds it from `SITE_DOMAIN` (`https://example.com`). Links in email and redirects start with it, so it must be the address people really use. |
 | `BEHIND_PROXY` | Set it (the compose file does) only when every request comes through a proxy that sets `X-Forwarded-For`, as Caddy does. It makes login limits count the visitor's address, not the proxy's. If the program is reachable directly as well, anyone can fake their address: do not set it then. |
-| `SECRET_KEY` | A long random value (`openssl rand -hex 32`) that never changes. It is for what the site must be able to read back, such as the secrets of webhooks, which the headless API work adds; until then it is not used, but set it now and keep it with your backups. Losing it makes what it encrypted unreadable. |
+| `SECRET_KEY` | 32 random bytes in base64 (`openssl rand -base64 32`) that never change. It encrypts what the site must be able to read back, such as the signing secrets of webhooks. Without it, webhooks are off and the status page says so. Keep it with your backups: losing it makes what it encrypted unreadable, and webhooks then need new secrets. |
 | Secure cookies | On by default: the session cookie is marked `Secure`, so it only works over HTTPS. Never set `INSECURE_COOKIES` in production. |
 | `SMTP_URL`, `MAIL_FROM` | Your mail server; see "Email and accounts". Without them email is only written to the log, and nobody can reset a password. |
 | Storage | The `media` volume, or S3 with `STORAGE_URL`; see "File storage". |
@@ -416,6 +445,7 @@ is in `crates/web/src/module.rs`.
 | `transfer` | Export and import of a site's setup |
 | `views` | Lists of content, built from filters and sorting |
 | `layout` | Menus, blocks and site settings |
+| `webhooks` | Signed requests to other websites when content changes |
 | `system` | Background jobs, scheduled tasks, the log and the status report |
 | `extend` | The module API, and the modules of the crates above it |
 | `web` | HTTP routes, and the `rustpal` command |
