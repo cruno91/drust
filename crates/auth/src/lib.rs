@@ -16,8 +16,8 @@ pub use api_token::{ApiToken, TOKEN_DAYS};
 pub use error::{Error, Result};
 pub use login_limit::network;
 pub use permission::{
-    ADMINISTER_PERMISSIONS, ADMINISTER_USERS, Permission, PermissionId, PermissionRegistry,
-    permissions,
+    ADMINISTER_PERMISSIONS, ADMINISTER_USERS, CANCEL_OWN_ACCOUNT, Permission, PermissionId,
+    PermissionRegistry, VIEW_PROFILES, permissions,
 };
 pub use role::{Grants, Role, RoleId, Roles};
-pub use user::{EmailChange, NewUser, User, UserSummary};
+pub use user::{EmailChange, LogIn, NewUser, User, UserSummary};

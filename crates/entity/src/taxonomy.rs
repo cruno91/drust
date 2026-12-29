@@ -8,12 +8,12 @@ use sqlx::PgConnection;
 
 use crate::{
     Content, Error, Fields, Result, config, content::LANGCODE, content_type::id_error,
-    create_entity, update_entity,
+    create_entity, enqueue_reindex_nodes, referring_nodes, update_entity,
 };
 
 pub const ADMINISTER_TAXONOMY: PermissionId = PermissionId::new("administer taxonomy");
 
-const VOCABULARY_PREFIX: &str = "vocabulary.";
+pub(crate) const VOCABULARY_PREFIX: &str = "vocabulary.";
 const MANAGE_TERMS: &str = "manage terms in ";
 
 /// A set of terms, such as tags.
@@ -175,6 +175,9 @@ impl Content {
         let mut tx = self.db.begin().await?;
         let name = check_name(&mut tx, &term.vocabulary, name, Some(term.id)).await?;
         update_entity(&mut tx, term.id, &name, &Fields::new()).await?;
+        // The names of terms are searchable, in the content that has them.
+        let nodes = referring_nodes(&mut tx, term.id.0).await?;
+        enqueue_reindex_nodes(&mut tx, &nodes).await?;
         invalidate(&mut tx, &[term.cache_tag()]).await?;
         tx.commit().await?;
         Ok(())
@@ -183,12 +186,14 @@ impl Content {
     /// Deletes the term. Content that had it keeps everything else.
     pub async fn delete_term(&self, term: &Term) -> Result<()> {
         let mut tx = self.db.begin().await?;
+        let nodes = referring_nodes(&mut tx, term.id.0).await?;
         sqlx::query!(
             "DELETE FROM entity WHERE id = $1 AND entity_type = 'term'",
             term.id.0
         )
         .execute(&mut *tx)
         .await?;
+        enqueue_reindex_nodes(&mut tx, &nodes).await?;
         invalidate(&mut tx, &[term.cache_tag()]).await?;
         tx.commit().await?;
         Ok(())

@@ -29,6 +29,14 @@ pub enum Error {
     BadRedirect(String),
     #[error("Send the data as JSON.")]
     NotJson,
+    #[error("This job cannot be tried again. Repeat what caused it instead.")]
+    NotRetryable,
+    #[error("Text cannot contain the NUL character.")]
+    NulCharacter,
+    #[error("This is too large to send.")]
+    TooLarge,
+    #[error("The request could not be read.")]
+    Unreadable,
     #[error("database query failed")]
     Database(#[from] sqlx::Error),
     #[error("could not process JSON")]
@@ -53,6 +61,9 @@ impl Error {
                 StatusCode::NOT_FOUND
             }
             Self::NotJson => StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            Self::NulCharacter | Self::Unreadable => StatusCode::BAD_REQUEST,
+            Self::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+            Self::NotRetryable => StatusCode::UNPROCESSABLE_ENTITY,
             Self::Entity(Entity::Conflict) => StatusCode::CONFLICT,
             Self::Entity(Entity::Invalid(_)) => StatusCode::UNPROCESSABLE_ENTITY,
             Self::Auth(Auth::Password(_) | Auth::Task(_) | Auth::Database(_)) => {

@@ -11,7 +11,7 @@ use rustpal_core::{EntityId, FieldValue};
 use rustpal_entity::{
     Error as EntityError, Fields, LANGCODE, config, create_entity, update_entity,
 };
-use sqlx::{PgPool, types::Json};
+use sqlx::{PgConnection, PgPool, types::Json};
 use tokio::{sync::Semaphore, task::spawn_blocking};
 
 use crate::{
@@ -243,9 +243,21 @@ impl MediaLibrary {
         Ok(())
     }
 
-    /// Deletes the media and its files. It disappears from content that uses it.
-    pub async fn delete(&self, media: &Media) -> Result<()> {
+    /// Deletes the media and its files, unless content uses it. Returns whether
+    /// it was deleted. The check is part of the same transaction as the delete,
+    /// and waits for content that is being saved with the file.
+    pub async fn delete(&self, media: &Media) -> Result<bool> {
         let mut tx = self.db.begin().await?;
+        // Saving content that refers to the file holds a share of this row.
+        sqlx::query!(
+            "SELECT id FROM entity WHERE id = $1 AND entity_type = 'media' FOR UPDATE",
+            media.id.0
+        )
+        .fetch_optional(&mut *tx)
+        .await?;
+        if !used_by_in(&mut tx, media.id).await?.is_empty() {
+            return Ok(false);
+        }
         sqlx::query!(
             "DELETE FROM entity WHERE id = $1 AND entity_type = 'media'",
             media.id.0
@@ -269,7 +281,7 @@ impl MediaLibrary {
                 tracing::warn!(%error, %path, "could not delete a file");
             }
         }
-        Ok(())
+        Ok(true)
     }
 
     /// Deletes every file below the folder.
@@ -495,23 +507,7 @@ impl MediaLibrary {
     /// Content that uses the media now, or will once a waiting draft is
     /// published. Earlier versions do not count.
     pub async fn used_by(&self, media: &Media) -> Result<Vec<i64>> {
-        let ids = sqlx::query_scalar!(
-            r#"SELECT entity_id AS "id!" FROM entity_ref WHERE target_id = $1
-            UNION
-            SELECT entity.id FROM entity
-            JOIN revision_translation ON revision_id = latest_revision
-            CROSS JOIN jsonb_each(fields) AS field
-            CROSS JOIN jsonb_array_elements(field.value) AS item
-            WHERE latest_revision <> current_revision AND (
-                item = jsonb_build_object('type', 'ref', 'value', $1::bigint)
-                OR strpos(item ->> 'value', '<img data-media="' || $1::bigint || '"') > 0
-            )
-            ORDER BY 1"#,
-            media.id.0
-        )
-        .fetch_all(&self.db)
-        .await?;
-        Ok(ids)
+        used_by_in(&mut *self.db.acquire().await?, media.id).await
     }
 
     /// Opens a file by the name in its link.
@@ -617,4 +613,26 @@ async fn from_bytes(bytes: Vec<u8>) -> Result<object_store::GetResult> {
     let path = Path::from("file");
     store.put(&path, bytes.into()).await?;
     Ok(store.get(&path).await?)
+}
+
+/// The content that uses the file, by ID: in fields and text of current
+/// versions, and in drafts.
+async fn used_by_in(db: &mut PgConnection, media: EntityId) -> Result<Vec<i64>> {
+    let ids = sqlx::query_scalar!(
+        r#"SELECT entity_id AS "id!" FROM entity_ref WHERE target_id = $1
+        UNION
+        SELECT entity.id FROM entity
+        JOIN revision_translation ON revision_id = latest_revision
+        CROSS JOIN jsonb_each(fields) AS field
+        CROSS JOIN jsonb_array_elements(field.value) AS item
+        WHERE latest_revision <> current_revision AND (
+            item = jsonb_build_object('type', 'ref', 'value', $1::bigint)
+            OR strpos(item ->> 'value', '<img data-media="' || $1::bigint || '"') > 0
+        )
+        ORDER BY 1"#,
+        media.0
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(ids)
 }

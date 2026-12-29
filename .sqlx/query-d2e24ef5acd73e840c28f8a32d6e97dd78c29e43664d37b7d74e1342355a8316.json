@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE search_reindex_state SET running = false",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "d2e24ef5acd73e840c28f8a32d6e97dd78c29e43664d37b7d74e1342355a8316"
+}

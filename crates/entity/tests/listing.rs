@@ -186,7 +186,10 @@ async fn the_list_agrees_with_the_access_check_for_every_node(db: PgPool) {
                     .is_allowed();
                 // What a transition out of its state gives sight of is always listed.
                 let held = account.id().is_some()
-                    && wf.is_some_and(|wf| wf.states_viewable(&permissions).contains(&shown.state));
+                    && wf.is_some_and(|wf| {
+                        wf.states_viewable(&account, &permissions)
+                            .contains(&shown.state)
+                    });
                 if edit || (view && view_in) || (view_in && held) {
                     expected.insert(node.id.unwrap().0);
                 }
@@ -593,4 +596,38 @@ async fn deleting_a_type_waits_for_content_being_saved_and_then_counts_it(db: Pg
     saving.commit().await.unwrap();
     let message = refused(deleting.await.unwrap()).await;
     assert!(message.contains("1 piece of content"), "{message}");
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn saving_a_type_waits_for_a_vocabulary_that_is_being_deleted(db: PgPool) {
+    let site = site(&db).await;
+    site.content
+        .create_vocabulary(&Vocabulary {
+            id: "places".into(),
+            label: "Places".into(),
+        })
+        .await
+        .unwrap();
+    let mut deleting = db.begin().await.unwrap();
+    sqlx::query!("SELECT name FROM config WHERE name = 'vocabulary.places' FOR UPDATE")
+        .fetch_one(&mut *deleting)
+        .await
+        .unwrap();
+    let content = std::sync::Arc::clone(&site.content);
+    let saving = tokio::spawn(async move {
+        let mut places = field("term");
+        places.vocabulary = Some("places".into());
+        content.create_type(&referring("trip", places)).await
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(
+        !saving.is_finished(),
+        "the save should wait for the deletion"
+    );
+    sqlx::query!("DELETE FROM config WHERE name = 'vocabulary.places'")
+        .execute(&mut *deleting)
+        .await
+        .unwrap();
+    deleting.commit().await.unwrap();
+    assert!(matches!(saving.await.unwrap(), Err(Error::Invalid(_))));
 }

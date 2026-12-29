@@ -483,7 +483,7 @@ pub(crate) async fn apply_transition(
         app.content
             .save_live_as(live, &visitor.account, &visitor.permissions, &change.note)
             .await?;
-        return Ok(Redirect::to(&format!("/node/{id}")).into_response());
+        return after_change(app, visitor, id).await;
     }
     node.state = change.state;
     if can_edit {
@@ -494,7 +494,25 @@ pub(crate) async fn apply_transition(
     app.content
         .save_as(node, &visitor.account, &visitor.permissions, &change.note)
         .await?;
-    Ok(Redirect::to(&format!("/node/{id}")).into_response())
+    after_change(app, visitor, id).await
+}
+
+/// Goes back to the content after a change of state. A person who can no
+/// longer view it, such as after archiving without the right to see archived
+/// content, would only get an error page there, so they are sent to the list
+/// of content and told what happened.
+async fn after_change(app: &App, visitor: &Visitor, id: i64) -> Result<Response> {
+    let visible = app
+        .content
+        .load(EntityId(id))
+        .await?
+        .is_some_and(|node| can_view(visitor, &node));
+    let target = if visible {
+        format!("/node/{id}")
+    } else {
+        "/admin/content?notice=hidden".to_owned()
+    };
+    Ok(Redirect::to(&target).into_response())
 }
 
 pub(crate) async fn show(
@@ -865,7 +883,7 @@ pub(crate) async fn history(
     };
     let seen_states: Vec<String> = workflow.as_ref().map_or_else(Vec::new, |workflow| {
         workflow
-            .states_viewable(&visitor.permissions)
+            .states_viewable(&visitor.account, &visitor.permissions)
             .iter()
             .map(|state| state.as_str().to_owned())
             .collect()

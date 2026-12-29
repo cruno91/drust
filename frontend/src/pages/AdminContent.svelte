@@ -34,6 +34,7 @@
     page: number;
     pages: number;
     report: Report | null;
+    notice: string | null;
     errors?: { form?: string };
   }
   let {
@@ -47,6 +48,7 @@
     page,
     pages,
     report,
+    notice,
     errors
   }: Props = $props();
   const label = (id: State) => states.find((known) => known.id === id)?.label ?? stateName(id);
@@ -107,6 +109,8 @@
 </script>
 
 <Title text="Content" />
+
+{#if notice}<p class="moderation" role="status">{notice}</p>{/if}
 
 <div class="row">
   <h1>Content</h1>

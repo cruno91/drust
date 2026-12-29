@@ -4,10 +4,14 @@ use std::{
     net::SocketAddr,
     path::{Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
 
 use anyhow::{Context, bail};
-use object_store::{local::LocalFileSystem, memory::InMemory};
+use object_store::{
+    ObjectStore, ObjectStoreExt, aws::AmazonS3Builder, local::LocalFileSystem, memory::InMemory,
+    prefix::PrefixStore,
+};
 use rustpal_layout::Layout;
 use rustpal_mail::Mailer;
 use rustpal_media::MediaLibrary;
@@ -29,7 +33,7 @@ async fn main() -> anyhow::Result<()> {
         .with(log_layer.with_filter(tracing_subscriber::filter::LevelFilter::INFO))
         .init();
 
-    let url = env::var("DATABASE_URL").context("DATABASE_URL is not set")?;
+    let url = setting("DATABASE_URL").context("DATABASE_URL is not set")?;
     let db = rustpal_db::connect(&url).await?;
 
     let (stop, stopped) = tokio::sync::watch::channel(false);
@@ -96,6 +100,11 @@ async fn import(db: &sqlx::PgPool, folder: &Path, mode: Mode) -> anyhow::Result<
     // Importing does not touch uploads.
     let files = Arc::new(InMemory::new());
     let modules = rustpal_web::modules_with(db, files.clone(), added_modules())?;
+    // Without the built frontend, any theme is accepted.
+    let dist = PathBuf::from(env::var("FRONTEND_DIST").unwrap_or("frontend/dist".into()));
+    let themes = Assets::load(&dist)
+        .map(|assets| assets.theme_ids())
+        .unwrap_or_default();
     let content = Arc::new(modules.content(db.clone())?);
     let views = Views::new(db.clone(), content.clone());
     let media = MediaLibrary::new(db.clone(), files);
@@ -105,7 +114,8 @@ async fn import(db: &sqlx::PgPool, folder: &Path, mode: Mode) -> anyhow::Result<
         views,
         media,
         modules.block_types()?,
-    );
+    )
+    .with_themes(themes);
 
     let (report, _) =
         rustpal_transfer::import(db, &content, &layout, &modules, &items, None).await?;
@@ -139,28 +149,97 @@ async fn import(db: &sqlx::PgPool, folder: &Path, mode: Mode) -> anyhow::Result<
     Ok(())
 }
 
+/// A setting from the environment. An empty one counts as not set, as a
+/// compose file leaves it when `.env` has no line for it.
+fn setting(name: &str) -> Option<String> {
+    present(env::var(name).ok())
+}
+
+fn present(value: Option<String>) -> Option<String> {
+    value.filter(|value| !value.trim().is_empty())
+}
+
+/// Where uploads are kept: `STORAGE_URL=s3://bucket/prefix` for S3 or anything
+/// that speaks it, otherwise the `MEDIA_DIR` folder.
+fn file_storage() -> anyhow::Result<Arc<dyn ObjectStore>> {
+    match setting("STORAGE_URL") {
+        Some(url) => storage_at(&url),
+        None => {
+            let media = PathBuf::from(setting("MEDIA_DIR").unwrap_or("media".into()));
+            std::fs::create_dir_all(&media).context("could not create the media folder")?;
+            Ok(Arc::new(
+                LocalFileSystem::new_with_prefix(&media)?.with_automatic_cleanup(true),
+            ))
+        }
+    }
+}
+
+/// The part after `s3://` is the bucket, then an optional folder in it. The
+/// credentials, region and endpoint come from the usual `AWS_*` variables.
+fn storage_at(url: &str) -> anyhow::Result<Arc<dyn ObjectStore>> {
+    storage_with(url, AmazonS3Builder::from_env())
+}
+
+fn storage_with(url: &str, builder: AmazonS3Builder) -> anyhow::Result<Arc<dyn ObjectStore>> {
+    let Some(rest) = url.strip_prefix("s3://") else {
+        bail!("STORAGE_URL must look like s3://bucket/folder");
+    };
+    let (bucket, prefix) = rest.split_once('/').unwrap_or((rest, ""));
+    if bucket.is_empty() {
+        bail!("STORAGE_URL has no bucket name: use s3://bucket/folder");
+    }
+    let store = builder
+        .with_bucket_name(bucket)
+        .build()
+        .context("could not set up the file storage from STORAGE_URL")?;
+    tracing::info!("uploads are kept in the bucket {bucket}");
+    Ok(if prefix.trim_matches('/').is_empty() {
+        Arc::new(store)
+    } else {
+        Arc::new(PrefixStore::new(store, prefix.trim_matches('/')))
+    })
+}
+
+/// Writes and removes a small file, so that a wrong bucket, endpoint or key
+/// stops the start with the reason, not the first upload with a server error.
+async fn check_storage(files: &Arc<dyn ObjectStore>, remote: bool) -> anyhow::Result<()> {
+    if !remote {
+        return Ok(());
+    }
+    let location = object_store::path::Path::from(".start-check");
+    let tried = async {
+        files.put(&location, "ok".into()).await?;
+        files.delete(&location).await
+    };
+    match tokio::time::timeout(Duration::from_secs(30), tried).await {
+        Ok(Ok(())) => Ok(()),
+        // The error names the bucket, the endpoint and the answer, never the keys.
+        Ok(Err(error)) => bail!("Could not reach the bucket in STORAGE_URL: {error}"),
+        Err(_) => bail!("Could not reach the bucket in STORAGE_URL: no answer in 30 seconds"),
+    }
+}
+
 async fn serve(db: sqlx::PgPool) -> anyhow::Result<()> {
-    let dist = PathBuf::from(env::var("FRONTEND_DIST").unwrap_or("frontend/dist".into()));
-    let address = env::var("ADDRESS").unwrap_or("127.0.0.1:3000".into());
-    let secure_cookies = env::var("INSECURE_COOKIES").is_err();
+    let dist = PathBuf::from(setting("FRONTEND_DIST").unwrap_or("frontend/dist".into()));
+    let address = setting("ADDRESS").unwrap_or("127.0.0.1:3000".into());
+    let secure_cookies = setting("INSECURE_COOKIES").is_none();
     let assets = Assets::load(&dist)?;
-    let media = PathBuf::from(env::var("MEDIA_DIR").unwrap_or("media".into()));
-    std::fs::create_dir_all(&media).context("could not create the media folder")?;
-    let files = Arc::new(LocalFileSystem::new_with_prefix(&media)?.with_automatic_cleanup(true));
+    let files = file_storage()?;
+    check_storage(&files, setting("STORAGE_URL").is_some()).await?;
     let modules = rustpal_web::modules_with(&db, files.clone(), added_modules())?;
     let mut app = App::with_modules(db.clone(), files, assets, secure_cookies, modules)?;
-    if let Ok(url) = env::var("SSR_URL") {
+    if let Some(url) = setting("SSR_URL") {
         app = app.with_renderer(Renderer::new(&url)?);
     }
-    let site_url = env::var("SITE_URL").unwrap_or_else(|_| {
+    let site_url = setting("SITE_URL").unwrap_or_else(|| {
         tracing::warn!("SITE_URL is not set, so links in email will only work on this computer");
         format!("http://{address}")
     });
-    if env::var("SMTP_URL").is_err() {
+    if setting("SMTP_URL").is_none() {
         tracing::warn!("SMTP_URL is not set, so email is written to the log instead of sent");
     }
     app = app.with_mail(Mailer::from_env()?, &site_url);
-    if env::var("BEHIND_PROXY").is_ok() {
+    if setting("BEHIND_PROXY").is_some() {
         app = app.behind_proxy();
     }
     app.warn_about_hidden_paths().await?;
@@ -182,6 +261,11 @@ async fn serve(db: sqlx::PgPool) -> anyhow::Result<()> {
     for handler in modules.job_handlers() {
         system.register_job(handler)?;
     }
+    // Needs the field types of every module, so it is not one of theirs.
+    let content = Arc::new(modules.content(db.clone())?);
+    for handler in rustpal_web::reindex_jobs(content, db.clone()) {
+        system.register_job(handler)?;
+    }
     let work = tokio::spawn(system.run(work_stopped));
     let result = axum::serve(listener, router)
         .with_graceful_shutdown(async { drop(tokio::signal::ctrl_c().await) })
@@ -189,4 +273,86 @@ async fn serve(db: sqlx::PgPool) -> anyhow::Result<()> {
     stop_work.send_replace(true);
     drop(work.await);
     Ok(result?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use object_store::{ObjectStoreExt, PutPayload, path::Path as Location};
+
+    #[test]
+    fn storage_urls_must_name_a_bucket_on_s3() {
+        let builder = AmazonS3Builder::new;
+        assert!(storage_with("https://example.com/x", builder()).is_err());
+        assert!(storage_with("s3:///folder", builder()).is_err());
+        assert!(storage_with("s3://bucket", builder().with_region("eu-west-1")).is_ok());
+    }
+
+    #[test]
+    fn empty_settings_count_as_not_set() {
+        assert_eq!(present(Some(String::new())), None);
+        assert_eq!(present(Some("  ".into())), None);
+        assert_eq!(present(None), None);
+        assert_eq!(present(Some("s3://b".into())).as_deref(), Some("s3://b"));
+    }
+
+    #[tokio::test]
+    async fn a_bucket_that_cannot_be_reached_stops_the_start_with_the_reason() {
+        let files = storage_with(
+            "s3://nowhere",
+            AmazonS3Builder::new()
+                .with_endpoint("http://127.0.0.1:1")
+                .with_allow_http(true)
+                .with_region("us-east-1")
+                .with_access_key_id("a")
+                .with_secret_access_key("b")
+                .with_retry(object_store::RetryConfig {
+                    max_retries: 0,
+                    ..Default::default()
+                }),
+        )
+        .unwrap();
+        let error = check_storage(&files, true).await.unwrap_err().to_string();
+        assert!(
+            error.starts_with("Could not reach the bucket in STORAGE_URL:"),
+            "{error}"
+        );
+        assert!(!error.contains("secret"));
+        // The folder needs no check.
+        assert!(check_storage(&files, false).await.is_ok());
+    }
+
+    /// Needs a MinIO server: run `scripts/test-s3.sh`, which starts one.
+    #[tokio::test]
+    #[ignore = "needs MinIO; run scripts/test-s3.sh"]
+    async fn uploads_can_be_kept_in_an_s3_bucket_under_a_folder() {
+        let endpoint = env::var("TEST_S3_ENDPOINT").unwrap_or("http://127.0.0.1:59000".into());
+        let builder = || {
+            AmazonS3Builder::new()
+                .with_endpoint(&endpoint)
+                .with_allow_http(true)
+                .with_region("us-east-1")
+                .with_access_key_id("minioadmin")
+                .with_secret_access_key("minioadmin")
+        };
+        let files = storage_with("s3://rustpal-test/site-a", builder()).unwrap();
+        let location = Location::from("photo.png");
+        files
+            .put(&location, PutPayload::from_static(b"bytes"))
+            .await
+            .unwrap();
+        assert_eq!(
+            files.get(&location).await.unwrap().bytes().await.unwrap(),
+            "bytes"
+        );
+        // The folder is part of the key, so the same bucket can hold other sites.
+        let bucket = storage_with("s3://rustpal-test", builder()).unwrap();
+        let stored = bucket
+            .head(&Location::from("site-a/photo.png"))
+            .await
+            .unwrap();
+        assert_eq!(stored.size, 5);
+        files.delete(&location).await.unwrap();
+        assert!(files.head(&location).await.is_err());
+    }
 }

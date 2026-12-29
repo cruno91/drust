@@ -101,15 +101,14 @@ pub fn visible_filter(
     }
     // Transitions give sight to people who are logged in only, as in
     // `Node::access_in`.
-    let team = owner.is_some();
-    for kind in types.iter().filter(|_| team) {
+    for kind in types {
         let workflow = kind
             .workflow
             .as_ref()
             .and_then(|id| workflows.iter().find(|workflow| workflow.id == *id));
         let Some(workflow) = workflow else { continue };
         let states: Vec<String> = workflow
-            .states_viewable(permissions)
+            .states_viewable(account, permissions)
             .iter()
             .map(|state| state.as_str().to_owned())
             .collect();

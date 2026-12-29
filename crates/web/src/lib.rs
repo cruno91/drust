@@ -14,6 +14,7 @@ mod module_routes;
 mod node;
 mod renderer;
 mod reports;
+mod search;
 mod session;
 mod setup;
 mod taxonomy;
@@ -26,7 +27,7 @@ use std::{path::Path, sync::Arc};
 use axum::{
     Router,
     extract::DefaultBodyLimit,
-    middleware::from_fn_with_state,
+    middleware::{from_fn, from_fn_with_state},
     routing::{get, post},
 };
 use module_routes::Routes;
@@ -46,6 +47,7 @@ pub use assets::Assets;
 pub use error::{Error, Result};
 pub use module::{modules, modules_with};
 pub use renderer::Renderer;
+pub use search::reindex_jobs;
 pub use setup::setup;
 
 const CACHED_PAGES: u64 = 10_000;
@@ -102,7 +104,8 @@ impl App {
                 views.clone(),
                 media.clone(),
                 modules.block_types()?,
-            ),
+            )
+            .with_themes(assets.theme_ids()),
             modules,
             media,
             files,
@@ -233,6 +236,7 @@ impl App {
             .route("/user/account/password", post(account::change_password))
             .route("/user/account/profile", post(account::change_profile))
             .route("/user/account/email", post(account::change_email))
+            .route("/user/account/close", post(account::close))
             .route("/user/account/tokens", post(account::create_token))
             .route(
                 "/user/account/tokens/{id}/delete",
@@ -324,12 +328,17 @@ impl App {
                 "/admin/people/settings",
                 get(admin::account_settings).post(admin::save_account_settings),
             )
-            .route("/admin/people/{id}", post(admin::update_user))
+            .route(
+                "/admin/people/{id}",
+                get(admin::person).post(admin::update_user),
+            )
+            .route("/admin/people/{id}/delete", post(admin::delete_user))
             .route("/admin/reports/status", get(reports::status))
             .route("/admin/reports/jobs/{id}/retry", post(reports::retry_job))
             .route("/admin/reports/jobs/{id}/delete", post(reports::delete_job))
             .with_module_routes(routes)?
             .fallback(node::show_alias)
+            .layer(from_fn(middleware::reject_nul))
             .layer(from_fn_with_state(self.clone(), middleware::identify))
             .layer(from_fn_with_state(self.clone(), middleware::cache_pages))
             .layer(from_fn_with_state(self.clone(), middleware::guard))

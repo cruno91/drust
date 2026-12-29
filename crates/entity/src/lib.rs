@@ -11,6 +11,7 @@ mod listing;
 mod node;
 mod references;
 mod removal;
+mod search;
 mod state;
 mod store;
 mod taxonomy;
@@ -19,7 +20,10 @@ mod workflow;
 pub use access::{
     ACCESS_CONTENT, ADMINISTER_CONTENT_TYPES, Operation, can_write_content, permissions,
 };
-pub use accounts::{AccountSettings, PROFILE_FIELD_TYPES, Registration};
+pub use accounts::{
+    AccountSettings, PROFILE_FIELD_TYPES, Registration, added_fields, answers_to, delete_answers,
+    removed_fields,
+};
 pub use config::IMAGE_STYLE_PREFIX;
 pub use content::{Content, LANGCODE, NodePresave, Revision};
 pub use content_type::{
@@ -32,6 +36,11 @@ pub use listing::{
 };
 pub use node::{Fields, NODE_LIST_TAG, Node, WaitingDraft};
 pub use references::{References, index_references, referenced_ids};
+pub use search::{
+    REINDEX_JOB, REINDEX_NODES_JOB, SEARCH_PAGE_SIZE, SearchHit, SearchLanguage, SearchPage,
+    SearchQuery, enqueue_reindex, enqueue_reindex_batch, enqueue_reindex_if_idle,
+    enqueue_reindex_nodes, finish_reindex, is_empty_search, referring_nodes, search_counts,
+};
 pub use state::State;
 pub use store::{create_entity, update_entity};
 pub use taxonomy::{ADMINISTER_TAXONOMY, Term, Vocabulary, can_manage_terms, insert_term};

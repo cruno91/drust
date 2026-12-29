@@ -8,6 +8,8 @@ use rustpal_core::{
 use rustpal_entity::{ACCESS_CONTENT, ContentType, FieldDefinition, Term, id_error, path_error};
 use serde::{Deserialize, Serialize};
 
+use crate::exposed::{ExposedFilter, ExposedKind};
+
 /// What views can use.
 pub struct Known<'a> {
     pub field_types: &'a PluginRegistry<dyn FieldType>,
@@ -39,6 +41,9 @@ pub struct View {
     /// next. Sort by the same thing to get one heading for each value.
     #[serde(default)]
     pub group_by: Option<Column>,
+    /// Filters that visitors choose, with the values in the address.
+    #[serde(default)]
+    pub exposed: Vec<ExposedFilter>,
 }
 
 /// How the results are shown.
@@ -95,6 +100,11 @@ pub enum Filter {
     TitleContains {
         text: String,
     },
+    /// Has the words, as searched for on the site. The search language of the
+    /// site decides what counts as the same word.
+    Keywords {
+        text: String,
+    },
     Contains {
         field: String,
         text: String,
@@ -141,6 +151,8 @@ pub enum SortBy {
     Created,
     Title,
     Field(String),
+    /// Best match for the keywords first. Needs a keywords filter.
+    Relevance,
 }
 
 impl View {
@@ -160,6 +172,7 @@ impl View {
             page_size: 20,
             display: Display::Teasers,
             group_by: None,
+            exposed: vec![],
         }
     }
 
@@ -253,7 +266,7 @@ impl View {
                 Filter::Tagged { term } => {
                     (!known.terms.contains(term)).then_some("Choose a term.")
                 }
-                Filter::TitleContains { text } => blank_error(text),
+                Filter::TitleContains { text } | Filter::Keywords { text } => blank_error(text),
                 Filter::Contains { field, text } => {
                     field_error(fields, field, &["text", "long_text"]).or(blank_error(text))
                 }
@@ -274,6 +287,22 @@ impl View {
             if let Some(error) = error {
                 errors.insert(format!("filters.{index}"), error.into());
             }
+        }
+        // The words can also be the ones that visitors type.
+        let words = self
+            .filters
+            .iter()
+            .any(|filter| matches!(filter, Filter::Keywords { .. }))
+            || self
+                .exposed
+                .iter()
+                .any(|exposed| matches!(exposed.kind, ExposedKind::Keywords));
+        if self.sort.by == SortBy::Relevance && !words {
+            errors.insert(
+                "sort".into(),
+                "Add a filter on words, or one that visitors fill in, or choose another order."
+                    .into(),
+            );
         }
         if let SortBy::Field(field) = &self.sort.by
             && let Some(error) = field_error(
@@ -319,6 +348,7 @@ impl View {
         permissions: &PermissionRegistry,
     ) -> BTreeMap<String, String> {
         let mut errors = self.query_errors(known);
+        errors.extend(self.exposed_errors(known));
         if let Some(error) = id_error(&self.id) {
             errors.insert("id".into(), error.into());
         }

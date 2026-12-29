@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(DISTINCT users.id) AS \"count!\" FROM users\n                JOIN user_roles ON user_roles.user_id = users.id\n                WHERE users.active AND users.id <> $1 AND role_id = ANY($2)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "d85ed3e1de6310c9ab02f9afda17993a73c0e7446accf57a2d3fd13f234f6e80"
+}

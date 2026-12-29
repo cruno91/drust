@@ -119,3 +119,87 @@ async fn pruning_keeps_the_newest_hundred_thousand_rows(db: PgPool) {
         .unwrap();
     assert_eq!(count, Some(100_000));
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn database_warnings_are_stored_but_only_a_few_at_a_time(db: PgPool) {
+    let (layer, writer) = log_layer();
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let subscriber = tracing_subscriber::registry().with(layer);
+    tracing::subscriber::with_default(subscriber, || {
+        for n in 0..50 {
+            tracing::warn!(target: "sqlx::pool", "pool timed out {n}");
+        }
+        // Statements that are only logged, not warned about, stay out.
+        tracing::debug!(target: "sqlx::query", "SELECT 1");
+    });
+    let writer = tokio::spawn(writer.run(db.clone(), stopped));
+    stop.send_replace(true);
+    writer.await.unwrap();
+
+    let all = messages(&db, LogFilter::default()).await;
+    assert_eq!(
+        all.iter()
+            .filter(|m| m.starts_with("pool timed out"))
+            .count(),
+        20
+    );
+    assert!(all.contains(&"30 more database warnings were left out of the log".to_owned()));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_full_queue_drops_entries_without_waiting_and_logs_the_count_later(db: PgPool) {
+    let (layer, writer) = log_layer();
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let subscriber = tracing_subscriber::registry().with(layer);
+    // Nothing reads the queue yet, and the closure cannot wait: if a full
+    // queue made a sender wait, this would never return.
+    let started = std::time::Instant::now();
+    tracing::subscriber::with_default(subscriber, || {
+        for n in 0..10_050 {
+            tracing::warn!("entry {n}");
+        }
+    });
+    assert!(started.elapsed() < Duration::from_secs(10));
+
+    let writer = tokio::spawn(writer.run(db.clone(), stopped));
+    stop.send_replace(true);
+    writer.await.unwrap();
+
+    let search = LogFilter {
+        search: Some("log entries were lost".into()),
+        ..LogFilter::default()
+    };
+    assert_eq!(
+        messages(&db, search).await,
+        ["50 log entries were lost because the log was too busy"]
+    );
+    let kept: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM log_entries WHERE message LIKE 'entry %'")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(kept, 10_000);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn what_the_driver_says_about_writing_the_log_is_not_written_to_the_log(db: PgPool) {
+    use sqlx::{ConnectOptions, postgres::PgPoolOptions};
+    use tracing::instrument::WithSubscriber;
+
+    // Every statement is "slow", so the driver warns about the writer's own insert.
+    let options = (*db.connect_options())
+        .clone()
+        .log_slow_statements(log::LevelFilter::Warn, Duration::ZERO);
+    let noisy = PgPoolOptions::new().connect_with(options).await.unwrap();
+
+    let (layer, writer) = log_layer();
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let dispatch = tracing::Dispatch::new(tracing_subscriber::registry().with(layer));
+    let writer = tokio::spawn(writer.run(noisy, stopped).with_subscriber(dispatch.clone()));
+    tracing::dispatcher::with_default(&dispatch, || tracing::warn!("live"));
+    tokio::time::sleep(Duration::from_millis(3500)).await;
+    stop.send_replace(true);
+    writer.await.unwrap();
+
+    assert_eq!(messages(&db, LogFilter::default()).await, ["live"]);
+}

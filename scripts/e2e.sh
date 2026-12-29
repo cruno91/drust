@@ -36,7 +36,9 @@ sleep 2
 
 # These win over .env, so the site's own database is never touched.
 export DATABASE_URL=postgres://rustpal:rustpal@127.0.0.1:55448/rustpal
-export ADDRESS=127.0.0.1:3100
+# On Linux the browser's container reaches the site from outside, so CI sets
+# E2E_BIND=0.0.0.0. Docker Desktop reaches the loopback address.
+export ADDRESS=${E2E_BIND:-127.0.0.1}:3100
 export SITE_URL=http://host.docker.internal:3100
 export INSECURE_COOKIES=1
 export MEDIA_DIR="$work/media"
@@ -56,7 +58,8 @@ done
 
 version=$(sed -n 's/.*"@playwright\/test": "\([0-9.]*\)".*/\1/p' e2e/package.json)
 rm -rf e2e/screenshots e2e/test-results
-if ! docker run --rm --ipc=host -e ADMIN_PASSWORD="$password" -v "$PWD/e2e:/e2e" -w /e2e \
+if ! docker run --rm --ipc=host --add-host=host.docker.internal:host-gateway \
+  -e ADMIN_PASSWORD="$password" -v "$PWD/e2e:/e2e" -w /e2e \
   "mcr.microsoft.com/playwright:v$version-noble" sh -c "npm ci --no-audit --no-fund >/dev/null && npx playwright test"; then
   echo "--- server log" >&2
   tail -50 "$work/server.log" >&2

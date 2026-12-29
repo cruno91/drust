@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use axum::{
     Json,
     extract::{Path, Query, State, rejection::QueryRejection},
-    http::header,
+    http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
 use rustpal_core::{EntityId, FieldValue};
@@ -34,8 +34,14 @@ pub(crate) struct Page {
 }
 
 impl Page {
-    pub fn limit(&self) -> usize {
-        self.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT) as usize
+    pub fn limit(&self) -> Result<usize> {
+        match self.limit.unwrap_or(DEFAULT_LIMIT) {
+            limit @ 1..=MAX_LIMIT => Ok(limit as usize),
+            _ => Err(Problem::new(
+                StatusCode::BAD_REQUEST,
+                format!("The limit must be a whole number from 1 to {MAX_LIMIT}."),
+            )),
+        }
     }
 
     pub fn cursor(&self) -> Option<i64> {
@@ -74,7 +80,7 @@ pub(crate) async fn list(
     caller.require(&ACCESS_CONTENT)?;
     let content_type = api.content.content_type(&content_type).await?;
     let (Query(page), Query(filter)) = (page?, filter?);
-    let limit = page.limit();
+    let limit = page.limit()?;
     let mut ids = sqlx::query_scalar!(
         "SELECT entity.id FROM entity
         JOIN revision_translation ON revision_id = current_revision AND langcode = $1

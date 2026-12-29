@@ -87,10 +87,11 @@ impl Node {
         permissions: &AccountPermissions,
         workflow: Option<&Workflow>,
     ) -> Access {
-        let held = account.id().is_some()
-            && workflow.is_some_and(|workflow| {
-                workflow.states_viewable(permissions).contains(&self.state)
-            });
+        let held = workflow.is_some_and(|workflow| {
+            workflow
+                .states_viewable(account, permissions)
+                .contains(&self.state)
+        });
         if held {
             Access::allowed()
         } else {
@@ -136,8 +137,16 @@ impl Workflow {
 
 impl Workflow {
     /// The states that the account holds a transition out of. Whoever bypasses
-    /// node access holds them all.
-    pub fn states_viewable(&self, permissions: &AccountPermissions) -> Vec<State> {
+    /// node access holds them all. Anonymous visitors hold none, whatever is
+    /// granted to their role: transitions are for people who are logged in.
+    pub fn states_viewable(
+        &self,
+        account: &Account,
+        permissions: &AccountPermissions,
+    ) -> Vec<State> {
+        if account.id().is_none() {
+            return Vec::new();
+        }
         let bypass = permissions.check(&BYPASS).is_allowed();
         let mut states: Vec<State> = Vec::new();
         for transition in &self.transitions {

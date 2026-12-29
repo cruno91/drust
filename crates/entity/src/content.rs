@@ -11,6 +11,7 @@ use crate::{
     field_types::{self, CONTENT},
     node::Fields,
     references::{References, index_references},
+    search::{SearchLanguage, enqueue_reindex, index_node},
     workflow::set_published,
 };
 
@@ -106,6 +107,10 @@ impl Content {
         if original.workflow != changed.workflow {
             tags.extend(self.change_workflow(&mut tx, changed).await?);
         }
+        // Fields and states decide what is searchable. A new label does not.
+        if original.fields != changed.fields || original.workflow != changed.workflow {
+            enqueue_reindex(&mut tx).await?;
+        }
         config::update(
             &mut tx,
             &format!("{TYPE_PREFIX}{}", original.id),
@@ -176,6 +181,9 @@ impl Content {
     async fn validate_type(&self, tx: &mut PgConnection, content_type: &ContentType) -> Result<()> {
         let image_styles = config::names_locked(tx, config::IMAGE_STYLE_PREFIX).await?;
         let workflows = config::names_locked(tx, WORKFLOW_PREFIX).await?;
+        // Locked, so that a vocabulary that a field uses is not deleted
+        // before the type is saved; the list is read after the lock.
+        config::names_locked(tx, crate::taxonomy::VOCABULARY_PREFIX).await?;
         let types = self.types().await?;
         content_type.check(&TypeContext {
             field_types: &self.field_types,
@@ -858,6 +866,8 @@ impl Content {
         } else {
             set_alias(&mut tx, node.alias.as_deref(), id).await?;
             index_references(&mut tx, &content_type, Some(id)).await?;
+            let language = SearchLanguage::current(&mut tx).await?;
+            index_node(&mut tx, &self.field_types, &content_type, id, language).await?;
         }
 
         node.id = Some(EntityId(id));

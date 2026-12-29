@@ -9,7 +9,7 @@ use rustpal_auth::Roles;
 use rustpal_core::EntityId;
 use rustpal_entity::{Error as EntityError, Operation};
 use rustpal_layout::{
-    ADMINISTER_BLOCKS, ADMINISTER_MENUS, ADMINISTER_SITE, Block, LinkTarget, Menu, Site,
+    ADMINISTER_BLOCKS, ADMINISTER_MENUS, ADMINISTER_SITE, Block, Layout, LinkTarget, Menu, Site,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -114,7 +114,7 @@ pub(crate) async fn save_menu(
             return Ok(Redirect::to(&format!("/admin/menus/{}", changed.id)).into_response());
         }
         Err(EntityError::Invalid(errors)) => errors,
-        Err(EntityError::Conflict) => conflict("menu"),
+        Err(EntityError::Conflict) => conflict("this menu"),
         Err(error) => return Err(error.into()),
     };
     match original {
@@ -133,7 +133,7 @@ pub(crate) async fn save_menu(
 }
 
 fn conflict(what: &str) -> BTreeMap<String, String> {
-    let message = format!("Someone else has changed this {what} since you opened it.");
+    let message = format!("Someone else has changed {what} since you opened it.");
     BTreeMap::from([("form".to_owned(), message)])
 }
 
@@ -179,12 +179,26 @@ pub(crate) async fn blocks(
     Ok(visitor.page("AdminBlocks", block_props(&app).await?))
 }
 
+/// Content types and roles in the visibility of blocks that the site does not
+/// have, by form field.
+async fn unknown_visibility(app: &App, blocks: &[Block]) -> Result<BTreeMap<String, String>> {
+    let types = app.content.types().await?;
+    let roles = Roles::load(&mut *app.db.acquire().await?).await?;
+    let types: Vec<&str> = types.iter().map(|kind| kind.id.as_str()).collect();
+    let roles: Vec<&str> = roles.iter().map(|role| role.id().as_str()).collect();
+    Ok(Layout::unknown_visibility(blocks, &types, &roles))
+}
+
 pub(crate) async fn save_blocks(
     State(app): State<App>,
     Extension(visitor): Extension<Visitor>,
     Json(Change { original, changed }): Json<Change<Vec<Block>>>,
 ) -> Result<Response> {
     visitor.require(&ADMINISTER_BLOCKS)?;
+    let unknown = unknown_visibility(&app, &changed).await?;
+    if !unknown.is_empty() {
+        return Ok(visitor.invalid("AdminBlocks", block_props(&app).await?, &unknown));
+    }
     let errors = match app
         .layout
         .save_blocks(&original.unwrap_or_default(), changed)
@@ -192,7 +206,7 @@ pub(crate) async fn save_blocks(
     {
         Ok(()) => return Ok(Redirect::to("/admin/blocks").into_response()),
         Err(EntityError::Invalid(errors)) => errors,
-        Err(EntityError::Conflict) => conflict("layout"),
+        Err(EntityError::Conflict) => conflict("the layout"),
         Err(error) => return Err(error.into()),
     };
     Ok(visitor.invalid("AdminBlocks", block_props(&app).await?, &errors))
@@ -228,7 +242,7 @@ pub(crate) async fn save_site(
     let errors = match app.layout.save_site(&original, &changed).await {
         Ok(()) => return Ok(Redirect::to("/admin/site").into_response()),
         Err(EntityError::Invalid(errors)) => errors,
-        Err(EntityError::Conflict) => conflict("page"),
+        Err(EntityError::Conflict) => conflict("the site settings"),
         Err(error) => return Err(error.into()),
     };
     Ok(visitor.invalid("AdminSite", site_props(&app).await?, &errors))

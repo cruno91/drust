@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT found.id AS \"id!\", ts_headline($2::text::regconfig, si.body,\n                websearch_to_tsquery($2::text::regconfig, $3),\n                'StartSel=' || chr(2) || ', StopSel=' || chr(3) || ', MaxFragments=2, MaxWords=30, MinWords=10')\n                AS \"snippet!\"\n            FROM (\n                SELECT entity.id, ts_rank_cd(si.document, websearch_to_tsquery($2::text::regconfig, $3), 32) AS rank\n                FROM search_index AS si\n                JOIN entity ON entity.id = si.entity_id AND entity.current_revision = si.revision_id\n                JOIN revision_translation AS live\n                    ON live.revision_id = si.revision_id AND live.langcode = si.langcode\n                WHERE entity.entity_type = 'node' AND live.published AND si.langcode = $1\n                    AND si.document @@ websearch_to_tsquery($2::text::regconfig, $3)\n                    AND (cardinality($4::text[]) = 0 OR si.bundle = ANY($4))\n                ORDER BY rank DESC, entity.id DESC LIMIT $5 OFFSET $6\n            ) AS found\n            JOIN search_index AS si ON si.entity_id = found.id AND si.langcode = $1\n            ORDER BY found.rank DESC, found.id DESC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "entity",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "snippet!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "TextArray",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "ce24bb958e52327889acc4fedb88b9d8744a58322fffa3e53b1b09cc1b3b8ad5"
+}

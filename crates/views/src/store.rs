@@ -5,7 +5,7 @@ use rustpal_cache::invalidate;
 use rustpal_entity::{Content, Error, Result, config};
 use sqlx::PgPool;
 
-use crate::{Known, View};
+use crate::{ExposedKind, Known, View};
 
 pub const ADMINISTER_VIEWS: PermissionId = PermissionId::new("administer views");
 
@@ -52,7 +52,11 @@ impl Views {
     }
 
     /// Loads what the view can use, and passes it to `check`.
-    async fn with_known<T>(&self, view: &View, check: impl FnOnce(&Known<'_>) -> T) -> Result<T> {
+    pub(crate) async fn with_known<T>(
+        &self,
+        view: &View,
+        check: impl FnOnce(&Known<'_>) -> T,
+    ) -> Result<T> {
         let terms: Vec<_> = view.terms().map(|term| term.0).collect();
         let terms = self.content.terms_by_id(&terms).await?;
         Ok(check(&Known {
@@ -85,6 +89,14 @@ impl Views {
         let mut errors = self
             .with_known(view, |known| view.errors(known, permissions))
             .await?;
+        let vocabularies = self.content.vocabularies().await?;
+        for (index, exposed) in view.exposed.iter().enumerate() {
+            if let ExposedKind::Term { vocabulary } = &exposed.kind
+                && !vocabularies.iter().any(|known| known.id == *vocabulary)
+            {
+                errors.insert(format!("exposed.{index}"), "Choose a vocabulary.".into());
+            }
+        }
         if original.is_some_and(|original| original.id != view.id) {
             errors.insert("id".into(), "The ID cannot be changed.".into());
         }
@@ -94,6 +106,16 @@ impl Views {
 
         let name = format!("{PREFIX}{}", view.id);
         let mut tx = self.db.begin().await?;
+        // Locked, so that the content type is not deleted before the view is saved.
+        if let Some(content_type) = &view.content_type {
+            sqlx::query_scalar!(
+                "SELECT name FROM config WHERE name = $1 FOR SHARE",
+                format!("content_type.{content_type}")
+            )
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| Error::invalid("content_type", "Choose a content type."))?;
+        }
         match original {
             Some(original) => config::update(&mut tx, &name, original, view).await?,
             None => config::create(&mut tx, &name, view).await?,

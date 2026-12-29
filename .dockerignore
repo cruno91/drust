@@ -1,0 +1,9 @@
+target
+.git
+.env
+.idea
+media
+frontend/node_modules
+frontend/dist
+e2e
+deploy/.env
