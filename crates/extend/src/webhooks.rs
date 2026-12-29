@@ -187,7 +187,7 @@ async fn add(hooks: &Webhooks, request: Request) -> Outcome {
     let changed = form(&request);
     match hooks.create(&changed).await {
         // The only time that the secret is shown.
-        Ok((webhook, secret)) => Ok(Reply::page(
+        Ok((webhook, secret)) => Ok(Reply::sensitive(
             "AdminWebhookSecret",
             json!({ "webhook": webhook, "secret": secret }),
         )),
@@ -198,6 +198,18 @@ async fn add(hooks: &Webhooks, request: Request) -> Outcome {
         }
         Err(error) => Err(fail(error)),
     }
+}
+
+/// The page of one webhook again, with a message at the top of the form.
+async fn refused(hooks: &Webhooks, request: &Request, id: i64, error: Error) -> Outcome {
+    let webhook = hooks.get(id).await.map_err(fail)?;
+    let deliveries = hooks.deliveries(id, 20).await.map_err(fail)?;
+    let props = merge(
+        json!({ "webhook": webhook, "deliveries": deliveries }),
+        context(hooks, request).await?,
+    );
+    let errors = BTreeMap::from([("form".to_owned(), error.to_string())]);
+    Ok(Reply::invalid("AdminWebhook", props, errors))
 }
 
 async fn edit_form(hooks: &Webhooks, request: Request) -> Outcome {
@@ -225,6 +237,7 @@ async fn edit(hooks: &Webhooks, request: Request) -> Outcome {
             );
             Ok(Reply::invalid("AdminWebhook", props, errors))
         }
+        Err(Error::Off) => refused(hooks, &request, id, Error::Off).await,
         Err(error) => Err(fail(error)),
     }
 }
@@ -232,8 +245,12 @@ async fn edit(hooks: &Webhooks, request: Request) -> Outcome {
 async fn new_secret(hooks: &Webhooks, request: Request) -> Outcome {
     let id = id(&request)?;
     let webhook = hooks.get(id).await.map_err(fail)?;
-    let secret = hooks.new_secret(id).await.map_err(fail)?;
-    Ok(Reply::page(
+    let secret = match hooks.new_secret(id).await {
+        Ok(secret) => secret,
+        Err(Error::Off) => return refused(hooks, &request, id, Error::Off).await,
+        Err(error) => return Err(fail(error)),
+    };
+    Ok(Reply::sensitive(
         "AdminWebhookSecret",
         json!({ "webhook": webhook, "secret": secret }),
     ))
@@ -241,7 +258,11 @@ async fn new_secret(hooks: &Webhooks, request: Request) -> Outcome {
 
 async fn test(hooks: &Webhooks, request: Request) -> Outcome {
     let id = id(&request)?;
-    hooks.send_test(id).await.map_err(fail)?;
+    match hooks.send_test(id).await {
+        Ok(_) => {}
+        Err(Error::Off) => return refused(hooks, &request, id, Error::Off).await,
+        Err(error) => return Err(fail(error)),
+    }
     Ok(Reply::redirect(&format!("{LIST}/{id}?tested=1")))
 }
 

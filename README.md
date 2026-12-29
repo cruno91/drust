@@ -128,7 +128,9 @@ Lists take `filter[field][op]=value` (`eq`, `gte`, `lte`, `contains`), `sort=-cr
 search as the search page, best matches first), `page[offset]=`, `fields=title,body` and `include=tags,related.author`
 (two levels, at most 50 items, only what the caller may see; the rest stays an ID). Other routes: `/api/v1/route?path=/about`
 (content or a view at a path), `/menus/{id}`, `/site` and `/views/{id}`. Answers without a token carry an `ETag`
-(`If-None-Match` gives 304) and a `Cache-Tag`. `/api/v1/openapi.json` describes all of it.
+(`If-None-Match` gives 304) and a `Cache-Tag`. `/views/{id}` takes the filters that the view exposes, by their keys
+in the query. An answer over 16 MB is a 413 that says so: ask for fewer items with `limit`, `include` or `fields`.
+`/api/v1/openapi.json` describes all of it, caching headers included.
 
 ```sh
 curl 'http://127.0.0.1:3000/api/v1/content/article?filter[seats][gte]=10&sort=-created&include=tags'
@@ -138,14 +140,15 @@ curl 'http://127.0.0.1:3000/api/v1/content/article?filter[seats][gte]=10&sort=-c
 
 Every save or delete of content writes an event (`content.created`, `updated`, `published`,
 `unpublished`, `deleted`) to the job queue in the same transaction, so a change that is rolled back
-sends nothing. There are two ways to use them:
+sends nothing. A save always queues one small job; it ends at once when no subscriber wants the event. There are two ways to use them:
 
 - **Webhooks:** at `/admin/config/webhooks` (permission `administer webhooks`) add an address and choose
   events and content types. Each request is signed as the [Standard Webhooks](https://www.standardwebhooks.com)
   specification says (`webhook-id`, `webhook-timestamp`, `webhook-signature`) and holds no field values:
-  fetch the content through the API. Addresses must be `https` and on the public internet; redirects are not
-  followed. Failed requests are tried again, and the last 100 of each webhook are shown. Secrets are shown
+  fetch the content through the API. Addresses must be `https` and on the public internet (any port is allowed); redirects are not
+  followed. A retry of an event keeps its `webhook-id`, so receivers can drop repeats. Failed requests are tried again, and the last 100 of each webhook are shown. Secrets are shown
   once, and are stored encrypted with `SECRET_KEY`. Webhooks are not part of an export.
+  Changes to webhooks are not written to an audit log yet.
 - **In Rust:** return a `ContentSubscriber` from `Module::content_subscribers`. Each subscriber gets its own
   job, so one that fails never holds up another. Events are not batched.
 

@@ -940,7 +940,7 @@ impl Content {
 
 /// Queues the event in the transaction of the change. Modules read it from
 /// the job queue once the change is saved.
-async fn emit(tx: &mut PgConnection, event: &ContentEvent) -> Result<()> {
+pub(crate) async fn emit(tx: &mut PgConnection, event: &ContentEvent) -> Result<()> {
     rustpal_system::enqueue(tx, CONTENT_EVENT_JOB, event, None)
         .await
         .map_err(|error| match error {

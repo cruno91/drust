@@ -66,6 +66,11 @@ impl Webhooks {
         &self.key
     }
 
+    /// Whether `http` and private addresses are allowed.
+    pub fn allows_private(&self) -> bool {
+        self.allow_private
+    }
+
     /// Whether webhooks are turned on, which needs a good key.
     pub fn is_on(&self) -> bool {
         matches!(self.key, Key::Ready(_))

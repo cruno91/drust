@@ -1,9 +1,13 @@
 <script lang="ts">
   import Title from '../lib/Title.svelte';
-  import { Link } from '@inertiajs/svelte';
+  import { Link, router } from '@inertiajs/svelte';
+  import { onMount } from 'svelte';
   import type { Webhook } from '../lib/types';
 
   let { webhook, secret }: { webhook: Webhook; secret: string } = $props();
+
+  // The secret is shown once, so it must not be kept in the browser's history.
+  onMount(() => router.clearHistory());
 </script>
 
 <Title text="Secret of the webhook" />

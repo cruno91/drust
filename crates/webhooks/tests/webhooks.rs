@@ -315,3 +315,41 @@ async fn five_failures_in_a_row_make_the_status_page_warn(db: PgPool) {
     assert_eq!(check[0].severity, Severity::Warning);
     assert!(check[0].message.contains("Rebuild"));
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn handling_an_event_again_gives_the_same_message_id_and_other_events_another(db: PgPool) {
+    let hooks = hooks(&db);
+    hooks.create(&form("http://127.0.0.1:9/")).await.unwrap();
+    hooks.create(&form("http://127.0.0.1:9/two")).await.unwrap();
+    let published = event(ContentEventKind::Published, "page");
+    let first = queue(&db, &hooks, &published).await;
+    let again = queue(&db, &hooks, &published).await;
+    assert_eq!(first.len(), 2);
+    let ids = |jobs: &[serde_json::Value]| -> Vec<String> {
+        jobs.iter()
+            .map(|job| job["message"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(ids(&first), ids(&again));
+    // Another webhook or another event is another message.
+    assert_ne!(ids(&first)[0], ids(&first)[1]);
+    let mut other = published.clone();
+    other.revision = Some(4);
+    assert_ne!(ids(&queue(&db, &hooks, &other).await), ids(&first));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn the_status_page_warns_while_private_addresses_are_allowed(db: PgPool) {
+    let on = WebhookStatus(Webhooks::new(db.clone(), key(), true))
+        .check()
+        .await;
+    assert!(on.iter().any(|check| check.severity == Severity::Warning
+        && check.message.contains("WEBHOOKS_ALLOW_PRIVATE")));
+    let off = WebhookStatus(Webhooks::new(db.clone(), key(), false))
+        .check()
+        .await;
+    assert!(
+        off.iter()
+            .all(|check| !check.message.contains("WEBHOOKS_ALLOW_PRIVATE"))
+    );
+}

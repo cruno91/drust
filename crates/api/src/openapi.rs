@@ -307,6 +307,36 @@ fn content_items(types: &[ContentType]) -> Value {
     }
 }
 
+/// What every read says about caches. Answers without a token can be kept
+/// and checked again with `If-None-Match`; answers with a token are not kept.
+fn add_caching(operation: &mut Value) {
+    if let Some(parameters) = operation["parameters"].as_array_mut() {
+        parameters.push(json!({ "$ref": "#/components/parameters/ifNoneMatch" }));
+    } else {
+        operation["parameters"] = json!([{ "$ref": "#/components/parameters/ifNoneMatch" }]);
+    }
+    let headers = json!({
+        "ETag": { "$ref": "#/components/headers/ETag" },
+        "Cache-Control": { "$ref": "#/components/headers/CacheControl" },
+        "Cache-Tag": { "$ref": "#/components/headers/CacheTag" },
+        "Vary": { "$ref": "#/components/headers/Vary" },
+    });
+    operation["responses"]["200"]["headers"] = headers;
+    operation["responses"]["304"] = json!({
+        "description": "Not changed since the `ETag` that `If-None-Match` named. There is no body.",
+        "headers": {
+            "ETag": { "$ref": "#/components/headers/ETag" },
+            "Cache-Control": { "$ref": "#/components/headers/CacheControl" },
+            "Cache-Tag": { "$ref": "#/components/headers/CacheTag" },
+        },
+    });
+    operation["responses"]["413"] = json!({
+        "description": "The answer is larger than 16 MB. Ask for fewer items with `limit`, \
+            `include` or `fields`.",
+        "content": { "application/problem+json": { "schema": reference("Problem") } },
+    });
+}
+
 fn build(types: &[ContentType], vocabularies: &[Vocabulary], workflows: &[Workflow]) -> Value {
     let mut paths = Map::new();
     let mut schemas = Map::new();
@@ -577,6 +607,11 @@ fn build(types: &[ContentType], vocabularies: &[Vocabulary], workflows: &[Workfl
             },
         }),
     );
+    for item in paths.values_mut() {
+        if let Some(get) = item.get_mut("get") {
+            add_caching(get);
+        }
+    }
     json!({
         "openapi": "3.1.0",
         "info": { "title": "Rustpal", "version": "1" },
@@ -593,7 +628,31 @@ fn build(types: &[ContentType], vocabularies: &[Vocabulary], workflows: &[Workfl
                 },
             },
             "schemas": schemas,
+            "headers": {
+                "ETag": {
+                    "description": "Names this version of the answer. Not sent with an access token.",
+                    "schema": { "type": "string" },
+                },
+                "CacheControl": {
+                    "description": "`public` for answers without a token, `private, no-cache` with one.",
+                    "schema": { "type": "string" },
+                },
+                "CacheTag": {
+                    "description": "The cache tags of what the answer shows, separated by commas, for a CDN that purges by tag.",
+                    "schema": { "type": "string" },
+                },
+                "Vary": {
+                    "description": "Always `Authorization`.",
+                    "schema": { "type": "string" },
+                },
+            },
             "parameters": {
+                "ifNoneMatch": {
+                    "name": "If-None-Match",
+                    "in": "header",
+                    "description": "The `ETag` that you have. If it is still the current one, the answer is 304 without a body.",
+                    "schema": { "type": "string" },
+                },
                 "fields": {
                     "name": "fields",
                     "in": "query",

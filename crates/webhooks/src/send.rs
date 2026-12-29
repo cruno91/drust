@@ -58,9 +58,31 @@ fn now() -> i64 {
         .map_or(0, |time| i64::try_from(time.as_secs()).unwrap_or(0))
 }
 
-fn message_id() -> String {
-    let [a, b]: [u64; 2] = rand::random();
-    format!("msg_{a:016x}{b:016x}")
+/// The same for the same webhook and the same event, however often the event
+/// is handled again (for example after a crash), so receivers can drop repeats.
+/// A test has no event, so it gets a new one every time.
+fn message_id(webhook: i64, event: Option<&ContentEvent>) -> String {
+    use sha2::{Digest, Sha256};
+    let Some(event) = event else {
+        let [a, b]: [u64; 2] = rand::random();
+        return format!("msg_{a:016x}{b:016x}");
+    };
+    let mut hash = Sha256::new();
+    for part in [
+        webhook.to_string(),
+        event.kind.name().to_owned(),
+        event.uuid.clone(),
+        event.revision.map_or_else(String::new, |r| r.to_string()),
+        event.at.clone(),
+    ] {
+        // A length first, so that parts cannot run into each other.
+        hash.update(part.len().to_string().as_bytes());
+        hash.update(b":");
+        hash.update(part.as_bytes());
+    }
+    let digest = hash.finalize();
+    let hex: String = digest.iter().take(16).map(|b| format!("{b:02x}")).collect();
+    format!("msg_{hex}")
 }
 
 impl Webhooks {
@@ -73,7 +95,7 @@ impl Webhooks {
     ) -> Result<()> {
         let job = DeliverJob {
             webhook,
-            message: message_id(),
+            message: message_id(webhook, event),
             at: time::OffsetDateTime::now_utc()
                 .format(&time::format_description::well_known::Rfc3339)
                 .unwrap_or_default(),

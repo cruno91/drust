@@ -235,6 +235,11 @@ async fn serve(db: sqlx::PgPool) -> anyhow::Result<()> {
         tracing::warn!("SITE_URL is not set, so links in email will only work on this computer");
         format!("http://{address}")
     });
+    if setting("WEBHOOKS_ALLOW_PRIVATE").is_some_and(|value| value == "1") {
+        tracing::warn!(
+            "WEBHOOKS_ALLOW_PRIVATE is on, so webhooks may use http and addresses inside your network; turn it off outside development"
+        );
+    }
     if !matches!(rustpal_core::SecretKey::from_env(), Ok(Some(_))) {
         tracing::warn!("SECRET_KEY is not set or not valid, so webhooks are off");
     }

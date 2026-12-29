@@ -19,6 +19,9 @@ use crate::{
 pub(crate) const MAX_DEPTH: usize = 2;
 /// How many items one response includes. Further references stay as IDs.
 pub(crate) const MAX_INCLUDED: usize = 50;
+/// How many references one response looks at, sent or not. References that
+/// the caller may not see use up part of it.
+const MAX_LOOKED_AT: usize = 4 * MAX_INCLUDED;
 
 /// What an item has besides its fields.
 const OWN: [&str; 5] = ["title", "state", "path", "created_at", "updated_at"];
@@ -138,6 +141,7 @@ pub(crate) async fn included(
     let mut loaded: HashMap<EntityId, Loaded> = HashMap::new();
     let mut tried: HashSet<EntityId> = nodes.keys().copied().collect();
     let mut order: Vec<EntityId> = vec![];
+    let mut looked_at = 0;
     // The nodes found at each path, from which the next level continues.
     let mut level: BTreeMap<Vec<String>, Vec<EntityId>> =
         BTreeMap::from([(vec![], nodes.keys().copied().collect())]);
@@ -159,24 +163,43 @@ pub(crate) async fn included(
                     ids.extend(references(node, &path[depth]));
                 }
             }
-            let fresh: Vec<_> = ids
-                .iter()
-                .filter(|id| tried.insert(**id))
-                .copied()
-                .collect();
-            load(api, caller, &fresh, &mut loaded).await?;
-            let mut found_nodes = vec![];
-            for id in ids {
-                let Some(item) = loaded.get(&id) else {
-                    continue;
-                };
-                if !order.contains(&id) && order.len() < MAX_INCLUDED {
-                    order.push(id);
-                }
-                if matches!(item, Loaded::Node(_)) {
-                    found_nodes.push(id);
+            // What was found for another path already is in `loaded`.
+            for id in &ids {
+                if loaded.contains_key(id) && !order.contains(id) && order.len() < MAX_INCLUDED {
+                    order.push(*id);
                 }
             }
+            // The rest is loaded in batches that are no bigger than the room
+            // that is left, so that a node with thousands of references does
+            // not load them all, and nothing is loaded once the cap is reached.
+            let mut waiting: Vec<EntityId> = vec![];
+            for id in &ids {
+                if !tried.contains(id) && !waiting.contains(id) {
+                    waiting.push(*id);
+                }
+            }
+            let mut waiting = waiting.into_iter();
+            while order.len() < MAX_INCLUDED && looked_at < MAX_LOOKED_AT {
+                let room = (MAX_INCLUDED - order.len()).min(MAX_LOOKED_AT - looked_at);
+                let batch: Vec<EntityId> = waiting.by_ref().take(room).collect();
+                if batch.is_empty() {
+                    break;
+                }
+                looked_at += batch.len();
+                tried.extend(batch.iter().copied());
+                load(api, caller, &batch, &mut loaded).await?;
+                for id in batch {
+                    if loaded.contains_key(&id) && order.len() < MAX_INCLUDED {
+                        order.push(id);
+                    }
+                }
+            }
+            // Only what is sent is followed further.
+            let found_nodes: Vec<EntityId> = ids
+                .iter()
+                .filter(|id| order.contains(id) && matches!(loaded.get(*id), Some(Loaded::Node(_))))
+                .copied()
+                .collect();
             next.entry(path[..=depth].to_vec())
                 .or_default()
                 .extend(found_nodes);

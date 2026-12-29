@@ -59,6 +59,7 @@
 
 <h1>{webhook ? webhook.label : 'Add a webhook'}</h1>
 {#if off}<p class="error" role="alert">{off}</p>{/if}
+{#if errors.form}<p class="error" role="alert">{errors.form}</p>{/if}
 {#if tested}<p role="status">A test request was queued. It is sent in a moment.</p>{/if}
 
 <form onsubmit={save}>

@@ -65,9 +65,23 @@ fn is_public_v6(ip: Ipv6Addr) -> bool {
         let [y, z] = h.to_be_bytes();
         return is_public_v4(Ipv4Addr::new(w, x, y, z));
     }
+    // 6to4, 2002::/16, holds an IPv4 address that decides where it goes.
+    if a == 0x2002 {
+        let [w, x] = b.to_be_bytes();
+        let [y, z] = c.to_be_bytes();
+        return is_public_v4(Ipv4Addr::new(w, x, y, z));
+    }
     !(ip.is_unspecified()
         || ip.is_loopback()
         || ip.is_multicast()
+        // NAT64 for local use, 64:ff9b:1::/48, can lead anywhere in a network.
+        || (a == 0x64 && b == 0xff9b && c == 1)
+        // IPv4-translated, ::ffff:0:0:0/96.
+        || (a == 0 && b == 0 && c == 0 && d == 0 && e == 0xffff && f == 0)
+        // Teredo, 2001::/32, tunnels to an address of the client's choosing.
+        || (a == 0x2001 && b == 0)
+        // The discard prefix, 100::/64.
+        || (a == 0x100 && b == 0 && c == 0 && d == 0)
         // Unique local fc00::/7, link-local fe80::/10, site-local fec0::/10.
         || (a & 0xfe00) == 0xfc00
         || (a & 0xffc0) == 0xfe80
@@ -162,6 +176,16 @@ mod tests {
             "::127.0.0.1",
             "64:ff9b::7f00:1",
             "64:ff9b::a9fe:a9fe",
+            "64:ff9b:1::a00:1",
+            "64:ff9b:1:ffff::1",
+            // 6to4 with a private, loopback or metadata address inside.
+            "2002:0a00:0001::1",
+            "2002:7f00:0001::1",
+            "2002:a9fe:a9fe::1",
+            "::ffff:0:a00:1",
+            "2001::1",
+            "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+            "100::1",
         ] {
             assert!(!is_public(ip(text)), "{text}");
         }
@@ -181,6 +205,10 @@ mod tests {
             "2606:4700:4700::1111",
             "::ffff:8.8.8.8",
             "64:ff9b::808:808",
+            // 6to4 with a public address inside.
+            "2002:0808:0808::1",
+            "2001:4860:4860::8888",
+            "2001:1::1",
         ] {
             assert!(is_public(ip(text)), "{text}");
         }

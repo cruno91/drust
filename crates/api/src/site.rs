@@ -159,13 +159,18 @@ pub(crate) async fn view(
 ) -> Result<Response> {
     caller.require(&ACCESS_CONTENT)?;
     let Query(ViewPage { page }) = page?;
-    let options = Options::parse(&pairs(raw), &api.content.types().await?)?;
+    let options = Options::parse(&pairs(raw.clone()), &api.content.types().await?)?;
     let view = api.views.get(&id).await?;
     let access = view.access(&caller.permissions);
     if !access.is_allowed() {
         return Err(caller.denied());
     }
-    let results = match api.views.run(&view, page.unwrap_or(1)).await {
+    // What visitors may choose on the page of the view, chosen in the same
+    // way: by its keys in the query. What does not fit is left out.
+    let chosen: std::collections::BTreeMap<String, String> =
+        pairs(raw.clone()).into_iter().collect();
+    let shown = api.views.exposed(&view, &chosen).await?.view;
+    let results = match api.views.run(&shown, page.unwrap_or(1)).await {
         Ok(results) => results,
         Err(EntityError::NotFound) => {
             return Err(Problem::parameter("page", "This page does not exist."));

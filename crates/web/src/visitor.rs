@@ -77,12 +77,30 @@ impl Visitor {
         response
     }
 
+    /// Shows a page with something that must not be kept: the browser does not
+    /// store the answer, and keeps the page in its history encrypted, with a
+    /// key that the page throws away (`router.clearHistory()`).
+    pub fn sensitive(&self, component: &str, props: Value) -> Response {
+        self.respond_with(StatusCode::OK, component, props, &BTreeMap::new(), true)
+    }
+
     pub fn respond(
+        &self,
+        status: StatusCode,
+        component: &str,
+        props: Value,
+        errors: &BTreeMap<String, String>,
+    ) -> Response {
+        self.respond_with(status, component, props, errors, false)
+    }
+
+    fn respond_with(
         &self,
         status: StatusCode,
         component: &str,
         mut props: Value,
         errors: &BTreeMap<String, String>,
+        sensitive: bool,
     ) -> Response {
         props["errors"] = json!(errors);
         props["site"] = json!({ "name": self.site.name });
@@ -114,10 +132,18 @@ impl Visitor {
             "version": self.assets.version(),
             "flash": {},
             "rescuedProps": [],
+            "encryptHistory": sensitive,
         });
         let headers = [
             (header::VARY, "X-Inertia"),
-            (header::CACHE_CONTROL, "private, no-cache"),
+            (
+                header::CACHE_CONTROL,
+                if sensitive {
+                    "no-store"
+                } else {
+                    "private, no-cache"
+                },
+            ),
         ];
         if self.inertia {
             (status, headers, [(INERTIA, "true")], Json(page)).into_response()

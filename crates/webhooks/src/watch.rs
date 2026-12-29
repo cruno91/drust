@@ -99,17 +99,31 @@ impl WebhookStatus {
 impl StatusCheck for WebhookStatus {
     async fn check(&self) -> Vec<CheckResult> {
         const TITLE: &str = "Webhooks";
+        let mut results = self.keys_and_failures(TITLE).await;
+        if self.0.allow_private {
+            results.push(CheckResult::new(
+                "Webhooks and private addresses",
+                Severity::Warning,
+                "Webhooks may use http and addresses inside your network (WEBHOOKS_ALLOW_PRIVATE=1). Turn this off outside development.",
+            ));
+        }
+        results
+    }
+}
+
+impl WebhookStatus {
+    async fn keys_and_failures(&self, title: &str) -> Vec<CheckResult> {
         match self.0.key {
             Key::Missing => {
                 return vec![CheckResult::new(
-                    TITLE,
+                    title,
                     Severity::Problem,
                     "Webhooks are off, because SECRET_KEY is not set. Set it to 32 random bytes in base64, for example from `openssl rand -base64 32`.",
                 )];
             }
             Key::Invalid => {
                 return vec![CheckResult::new(
-                    TITLE,
+                    title,
                     Severity::Problem,
                     "Webhooks are off, because SECRET_KEY is not 32 random bytes in base64. Make one with `openssl rand -base64 32`.",
                 )];
@@ -132,10 +146,10 @@ impl StatusCheck for WebhookStatus {
         .await;
         match failing {
             Ok(labels) if labels.is_empty() => {
-                vec![CheckResult::new(TITLE, Severity::Fine, "Webhooks work.")]
+                vec![CheckResult::new(title, Severity::Fine, "Webhooks work.")]
             }
             Ok(labels) => vec![CheckResult::new(
-                TITLE,
+                title,
                 Severity::Warning,
                 format!(
                     "The last {WARN_AFTER} requests failed for: {}.",
@@ -143,7 +157,7 @@ impl StatusCheck for WebhookStatus {
                 ),
             )],
             Err(error) => vec![CheckResult::new(
-                TITLE,
+                title,
                 Severity::Problem,
                 format!(
                     "Webhooks could not be checked: {}",

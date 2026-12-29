@@ -7,8 +7,10 @@ use axum::{
     extract::Request,
     http::{HeaderValue, Method, StatusCode, header},
     middleware::Next,
-    response::{IntoResponseParts, Response, ResponseParts},
+    response::{IntoResponse, IntoResponseParts, Response, ResponseParts},
 };
+
+use crate::problem::Problem;
 use rustpal_core::{CacheMetadata, Entity};
 use rustpal_entity::{NODE_LIST_TAG, Node};
 use sha2::{Digest, Sha256};
@@ -72,6 +74,10 @@ fn matches(header: &HeaderValue, etag: &str) -> bool {
 /// Answers can be kept by caches when they are the same for everyone: those
 /// without an access token. What a token shows is for that person only.
 pub(crate) async fn http_cache(request: Request, next: Next) -> Response {
+    cached(request, next, LIMIT).await
+}
+
+async fn cached(request: Request, next: Next, limit: usize) -> Response {
     let is_read = request.method() == Method::GET;
     let with_token = request.headers().contains_key(header::AUTHORIZATION);
     let wanted = request.headers().get(header::IF_NONE_MATCH).cloned();
@@ -91,8 +97,13 @@ pub(crate) async fn http_cache(request: Request, next: Next) -> Response {
         );
         return Response::from_parts(parts, body);
     }
-    let Ok(bytes) = to_bytes(body, LIMIT).await else {
-        return Response::from_parts(parts, Body::empty());
+    let Ok(bytes) = to_bytes(body, limit).await else {
+        // Not an empty body that looks like an answer.
+        return Problem::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "The answer is larger than 16 MB. Ask for fewer items with `limit`, `include` or `fields`.",
+        )
+        .into_response();
     };
     let etag = etag_of(&bytes);
     if let Ok(value) = HeaderValue::from_str(&etag) {
@@ -135,6 +146,29 @@ mod tests {
             );
         }
         assert!(!matches(&HeaderValue::from_static("\"abd\""), tag));
+    }
+
+    #[tokio::test]
+    async fn an_answer_over_the_limit_is_a_413_that_names_it_and_not_an_empty_body() {
+        use axum::{Router, middleware::from_fn, routing::get};
+        use tower::ServiceExt;
+        let app = Router::new()
+            .route("/big", get(|| async { "x".repeat(100) }))
+            .route("/small", get(|| async { "x" }))
+            .layer(from_fn(|request, next| cached(request, next, 10)));
+        let big = app
+            .clone()
+            .oneshot(Request::get("/big").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(big.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        let body = to_bytes(big.into_body(), usize::MAX).await.unwrap();
+        assert!(String::from_utf8_lossy(&body).contains("16 MB"));
+        let small = app
+            .oneshot(Request::get("/small").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(small.status(), StatusCode::OK);
     }
 
     #[test]

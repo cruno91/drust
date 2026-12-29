@@ -8,7 +8,7 @@ use rustpal_auth::PermissionRegistry;
 use rustpal_core::{EntityId, FieldValue};
 use rustpal_entity::{ContentType, FieldDefinition, Node, State};
 use rustpal_layout::{Layout, LinkTarget, Menu, MenuLink};
-use rustpal_views::{Sort, SortBy, View, Views};
+use rustpal_views::{ExposedFilter, ExposedKind, Sort, SortBy, View, Views};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -563,10 +563,126 @@ async fn the_document_describes_the_new_parameters_and_paths(db: PgPool) {
     for name in ["fields", "include"] {
         assert!(parameters[name].is_object(), "{name}");
     }
+    // Caching: the ETag, the conditional request and the answers it gives.
+    let read = &document["paths"]["/content/story"]["get"];
+    assert!(
+        read["parameters"]
+            .to_string()
+            .contains("parameters/ifNoneMatch")
+    );
+    assert_eq!(parameters["ifNoneMatch"]["name"], "If-None-Match");
+    assert!(read["responses"]["304"].is_object() && read["responses"]["413"].is_object());
+    let sent = read["responses"]["200"]["headers"].to_string();
+    for name in ["ETag", "Cache-Tag", "Cache-Control", "Vary"] {
+        assert!(sent.contains(name), "{name}");
+    }
     let list = &document["paths"]["/content/story"]["get"]["parameters"];
     let text = list.to_string();
     assert!(
         text.contains("parameters/fields") && text.contains("parameters/include"),
         "{text}"
     );
+}
+
+async fn draft_note(site: &Site, title: &str) -> EntityId {
+    let mut node = Node::new("note", None);
+    node.title = title.into();
+    node.state = State::draft();
+    site.content.save(node, None).await.unwrap()
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_node_with_many_references_does_not_load_them_all(db: PgPool) {
+    let site = site(db).await;
+    // 205 references that the caller may not see, and then one that it may.
+    let mut related = vec![];
+    for number in 0..205 {
+        related.push(draft_note(&site, &format!("Draft {number}")).await);
+    }
+    related.push(note(&site, "Last", &[]).await);
+    let fields: Vec<_> = related
+        .iter()
+        .map(|id| ("related", FieldValue::Ref(*id)))
+        .collect();
+    story(&site, "Many", State::published(), &fields).await;
+
+    let (status, list) = site.get("/content/story?include=related").await;
+    assert_eq!(status, StatusCode::OK);
+    // Only a limited number of references is looked at, so the last one is
+    // not reached. It stays an ID, as everything that is not included.
+    assert_eq!(list["included"], json!([]));
+    assert_eq!(
+        list["data"][0]["fields"]["related"]
+            .as_array()
+            .unwrap()
+            .len(),
+        206
+    );
+    // The same references, for someone who sees them: no more than 50.
+    let editor = site.token("editor", &EDITOR, true).await;
+    let reply = site
+        .fetch("/content/story?include=related", Some(&editor), &[])
+        .await;
+    assert_eq!(reply.body["included"].as_array().unwrap().len(), 50);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn the_second_level_only_follows_what_was_included(db: PgPool) {
+    let site = site(db).await;
+    let deep = note(&site, "Deep", &[]).await;
+    let mut related = vec![];
+    for number in 0..50 {
+        related.push(note(&site, &format!("Near {number}"), &[]).await);
+    }
+    // The 51st is over the cap, so what it refers to is not followed either.
+    related.push(note(&site, "Over", &[deep]).await);
+    let fields: Vec<_> = related
+        .iter()
+        .map(|id| ("related", FieldValue::Ref(*id)))
+        .collect();
+    story(&site, "Many", State::published(), &fields).await;
+    let (_, list) = site.get("/content/story?include=related.related").await;
+    let included = list["included"].as_array().unwrap();
+    assert_eq!(included.len(), 50);
+    assert!(!list.to_string().contains("\"Deep\"") && !list.to_string().contains("\"Over\""));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_view_takes_the_filters_that_it_exposes_and_ignores_other_parameters(db: PgPool) {
+    let site = site(db).await;
+    for title in ["Apple pie", "Banana bread", "Apple tart"] {
+        story(&site, title, State::published(), &[]).await;
+    }
+    let views = Views::new(site.db.clone(), site.content.clone());
+    let view = View {
+        id: "food".into(),
+        label: "Food".into(),
+        path: "/food".into(),
+        permission: None,
+        content_type: Some("story".into()),
+        filters: vec![],
+        sort: Sort {
+            by: SortBy::Title,
+            descending: false,
+        },
+        page_size: 10,
+        display: Default::default(),
+        group_by: None,
+        exposed: vec![ExposedFilter {
+            key: "words".into(),
+            label: "Words".into(),
+            kind: ExposedKind::Keywords,
+        }],
+    };
+    views
+        .save(None, &view, &PermissionRegistry::default())
+        .await
+        .unwrap();
+    let (_, all) = site.get("/views/food").await;
+    assert_eq!(all["total"], 3);
+    let (status, apples) = site.get("/views/food?words=apple").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(apples["total"], 2);
+    let (_, other) = site.get("/views/food?unknown=apple").await;
+    assert_eq!(other["total"], 3);
 }

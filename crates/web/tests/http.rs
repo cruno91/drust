@@ -42,6 +42,7 @@ struct Reply {
     status: StatusCode,
     location: Option<String>,
     cookie: Option<String>,
+    cache: Option<String>,
     body: String,
     bytes: Vec<u8>,
 }
@@ -130,6 +131,7 @@ impl Client {
         };
         let status = response.status();
         let (location, cookie) = (text(header::LOCATION), text(header::SET_COOKIE));
+        let cache = text(header::CACHE_CONTROL);
         let bytes = to_bytes(response.into_body(), usize::MAX)
             .await
             .unwrap()
@@ -138,6 +140,7 @@ impl Client {
             status,
             location,
             cookie,
+            cache,
             // Files are not text.
             body: String::from_utf8_lossy(&bytes).into_owned(),
             bytes,
@@ -4132,6 +4135,15 @@ mod webhook_pages {
             .post("/admin/config/webhooks/1/secret", json!({}))
             .await;
         assert_ne!(newer.props()["secret"].as_str().unwrap(), secret);
+        // Neither page may be kept by the browser or its history.
+        for page in [&made, &newer] {
+            assert_eq!(page.cache.as_deref(), Some("no-store"));
+            let object: Value = serde_json::from_str(&page.body).unwrap();
+            assert_eq!(object["encryptHistory"], json!(true));
+        }
+        let list: Value =
+            serde_json::from_str(&admin.get("/admin/config/webhooks").await.body).unwrap();
+        assert_eq!(list["encryptHistory"], json!(false));
         let stored = sqlx::query_scalar!("SELECT secret FROM webhook")
             .fetch_one(&db)
             .await
@@ -4169,6 +4181,30 @@ mod webhook_pages {
         let (severity, message) = check_message(&status, "Webhooks");
         assert_eq!(severity, "problem");
         assert!(message.contains("SECRET_KEY"), "{message}");
+    }
+
+    #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+    async fn editing_or_testing_a_webhook_without_secret_key_says_so_and_is_not_an_error(
+        db: PgPool,
+    ) {
+        sqlx::query!(
+            "INSERT INTO webhook (label, url, events, secret) \
+             VALUES ('Old', 'https://example.com/h', '{content.published}', '\\x00')"
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+        let admin = site(&db, None).await.log_in("admin").await;
+        for url in [
+            "/admin/config/webhooks/1",
+            "/admin/config/webhooks/1/test",
+            "/admin/config/webhooks/1/secret",
+        ] {
+            let reply = admin.post(url, hook()).await;
+            assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY, "{url}");
+            let message = reply.props()["errors"]["form"].as_str().unwrap().to_owned();
+            assert!(message.contains("SECRET_KEY"), "{url}: {message}");
+        }
     }
 
     #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
