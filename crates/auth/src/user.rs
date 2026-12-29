@@ -762,7 +762,7 @@ async fn hash_password(password: String) -> Result<String> {
     .await?
 }
 
-async fn verify_password(password: String, hash: String) -> Result<bool> {
+pub(crate) async fn verify_password(password: String, hash: String) -> Result<bool> {
     tokio::task::spawn_blocking(move || {
         match Argon2::default().verify_password(password.as_bytes(), hash.as_str()) {
             Ok(()) => Ok(true),

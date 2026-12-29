@@ -38,6 +38,14 @@ pub enum Error {
     TokenLifetime,
     #[error("Too many attempts. Try again in a while.")]
     TooManyAttempts,
+    #[error("Two-factor login is already set up.")]
+    TwoFactorSet,
+    #[error("The code is incorrect.")]
+    WrongCode,
+    #[error("Two-factor login needs SECRET_KEY to be set.")]
+    NoSecretKey,
+    #[error("a stored secret could not be read")]
+    Secret(#[from] rustpal_core::SecretError),
     #[error("could not process the password")]
     Password(#[from] argon2::password_hash::Error),
     #[error("password task failed")]

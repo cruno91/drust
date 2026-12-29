@@ -1,12 +1,18 @@
 //! Two-factor login: challenges, recovery codes and removing the second step.
 
+use std::{net::IpAddr, time::SystemTime};
+
+use rustpal_core::SecretKey;
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 
 use crate::{
-    Result, User, UserId,
-    user::{hash_token, new_token},
+    Error, Result, User, UserId, login_limit, totp,
+    user::{hash_token, new_token, verify_password},
 };
+
+/// The purpose that the secrets are sealed for.
+const PURPOSE: &str = "totp";
 
 /// Minutes that someone has to enter a code after giving the password.
 const CHALLENGE_MINUTES: i32 = 5;
@@ -72,7 +78,152 @@ fn new_recovery_code() -> String {
     code
 }
 
+fn now_step() -> u64 {
+    let seconds = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |time| time.as_secs());
+    totp::step_at(seconds)
+}
+
 impl User {
+    /// Starts setting up an authenticator app and returns the secret to show
+    /// once, as bytes. Starting again before confirming replaces the secret.
+    pub async fn start_two_factor(db: &PgPool, key: &SecretKey, id: UserId) -> Result<Vec<u8>> {
+        if is_enrolled(db, id).await? {
+            return Err(Error::TwoFactorSet);
+        }
+        let secret = totp::new_secret();
+        sqlx::query!(
+            "INSERT INTO user_totp (user_id, secret) VALUES ($1, $2)
+            ON CONFLICT (user_id) DO UPDATE SET secret = $2, last_step = 0
+            WHERE user_totp.confirmed_at IS NULL",
+            id.0,
+            key.seal(PURPOSE, &secret)?
+        )
+        .execute(db)
+        .await?;
+        Ok(secret)
+    }
+
+    /// The secret of an app that is being set up and not yet confirmed.
+    pub async fn pending_two_factor(
+        db: &PgPool,
+        key: &SecretKey,
+        id: UserId,
+    ) -> Result<Option<Vec<u8>>> {
+        let sealed = sqlx::query_scalar!(
+            "SELECT secret FROM user_totp WHERE user_id = $1 AND confirmed_at IS NULL",
+            id.0
+        )
+        .fetch_optional(db)
+        .await?;
+        Ok(sealed.map(|sealed| key.open(PURPOSE, &sealed)).transpose()?)
+    }
+
+    /// Finishes setting up, if `code` is right for the pending secret. Returns
+    /// the recovery codes, to be shown once. A wrong code is `None`.
+    pub async fn confirm_two_factor(
+        db: &PgPool,
+        key: &SecretKey,
+        id: UserId,
+        code: &str,
+        address: IpAddr,
+    ) -> Result<Option<Vec<String>>> {
+        login_limit::start(db, &format!("totp:{}", id.0), address).await?;
+        let Some(secret) = Self::pending_two_factor(db, key, id).await? else {
+            return Ok(None);
+        };
+        let Some(step) = totp::check(&secret, code, now_step(), 0) else {
+            return Ok(None);
+        };
+        let confirmed = sqlx::query!(
+            "UPDATE user_totp SET confirmed_at = now(), last_step = $2
+            WHERE user_id = $1 AND confirmed_at IS NULL",
+            id.0,
+            i64::try_from(step).unwrap_or(i64::MAX)
+        )
+        .execute(db)
+        .await?
+        .rows_affected();
+        if confirmed != 1 {
+            return Ok(None);
+        }
+        Ok(Some(Self::new_recovery_codes(db, id).await?))
+    }
+
+    /// Whether `entered` is a current code from their app, or an unused
+    /// recovery code (which is then used up). Counts against the limit for
+    /// codes, and fails with `TooManyAttempts` beyond it.
+    pub async fn check_second_step(
+        db: &PgPool,
+        key: &SecretKey,
+        id: UserId,
+        entered: &str,
+        address: IpAddr,
+    ) -> Result<bool> {
+        login_limit::start(db, &format!("totp:{}", id.0), address).await?;
+        let row = sqlx::query!(
+            "SELECT secret, last_step FROM user_totp WHERE user_id = $1 AND confirmed_at IS NOT NULL",
+            id.0
+        )
+        .fetch_optional(db)
+        .await?;
+        let Some(row) = row else {
+            return Ok(false);
+        };
+        let secret = key.open(PURPOSE, &row.secret)?;
+        let last = u64::try_from(row.last_step).unwrap_or(0);
+        if let Some(step) = totp::check(&secret, entered, now_step(), last) {
+            // Only one of two requests with the same code gets to move the
+            // step forward.
+            let moved = sqlx::query!(
+                "UPDATE user_totp SET last_step = $2 WHERE user_id = $1 AND last_step < $2",
+                id.0,
+                i64::try_from(step).unwrap_or(i64::MAX)
+            )
+            .execute(db)
+            .await?
+            .rows_affected();
+            return Ok(moved == 1);
+        }
+        Self::use_recovery_code(db, id, entered).await
+    }
+
+    /// Turns two-factor login off for themselves, after checking the password
+    /// and a code.
+    pub async fn disable_two_factor(
+        db: &PgPool,
+        key: &SecretKey,
+        id: UserId,
+        password: &str,
+        code: &str,
+        address: IpAddr,
+    ) -> Result<()> {
+        let hash = sqlx::query_scalar!("SELECT password_hash FROM users WHERE id = $1", id.0)
+            .fetch_one(db)
+            .await?;
+        if !verify_password(password.to_owned(), hash).await? {
+            return Err(Error::WrongPassword);
+        }
+        if !Self::check_second_step(db, key, id, code, address).await? {
+            return Err(Error::WrongCode);
+        }
+        Self::remove_two_factor(db, id).await
+    }
+
+    /// Replaces the recovery codes, after checking a code.
+    pub async fn renew_recovery_codes(
+        db: &PgPool,
+        key: &SecretKey,
+        id: UserId,
+        code: &str,
+        address: IpAddr,
+    ) -> Result<Vec<String>> {
+        if !Self::check_second_step(db, key, id, code, address).await? {
+            return Err(Error::WrongCode);
+        }
+        Self::new_recovery_codes(db, id).await
+    }
     /// The person a challenge belongs to, if it is still open.
     pub async fn challenge_user(db: &PgPool, token: &str) -> Result<Option<UserId>> {
         Ok(sqlx::query_scalar!(

@@ -2,7 +2,8 @@
 
 use std::net::{IpAddr, Ipv4Addr};
 
-use rustpal_auth::{LogIn, User, UserId};
+use rustpal_auth::{Error, LogIn, User, UserId, totp};
+use rustpal_core::SecretKey;
 use sqlx::PgPool;
 
 const HOME: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
@@ -207,4 +208,170 @@ async fn deleting_a_user_removes_their_two_factor_rows(db: PgPool) {
     .await
     .unwrap();
     assert_eq!((counts.totp, counts.codes, counts.challenges), (0, 0, 0));
+}
+
+fn key() -> SecretKey {
+    SecretKey::parse("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=").unwrap()
+}
+
+fn now_code(secret: &[u8], offset: i64) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    totp::code(secret, totp::step_at(now).checked_add_signed(offset).unwrap())
+}
+
+/// Sets up an app for a new person and returns the secret and recovery codes.
+async fn set_up(db: &PgPool, name: &str) -> (UserId, Vec<u8>, Vec<String>) {
+    let id = User::create(db, name, PASSWORD, &[]).await.unwrap();
+    let secret = User::start_two_factor(db, &key(), id).await.unwrap();
+    let codes = User::confirm_two_factor(db, &key(), id, &now_code(&secret, 0), HOME)
+        .await
+        .unwrap()
+        .unwrap();
+    (id, secret, codes)
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn setting_up_needs_a_right_code_and_then_logging_in_needs_one(db: PgPool) {
+    let id = User::create(&db, "ada", PASSWORD, &[]).await.unwrap();
+    let secret = User::start_two_factor(&db, &key(), id).await.unwrap();
+    assert!(!User::has_two_factor(&db, id).await.unwrap());
+    assert!(
+        User::confirm_two_factor(&db, &key(), id, "abcdef", HOME)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(!User::has_two_factor(&db, id).await.unwrap());
+    let codes = User::confirm_two_factor(&db, &key(), id, &now_code(&secret, 0), HOME)
+        .await
+        .unwrap();
+    assert_eq!(codes.map(|codes| codes.len()), Some(10));
+    assert!(User::has_two_factor(&db, id).await.unwrap());
+    assert!(matches!(
+        User::log_in_step(&db, "ada", PASSWORD, HOME).await.unwrap(),
+        Some(LogIn::Challenge(_))
+    ));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn the_secret_is_encrypted_at_rest(db: PgPool) {
+    let id = User::create(&db, "ada", PASSWORD, &[]).await.unwrap();
+    let secret = User::start_two_factor(&db, &key(), id).await.unwrap();
+    let stored = sqlx::query_scalar!("SELECT secret FROM user_totp WHERE user_id = $1", id.0)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    let base32 = totp::encode_secret(&secret);
+    assert!(!String::from_utf8_lossy(&stored).contains(&base32));
+    assert!(!stored.windows(secret.len()).any(|window| window == secret));
+    assert_eq!(
+        User::pending_two_factor(&db, &key(), id).await.unwrap(),
+        Some(secret)
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_code_cannot_be_used_twice(db: PgPool) {
+    let (id, secret, _) = set_up(&db, "ada").await;
+    // The code used to set up counts as used. The next step's code is new.
+    let code = now_code(&secret, 1);
+    assert!(
+        User::check_second_step(&db, &key(), id, &code, HOME)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !User::check_second_step(&db, &key(), id, &code, HOME)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !User::check_second_step(&db, &key(), id, &now_code(&secret, 0), HOME)
+            .await
+            .unwrap()
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn the_code_used_to_set_up_cannot_be_used_to_log_in(db: PgPool) {
+    let (id, secret, _) = set_up(&db, "ada").await;
+    assert!(
+        !User::check_second_step(&db, &key(), id, &now_code(&secret, 0), HOME)
+            .await
+            .unwrap()
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_recovery_code_stands_in_for_a_code_once(db: PgPool) {
+    let (id, _, codes) = set_up(&db, "ada").await;
+    assert!(
+        User::check_second_step(&db, &key(), id, &codes[3], HOME)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !User::check_second_step(&db, &key(), id, &codes[3], HOME)
+            .await
+            .unwrap()
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn entering_codes_is_limited(db: PgPool) {
+    let (id, _, _) = set_up(&db, "ada").await;
+    let mut refused = false;
+    for _ in 0..10 {
+        match User::check_second_step(&db, &key(), id, "111111", HOME).await {
+            Err(Error::TooManyAttempts) => refused = true,
+            Ok(false) => {}
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+    assert!(refused);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn turning_off_needs_the_password_and_a_code(db: PgPool) {
+    let (id, _, codes) = set_up(&db, "ada").await;
+    let wrong_password =
+        User::disable_two_factor(&db, &key(), id, "nope nope", &codes[0], HOME).await;
+    assert!(matches!(wrong_password, Err(Error::WrongPassword)));
+    let wrong_code = User::disable_two_factor(&db, &key(), id, PASSWORD, "999999", HOME).await;
+    assert!(matches!(wrong_code, Err(Error::WrongCode)));
+    assert!(User::has_two_factor(&db, id).await.unwrap());
+    User::disable_two_factor(&db, &key(), id, PASSWORD, &codes[0], HOME)
+        .await
+        .unwrap();
+    assert!(!User::has_two_factor(&db, id).await.unwrap());
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn setting_up_again_is_refused_once_confirmed(db: PgPool) {
+    let (id, _, _) = set_up(&db, "ada").await;
+    assert!(matches!(
+        User::start_two_factor(&db, &key(), id).await,
+        Err(Error::TwoFactorSet)
+    ));
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn new_recovery_codes_need_a_code_first(db: PgPool) {
+    let (id, _, codes) = set_up(&db, "ada").await;
+    assert!(matches!(
+        User::renew_recovery_codes(&db, &key(), id, "999999", HOME).await,
+        Err(Error::WrongCode)
+    ));
+    let fresh = User::renew_recovery_codes(&db, &key(), id, &codes[0], HOME)
+        .await
+        .unwrap();
+    assert_eq!(fresh.len(), 10);
+    assert!(
+        !User::check_second_step(&db, &key(), id, &codes[1], HOME)
+            .await
+            .unwrap()
+    );
 }
