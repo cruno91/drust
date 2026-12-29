@@ -1083,7 +1083,18 @@ async fn images_in_text_follow_the_library(db: PgPool) {
         .post(&manage, json!({ "name": "Fjord", "alt": "Blue water" }))
         .await;
     assert!(body(visitor.get("/hello").await.props()).contains("Blue water"));
-    admin.post(&format!("{manage}/delete"), json!({})).await;
+    // Text that shows the image uses it, so the file stays until the text
+    // does not.
+    let refused = admin.post(&format!("{manage}/delete"), json!({})).await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let node_id = admin.get("/hello").await.props()["node"]["id"].to_string();
+    let edit = format!("/node/{node_id}/edit");
+    let revision = admin.get(&edit).await.props()["node"]["revision"].as_i64();
+    let mut plain = article("First", revision);
+    plain["fields"]["body"] = json!([{ "type": "html", "value": "<p>Look:</p>" }]);
+    admin.post(&edit, plain).await;
+    let deleted = admin.post(&format!("{manage}/delete"), json!({})).await;
+    assert_eq!(deleted.status, StatusCode::SEE_OTHER);
     assert_eq!(body(visitor.get("/hello").await.props()), "<p>Look:</p>");
 }
 
