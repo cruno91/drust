@@ -78,6 +78,20 @@ impl Client {
         )
         .unwrap()
         .with_mail(mailer, SITE_URL);
+        // Email is sent by background jobs, which the real server runs every
+        // couple of seconds. Tests cannot wait that long.
+        let mut system = rustpal_system::System::new(db.clone());
+        for handler in app.modules().job_handlers() {
+            system.register_job(handler).unwrap();
+        }
+        tokio::spawn(async move {
+            loop {
+                if system.tick().await.is_err() {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        });
         let client = Self {
             router: router(app),
             cookie: None,
@@ -1647,6 +1661,32 @@ async fn a_forgotten_password_is_reset_by_email(db: PgPool) {
 }
 
 #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_reset_email_leaves_no_link_in_the_job_queue(db: PgPool) {
+    let (visitor, outbox) = Client::site_with_mail(&db).await;
+    person(&db, "ada", "ada@example.com").await;
+    visitor
+        .post("/user/password", json!({ "email": "ada@example.com" }))
+        .await;
+    let path = link(&outbox, "ada@example.com").await;
+    let token = path.rsplit('/').next().unwrap();
+    // The job is deleted once the message is sent, which happens just after
+    // the outbox gets it.
+    let mut rows = 1;
+    for _ in 0..200 {
+        rows = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM jobs WHERE jobs::text LIKE $1")
+            .bind(format!("%{token}%"))
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        if rows == 0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(rows, 0);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
 async fn a_reset_link_works_once_and_expires(db: PgPool) {
     let (visitor, outbox) = Client::site_with_mail(&db).await;
     person(&db, "ada", "ada@example.com").await;
@@ -1989,6 +2029,169 @@ async fn profile_fields_are_edited_on_the_account_page(db: PgPool) {
     let account = ada.get("/user/account").await.props();
     assert_eq!(account["email"], "ada@example.com");
     assert_eq!(account["profile"]["values"], fields);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn every_kind_of_profile_field_is_set_up_validated_and_shown(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    person(&db, "ada", "ada@example.com").await;
+    let admin = visitor.log_in("admin").await;
+    let public = admin
+        .post("/node/add/article", article("Public page", None))
+        .await;
+    assert_eq!(public.status, StatusCode::SEE_OTHER);
+    let mut secret = article("Secret plans", None);
+    secret["state"] = json!("draft");
+    secret["alias"] = json!("/secret");
+    assert_eq!(
+        admin.post("/node/add/article", secret).await.status,
+        StatusCode::SEE_OTHER
+    );
+    let id = |alias: &str| {
+        let alias = alias.to_owned();
+        let db = db.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>("SELECT entity_id FROM path_alias WHERE alias = $1")
+                .bind(alias)
+                .fetch_one(&db)
+                .await
+                .unwrap()
+        }
+    };
+    let (public, secret) = (id("/hello").await, id("/secret").await);
+
+    let settings = admin.get("/admin/people/settings").await.props();
+    let types: Vec<_> = settings["fieldTypes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|kind| kind["id"].as_str().unwrap().to_owned())
+        .collect();
+    for kind in [
+        "date",
+        "date_time",
+        "link",
+        "list",
+        "email",
+        "decimal",
+        "content",
+    ] {
+        assert!(types.contains(&kind.to_owned()), "{kind}");
+    }
+    assert!(!types.contains(&"media".to_owned()) && !types.contains(&"term".to_owned()));
+    assert_eq!(settings["contentTypes"][0]["id"], "article");
+
+    let field = |name: &str, kind: &str, more: Value| {
+        let mut field = json!({ "name": name, "label": name, "field_type": kind });
+        field
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        field
+    };
+    let changed = json!({ "registration": "admins_only", "fields": [
+        field("born", "date", json!({})),
+        field("seen", "date_time", json!({})),
+        field("site", "link", json!({})),
+        field("colour", "list", json!({ "options": [{ "key": "red", "label": "Red one" }] })),
+        field("contact", "email", json!({})),
+        field("height", "decimal", json!({})),
+        field("pick", "content", json!({ "content_types": ["article"] })),
+    ] });
+    let reply = admin
+        .post(
+            "/admin/people/settings",
+            json!({ "original": settings["settings"], "changed": changed }),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+
+    let ada = visitor.log_in("ada").await;
+    let form = ada.get("/user/account").await.props();
+    let widgets: Vec<_> = form["profile"]["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|field| field["widget"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        widgets,
+        [
+            "DateInput",
+            "DateTimeInput",
+            "LinkInput",
+            "Select",
+            "EmailInput",
+            "DecimalInput",
+            "ContentSelect"
+        ]
+    );
+    assert_eq!(
+        form["profile"]["fields"][3]["choices"][0]["label"],
+        "Red one"
+    );
+    assert_eq!(
+        form["profile"]["fields"][6]["contentTypes"],
+        json!(["article"])
+    );
+
+    let good = json!({
+        "born": [{ "type": "date", "value": "1990-02-03" }],
+        "seen": [{ "type": "date_time", "value": "2026-02-03T10:00:00Z" }],
+        "site": [{ "type": "link", "value": { "url": "https://example.com", "title": "Me" } }],
+        "colour": [{ "type": "text", "value": "red" }],
+        "contact": [{ "type": "text", "value": "ada@example.org" }],
+        "height": [{ "type": "float", "value": 1.7 }],
+        "pick": [{ "type": "ref", "value": public }],
+    });
+    let reply = ada
+        .post("/user/account/profile", json!({ "fields": good }))
+        .await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    let form = ada.get("/user/account").await.props();
+    assert_eq!(form["profile"]["values"], good);
+    assert_eq!(form["profile"]["content"][0]["title"], "Public page");
+
+    // Each kind of value is checked as it is on content.
+    let bad = json!({
+        "born": [{ "type": "date", "value": "2026-02-30" }],
+        "seen": [{ "type": "date_time", "value": "yesterday" }],
+        "site": [{ "type": "link", "value": { "url": "javascript:alert(1)", "title": "" } }],
+        "colour": [{ "type": "text", "value": "green" }],
+        "contact": [{ "type": "text", "value": "not an address" }],
+        "height": [{ "type": "text", "value": "tall" }],
+        "pick": [{ "type": "ref", "value": secret }],
+    });
+    let reply = ada
+        .post("/user/account/profile", json!({ "fields": bad }))
+        .await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let errors = reply.props()["errors"].clone();
+    for name in [
+        "born", "seen", "site", "colour", "contact", "height", "pick",
+    ] {
+        assert!(errors[format!("fields.{name}")].is_string(), "{name}");
+    }
+    // Nothing was saved, and the secret title was not sent.
+    let after = ada.get("/user/account").await;
+    assert_eq!(after.props()["profile"]["values"], good);
+    assert!(!after.body.contains("Secret plans") && !reply.body.contains("Secret plans"));
+
+    // A reference to content that its owner cannot view, such as one that an
+    // administrator chose, is kept but its title is not shown.
+    let hidden = json!({ "pick": [{ "type": "ref", "value": secret }] });
+    sqlx::query("UPDATE users SET fields = $1 WHERE name = 'ada'")
+        .bind(&hidden)
+        .execute(&db)
+        .await
+        .unwrap();
+    let shown = ada.get("/user/account").await;
+    assert!(!shown.body.contains("Secret plans"));
+    assert_eq!(shown.props()["profile"]["content"], json!([]));
+    let again = ada
+        .post("/user/account/profile", json!({ "fields": hidden }))
+        .await;
+    assert_eq!(again.status, StatusCode::SEE_OTHER);
 }
 
 #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]

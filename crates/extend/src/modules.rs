@@ -3,7 +3,7 @@ use std::sync::Arc;
 use rustpal_auth::{AccountPermissions, PermissionRegistry};
 use rustpal_core::{FieldType, PluginRegistry};
 use rustpal_layout::BlockType;
-use rustpal_system::{ScheduledTask, StatusCheck, StatusChecks};
+use rustpal_system::{JobHandler, ScheduledTask, StatusCheck, StatusChecks};
 
 use crate::{AdminLink, Module, SiteDefinition, link::ShownLink};
 
@@ -109,6 +109,13 @@ impl Modules {
         self.0
             .iter()
             .flat_map(|module| module.scheduled_tasks())
+            .collect()
+    }
+
+    pub fn job_handlers(&self) -> Vec<Arc<dyn JobHandler>> {
+        self.0
+            .iter()
+            .flat_map(|module| module.job_handlers())
             .collect()
     }
 }

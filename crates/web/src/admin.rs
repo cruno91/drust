@@ -11,7 +11,7 @@ use rustpal_auth::{
 };
 use rustpal_entity::{
     ADMINISTER_CONTENT_TYPES, AccountSettings, ContentType, Error as EntityError, Node, Operation,
-    State as ContentState,
+    PROFILE_FIELD_TYPES, State as ContentState,
 };
 use rustpal_extend::SiteDefinition;
 use serde::Deserialize;
@@ -451,14 +451,17 @@ pub(crate) async fn update_user(
 }
 
 async fn settings_props(app: &App) -> Result<Value> {
+    let field_types: Vec<_> = PROFILE_FIELD_TYPES
+        .iter()
+        .filter_map(|id| app.content.field_types.get(id))
+        .map(|field_type| json!({ "id": field_type.id(), "label": field_type.label() }))
+        .collect();
     Ok(json!({
         "settings": app.content.account_settings().await?,
-        "fieldTypes": [
-            { "id": "text", "label": "Text" },
-            { "id": "long_text", "label": "Long text" },
-            { "id": "integer", "label": "Whole number" },
-            { "id": "boolean", "label": "Yes or no" },
-        ],
+        "fieldTypes": field_types,
+        "contentTypes": app.content.types().await?.iter()
+            .map(|kind| json!({ "id": kind.id, "label": kind.label }))
+            .collect::<Vec<_>>(),
     }))
 }
 

@@ -182,6 +182,9 @@ async fn serve(db: sqlx::PgPool) -> anyhow::Result<()> {
     for task in modules.scheduled_tasks() {
         system.add_task(task);
     }
+    for handler in modules.job_handlers() {
+        system.register_job(handler)?;
+    }
     let work = tokio::spawn(system.run(work_stopped));
     let result = axum::serve(listener, router)
         .with_graceful_shutdown(async { drop(tokio::signal::ctrl_c().await) })

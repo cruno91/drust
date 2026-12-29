@@ -138,18 +138,6 @@ impl Mailer {
         (mailer, outbox)
     }
 
-    /// Sends the message without making the caller wait for the mail server,
-    /// so that how long a request takes does not depend on whether an email was
-    /// sent. Failures are logged.
-    pub fn send_in_background(&self, message: Message) {
-        let mailer = self.clone();
-        tokio::spawn(async move {
-            if let Err(error) = mailer.send(message).await {
-                tracing::error!(?error, "could not send an email");
-            }
-        });
-    }
-
     pub async fn send(&self, message: Message) -> Result<()> {
         match &self.transport {
             Transport::Smtp(smtp) => {
@@ -293,13 +281,6 @@ mod tests {
                 "{url}"
             );
         }
-    }
-
-    #[tokio::test]
-    async fn background_messages_arrive() {
-        let (mailer, outbox) = Mailer::memory();
-        mailer.send_in_background(message("ann@example.com"));
-        assert_eq!(outbox.wait_for(1).await.len(), 1);
     }
 
     #[test]

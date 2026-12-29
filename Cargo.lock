@@ -2034,6 +2034,7 @@ dependencies = [
  "rustpal-db",
  "rustpal-entity",
  "rustpal-layout",
+ "rustpal-mail",
  "rustpal-media",
  "rustpal-system",
  "rustpal-views",
@@ -2068,6 +2069,8 @@ name = "rustpal-mail"
 version = "0.1.0"
 dependencies = [
  "lettre",
+ "reqwest",
+ "serde_json",
  "thiserror",
  "tokio",
  "tracing",

@@ -307,6 +307,48 @@ async fn account_settings_are_moved_and_checked(db: PgPool) {
 }
 
 #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn profile_fields_of_every_allowed_type_survive_export_and_import(db: PgPool) {
+    let site = Site::new(db).await;
+    let mut items = site.items().await;
+    let accounts = json!({ "registration": "visitors", "fields": [
+        { "name": "born", "label": "Born", "field_type": "date" },
+        { "name": "seen", "label": "Seen", "field_type": "date_time" },
+        { "name": "site", "label": "Site", "field_type": "link", "multiple": true },
+        { "name": "colour", "label": "Colour", "field_type": "list",
+            "options": [{ "key": "red", "label": "Red" }] },
+        { "name": "contact", "label": "Contact", "field_type": "email", "required": true },
+        { "name": "height", "label": "Height", "field_type": "decimal" },
+        { "name": "pick", "label": "Pick", "field_type": "content", "content_types": ["page"] },
+    ] });
+    items.insert("accounts".into(), accounts.clone());
+    site.import(&items).await;
+    // What was saved is what comes out again, with nothing lost or added.
+    let exported = site.items().await;
+    assert_eq!(exported["accounts"], accounts);
+    assert!(!site.check(&exported).await.has_changes());
+
+    // A content reference to a type that the file does not have is refused.
+    let mut broken = exported.clone();
+    broken.insert(
+        "accounts".into(),
+        json!({ "registration": "visitors", "fields": [
+            { "name": "pick", "label": "Pick", "field_type": "content", "content_types": ["nothing"] },
+        ] }),
+    );
+    let report = site.check(&broken).await;
+    assert_eq!(report.problems.len(), 1, "{:?}", report.problems);
+    assert!(report.problems[0].starts_with("accounts:"));
+    // A list without options is refused too.
+    broken.insert(
+        "accounts".into(),
+        json!({ "registration": "visitors", "fields": [
+            { "name": "colour", "label": "Colour", "field_type": "list" },
+        ] }),
+    );
+    assert_eq!(site.check(&broken).await.problems.len(), 1);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
 async fn files_without_account_settings_mean_the_defaults(db: PgPool) {
     let site = Site::new(db).await;
     let current = site.content.account_settings().await.unwrap();

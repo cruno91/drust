@@ -3,7 +3,7 @@
   import { Link, router } from '@inertiajs/svelte';
   import { untrack } from 'svelte';
   import Field from '../lib/Field.svelte';
-  import type { Errors } from '../lib/types';
+  import type { Errors, ListOption } from '../lib/types';
 
   interface ProfileField {
     name: string;
@@ -12,6 +12,8 @@
     required: boolean;
     multiple: boolean;
     vocabulary: string | null;
+    options: ListOption[];
+    content_types: string[];
   }
   interface Settings {
     registration: 'admins_only' | 'visitors' | 'visitors_with_approval';
@@ -20,14 +22,27 @@
   interface Props {
     settings: Settings;
     fieldTypes: { id: string; label: string }[];
+    /** The content types that content references may be limited to. */
+    contentTypes: { id: string; label: string }[];
     errors: Errors;
   }
-  let { settings, fieldTypes, errors }: Props = $props();
+  let { settings, fieldTypes, contentTypes, errors }: Props = $props();
 
   // Kept as it was when the form opened, so that the server can tell whether
   // someone else has changed it since.
   const original = untrack(() => $state.snapshot(settings));
-  let form = $state(untrack(() => $state.snapshot(settings)));
+  let form = $state(
+    untrack(() => {
+      const copy = $state.snapshot(settings);
+      // Settings that a field type does not use are not saved, so they are missing.
+      copy.fields = copy.fields.map((field) => ({
+        ...field,
+        options: field.options ?? [],
+        content_types: field.content_types ?? [],
+      }));
+      return copy;
+    }),
+  );
 
   const modes = [
     ['admins_only', 'Only administrators add people'],
@@ -43,12 +58,25 @@
       required: false,
       multiple: false,
       vocabulary: null,
+      options: [],
+      content_types: [],
     });
   }
 
   function save(event: SubmitEvent) {
     event.preventDefault();
-    router.post('/admin/people/settings', { original, changed: $state.snapshot(form) } as any);
+    const changed = $state.snapshot(form);
+    router.post('/admin/people/settings', {
+      original,
+      changed: {
+        ...changed,
+        fields: changed.fields.map(({ options, content_types, ...field }) => ({
+          ...field,
+          ...(field.field_type === 'list' ? { options } : {}),
+          ...(field.field_type === 'content' ? { content_types } : {}),
+        })),
+      },
+    } as any);
   }
 </script>
 
@@ -86,8 +114,61 @@
           {/each}
         </select>
       </Field>
+      {#if field.field_type === 'list'}
+        <fieldset class="field">
+          <legend>Options</legend>
+          {#each field.options as option, optionIndex}
+            <div class="row">
+              <input
+                type="text"
+                aria-label={`Option ${optionIndex + 1} label`}
+                placeholder="Label"
+                bind:value={option.label}
+              />
+              <input
+                type="text"
+                aria-label={`Option ${optionIndex + 1} key`}
+                placeholder="key"
+                bind:value={option.key}
+              />
+              <button type="button" class="plain" onclick={() => field.options.splice(optionIndex, 1)}>
+                Remove
+              </button>
+            </div>
+          {/each}
+          <button
+            type="button"
+            class="secondary"
+            onclick={() => field.options.push({ key: '', label: '' })}
+          >
+            Add option
+          </button>
+          <span class="muted">Keys use lowercase letters, digits and underscores.</span>
+          {#if errors[`fields.${index}.options`]}
+            <span class="error" role="alert">{errors[`fields.${index}.options`]}</span>
+          {/if}
+        </fieldset>
+      {/if}
+      {#if field.field_type === 'content'}
+        <fieldset class="field">
+          <legend>Content types to choose from</legend>
+          {#each contentTypes as option (option.id)}
+            <label class="check">
+              <input type="checkbox" value={option.id} bind:group={field.content_types} />
+              {option.label}
+            </label>
+          {/each}
+          <span class="muted">Choose none to allow any content.</span>
+          {#if errors[`fields.${index}.content_types`]}
+            <span class="error" role="alert">{errors[`fields.${index}.content_types`]}</span>
+          {/if}
+        </fieldset>
+      {/if}
       <div class="row">
         <label class="check"><input type="checkbox" bind:checked={field.required} /> Required</label>
+        <label class="check">
+          <input type="checkbox" bind:checked={field.multiple} /> Several values
+        </label>
         <button type="button" class="plain" onclick={() => form.fields.splice(index, 1)}>
           Remove
         </button>

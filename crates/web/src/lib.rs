@@ -61,7 +61,6 @@ pub struct App {
     secure_cookies: bool,
     renderer: Option<Renderer>,
     behind_proxy: bool,
-    mailer: Mailer,
     site_url: String,
     modules: Arc<Modules>,
 }
@@ -114,9 +113,12 @@ impl App {
             secure_cookies,
             renderer: None,
             behind_proxy: false,
-            mailer: Mailer::log("rustpal@localhost"),
             site_url: "http://localhost".to_owned(),
         };
+        // Until `with_mail`, email is written to the log.
+        app.modules = Arc::new(app.modules.as_ref().clone().with(Arc::new(
+            rustpal_extend::mail::MailModule(Mailer::log("rustpal@localhost")),
+        )));
         // The checks must describe the settings that are in use.
         app.update_web_module();
         Ok(app)
@@ -163,7 +165,12 @@ impl App {
     /// such as `https://example.com`. Without this, email is written to the log.
     #[must_use]
     pub fn with_mail(mut self, mailer: Mailer, site_url: &str) -> Self {
-        self.mailer = mailer;
+        self.modules = Arc::new(
+            self.modules
+                .as_ref()
+                .clone()
+                .with(Arc::new(rustpal_extend::mail::MailModule(mailer))),
+        );
         self.site_url = site_url.to_owned();
         self
     }

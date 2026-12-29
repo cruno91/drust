@@ -3,7 +3,7 @@ use std::sync::Arc;
 use rustpal_auth::Permission;
 use rustpal_core::FieldType;
 use rustpal_layout::BlockType;
-use rustpal_system::{ScheduledTask, StatusCheck};
+use rustpal_system::{JobHandler, ScheduledTask, StatusCheck};
 
 use crate::{AdminLink, SiteDefinition};
 
@@ -39,6 +39,11 @@ pub trait Module: Send + Sync {
     }
 
     fn scheduled_tasks(&self) -> Vec<Arc<dyn ScheduledTask>> {
+        vec![]
+    }
+
+    /// Handlers for the background jobs that the module adds.
+    fn job_handlers(&self) -> Vec<Arc<dyn JobHandler>> {
         vec![]
     }
 }

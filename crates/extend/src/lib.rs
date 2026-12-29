@@ -14,6 +14,7 @@
 
 mod built_in;
 mod link;
+pub mod mail;
 mod module;
 mod modules;
 mod site;
