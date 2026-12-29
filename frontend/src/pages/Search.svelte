@@ -67,8 +67,10 @@
   {#each results as result (result.id)}
     <article class="teaser">
       <h2><Link href={result.url}>{result.title}</Link></h2>
-      <!-- eslint-disable-next-line svelte/no-at-html-tags -->
-      <p>{@html result.snippet}</p>
+      {#if result.snippet}
+        <!-- eslint-disable-next-line svelte/no-at-html-tags -->
+        <p>{@html result.snippet}</p>
+      {/if}
       <p class="muted">{labelOf(result.type)}</p>
     </article>
   {/each}

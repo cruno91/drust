@@ -309,3 +309,19 @@ async fn changing_a_content_type_asks_for_a_reindex(db: PgPool) {
     // One that has not started is enough.
     assert_eq!((before, after), (0, 1));
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn snippets_come_from_the_text_and_do_not_repeat_the_title(db: PgPool) {
+    let content = content(&db, "simple", false).await;
+    content
+        .save(node("Zebra crossing", "Some words about roads"), None)
+        .await
+        .unwrap();
+    let query = SearchQuery {
+        text: "zebra".into(),
+        ..Default::default()
+    };
+    let page = content.search_published(&query).await.unwrap();
+    assert_eq!(page.hits.len(), 1);
+    assert!(!page.hits[0].snippet.contains("Zebra"));
+}

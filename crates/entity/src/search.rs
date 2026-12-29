@@ -177,7 +177,8 @@ pub(crate) async fn index_node(
     .await?
     .join(" ");
 
-    let body = limited(&format!("{} {text}", live.title), BODY_LIMIT);
+    // The title is shown above the snippet, so the snippet is of the text.
+    let body = limited(&text, BODY_LIMIT);
     sqlx::query!(
         "INSERT INTO search_index (entity_id, langcode, bundle, revision_id, document, body)
         VALUES ($1, $2, $3, $4,
