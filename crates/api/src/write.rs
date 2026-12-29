@@ -96,7 +96,7 @@ pub(crate) async fn delete(
         let (_, latest) = api.content.version_to_edit(node.clone()).await?;
         check_version(&latest, expected)?;
     }
-    api.content.delete(&node).await?;
+    api.content.delete_as(&node, caller.account.id()).await?;
     tracing::info!(
         target: "audit",
         user = caller.account.id().map(|id| id.0),

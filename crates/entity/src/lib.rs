@@ -19,7 +19,7 @@ pub use access::{
 };
 pub use accounts::{AccountSettings, PROFILE_FIELD_TYPES, Registration};
 pub use config::IMAGE_STYLE_PREFIX;
-pub use content::{Content, LANGCODE, NodePresave, Revision};
+pub use content::{CONTENT_EVENT_JOB, Content, LANGCODE, NodePresave, Revision};
 pub use content_type::{
     ContentType, FieldDefinition, ListOption, TypeContext, id_error, path_error,
 };

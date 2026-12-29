@@ -13,6 +13,7 @@
 //! depend on this one.
 
 mod built_in;
+mod events;
 mod link;
 pub mod mail;
 mod module;
@@ -21,6 +22,7 @@ mod route;
 mod site;
 
 pub use built_in::{all as built_in_modules, auth, entity, layout, media, system, views};
+pub use events::subscriber_job;
 pub use link::{AdminLink, Requires, ShownLink};
 pub use module::Module;
 pub use modules::{Error, Modules, Result};

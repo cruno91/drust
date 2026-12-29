@@ -179,7 +179,11 @@ async fn serve(db: sqlx::PgPool) -> anyhow::Result<()> {
     for task in modules.scheduled_tasks() {
         system.add_task(task);
     }
-    for handler in modules.job_handlers() {
+    for handler in modules
+        .job_handlers()
+        .into_iter()
+        .chain(modules.content_event_handlers(&db)?)
+    {
         system.register_job(handler)?;
     }
     let work = tokio::spawn(system.run(work_stopped));
