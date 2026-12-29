@@ -156,6 +156,9 @@ async fn serve(db: sqlx::PgPool) -> anyhow::Result<()> {
         tracing::warn!("SITE_URL is not set, so links in email will only work on this computer");
         format!("http://{address}")
     });
+    if !matches!(rustpal_core::SecretKey::from_env(), Ok(Some(_))) {
+        tracing::warn!("SECRET_KEY is not set or not valid, so webhooks are off");
+    }
     if env::var("SMTP_URL").is_err() {
         tracing::warn!("SMTP_URL is not set, so email is written to the log instead of sent");
     }

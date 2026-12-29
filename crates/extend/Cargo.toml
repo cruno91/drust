@@ -15,6 +15,7 @@ rustpal-layout.workspace = true
 rustpal-media.workspace = true
 rustpal-system.workspace = true
 rustpal-views.workspace = true
+rustpal-webhooks.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true

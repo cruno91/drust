@@ -27,6 +27,8 @@ Set these in `.env`:
 | Variable | Meaning |
 |---|---|
 | `SITE_URL` | The address of the site, such as `https://example.com`. Links in email start with it. Set it in production: without it, links only work on the computer that runs the site. |
+| `SECRET_KEY` | 32 random bytes in base64 (`openssl rand -base64 32`). It encrypts the signing secrets of webhooks. Without it, webhooks are off and the status page says so. Keep it with your other secrets and back it up: if it is lost, make new webhook secrets. |
+| `WEBHOOKS_ALLOW_PRIVATE` | `1` lets webhooks use `http` and addresses inside your network. For development only. |
 | `SMTP_URL` | The mail server, such as `smtps://user:password@mail.example.com:465`, or `smtp://user:password@mail.example.com:587?tls=required`. A password is refused unless the connection is encrypted (or the host is `localhost`). Without it, email is written to the log instead of being sent. |
 | `MAIL_FROM` | The address that email comes from. |
 
@@ -68,6 +70,21 @@ curl http://127.0.0.1:3000/api/v1/content/article \
   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"title": "Hello", "fields": {"body": "<p>Hi</p>"}}'
 ```
+
+## React to content changes
+
+Every save or delete of content writes an event (`content.created`, `updated`, `published`,
+`unpublished`, `deleted`) to the job queue in the same transaction, so a change that is rolled back
+sends nothing. There are two ways to use them:
+
+- **Webhooks:** at `/admin/config/webhooks` (permission `administer webhooks`) add an address and choose
+  events and content types. Each request is signed as the [Standard Webhooks](https://www.standardwebhooks.com)
+  specification says (`webhook-id`, `webhook-timestamp`, `webhook-signature`) and holds no field values:
+  fetch the content through the API. Addresses must be `https` and on the public internet; redirects are not
+  followed. Failed requests are tried again, and the last 100 of each webhook are shown. Secrets are shown
+  once, and are stored encrypted with `SECRET_KEY`. Webhooks are not part of an export.
+- **In Rust:** return a `ContentSubscriber` from `Module::content_subscribers`. Each subscriber gets its own
+  job, so one that fails never holds up another. Events are not batched.
 
 ## Move a site's setup
 
@@ -225,6 +242,7 @@ is in `crates/web/src/module.rs`.
 | `transfer` | Export and import of a site's setup |
 | `views` | Lists of content, built from filters and sorting |
 | `layout` | Menus, blocks and site settings |
+| `webhooks` | Signed requests to other websites when content changes |
 | `system` | Background jobs, scheduled tasks, the log and the status report |
 | `extend` | The module API, and the modules of the crates above it |
 | `web` | HTTP routes, and the `rustpal` command |

@@ -2719,7 +2719,8 @@ async fn administration_links_come_from_the_modules_and_respect_permissions(db: 
             "People",
             "Permissions",
             "Status",
-            "Log"
+            "Log",
+            "Webhooks"
         ]
     );
     let props = admin.get("/").await.props();
@@ -3952,5 +3953,165 @@ async fn a_module_cannot_reuse_the_id_of_another(db: PgPool) {
             .err()
             .unwrap();
         assert!(error.to_string().contains(id), "{error}");
+    }
+}
+
+mod webhook_pages {
+    use rustpal_core::SecretKey;
+    use rustpal_webhooks::{Key, Webhooks};
+
+    use super::*;
+
+    const KEY: &str = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
+
+    /// A site where webhooks have a key, and may use local addresses.
+    async fn site(db: &PgPool, key: Option<&str>) -> Client {
+        setup(db, "admin", PASSWORD).await.unwrap();
+        let files = Arc::new(InMemory::new());
+        let key = key.map_or(Key::Missing, |key| {
+            Key::Ready(SecretKey::parse(key).unwrap())
+        });
+        let hooks = Webhooks::new(db.clone(), key, true);
+        let modules = rustpal_web::modules_with(db, files.clone(), vec![])
+            .unwrap()
+            .with(rustpal_extend::webhooks_with(hooks));
+        let app = App::with_modules(db.clone(), files, Assets::default(), true, modules).unwrap();
+        Client {
+            router: router(app),
+            cookie: None,
+        }
+    }
+
+    fn hook() -> Value {
+        json!({
+            "label": "Rebuild",
+            "url": "http://127.0.0.1:9/hook",
+            "events": ["content.published"],
+            "content_types": [],
+            "active": true
+        })
+    }
+
+    #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+    async fn only_people_with_the_permission_see_the_pages(db: PgPool) {
+        let visitor = site(&db, Some(KEY)).await;
+        let admin = visitor.log_in("admin").await;
+        admin
+            .post("/admin/roles", json!({ "id": "editor", "label": "Editor" }))
+            .await;
+        let role = rustpal_auth::RoleId::new("editor").unwrap();
+        User::create(&db, "ed", PASSWORD, &[role]).await.unwrap();
+        let ed = visitor.log_in("ed").await;
+
+        for url in [
+            "/admin/config/webhooks",
+            "/admin/config/add-webhook",
+            "/admin/config/webhooks/1",
+        ] {
+            assert_ne!(admin.get(url).await.status, StatusCode::FORBIDDEN, "{url}");
+            assert_eq!(ed.get(url).await.status, StatusCode::FORBIDDEN, "{url}");
+            assert_ne!(visitor.get(url).await.status, StatusCode::OK, "{url}");
+        }
+        for url in [
+            "/admin/config/add-webhook",
+            "/admin/config/webhooks/1",
+            "/admin/config/webhooks/1/secret",
+            "/admin/config/webhooks/1/test",
+            "/admin/config/webhooks/1/delete",
+        ] {
+            assert_eq!(
+                ed.post(url, hook()).await.status,
+                StatusCode::FORBIDDEN,
+                "{url}"
+            );
+        }
+        let count = sqlx::query_scalar!("SELECT count(*) FROM webhook")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        assert_eq!(count, Some(0));
+        assert!(!link_labels(&ed.get("/").await.props()).contains(&"Webhooks".to_owned()));
+        assert!(link_labels(&admin.get("/").await.props()).contains(&"Webhooks".to_owned()));
+    }
+
+    #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+    async fn the_secret_is_shown_once_when_the_webhook_is_made(db: PgPool) {
+        let admin = site(&db, Some(KEY)).await.log_in("admin").await;
+        let made = admin.post("/admin/config/add-webhook", hook()).await;
+        assert_eq!(made.status, StatusCode::OK);
+        let secret = made.props()["secret"].as_str().unwrap().to_owned();
+        assert!(secret.starts_with("whsec_"));
+
+        for url in ["/admin/config/webhooks", "/admin/config/webhooks/1"] {
+            let page = admin.get(url).await;
+            assert_eq!(page.status, StatusCode::OK, "{url}");
+            assert!(
+                !page.body.contains(&secret) && !page.body.contains("whsec_"),
+                "{url}"
+            );
+        }
+        let newer = admin
+            .post("/admin/config/webhooks/1/secret", json!({}))
+            .await;
+        assert_ne!(newer.props()["secret"].as_str().unwrap(), secret);
+        let stored = sqlx::query_scalar!("SELECT secret FROM webhook")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        assert!(!String::from_utf8_lossy(&stored).contains("whsec_"));
+    }
+
+    #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+    async fn a_mistake_is_shown_next_to_its_field_and_nothing_is_saved(db: PgPool) {
+        let admin = site(&db, Some(KEY)).await.log_in("admin").await;
+        let mut wrong = hook();
+        wrong["events"] = json!([]);
+        wrong["label"] = json!(" ");
+        let reply = admin.post("/admin/config/add-webhook", wrong).await;
+        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+        let errors = &reply.props()["errors"];
+        assert!(errors["events"].is_string() && errors["label"].is_string());
+        let count = sqlx::query_scalar!("SELECT count(*) FROM webhook")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        assert_eq!(count, Some(0));
+    }
+
+    #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+    async fn without_secret_key_the_pages_and_the_status_page_say_that_webhooks_are_off(
+        db: PgPool,
+    ) {
+        let admin = site(&db, None).await.log_in("admin").await;
+        let list = admin.get("/admin/config/webhooks").await.props();
+        assert!(list["off"].as_str().unwrap().contains("SECRET_KEY"));
+        let reply = admin.post("/admin/config/add-webhook", hook()).await;
+        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+        let status = admin.get("/admin/reports/status").await.props();
+        let (severity, message) = check_message(&status, "Webhooks");
+        assert_eq!(severity, "problem");
+        assert!(message.contains("SECRET_KEY"), "{message}");
+    }
+
+    #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+    async fn a_test_request_is_queued_and_a_webhook_can_be_deleted(db: PgPool) {
+        let admin = site(&db, Some(KEY)).await.log_in("admin").await;
+        admin.post("/admin/config/add-webhook", hook()).await;
+        let reply = admin.post("/admin/config/webhooks/1/test", json!({})).await;
+        assert_eq!(reply.status, StatusCode::SEE_OTHER);
+        let queued =
+            sqlx::query_scalar!("SELECT count(*) FROM jobs WHERE kind = 'webhook.deliver'")
+                .fetch_one(&db)
+                .await
+                .unwrap();
+        assert_eq!(queued, Some(1));
+        let reply = admin
+            .post("/admin/config/webhooks/1/delete", json!({}))
+            .await;
+        assert_eq!(reply.status, StatusCode::SEE_OTHER);
+        assert_eq!(
+            admin.get("/admin/config/webhooks/1").await.status,
+            StatusCode::NOT_FOUND
+        );
     }
 }

@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT webhook.label AS \"label!\" FROM webhook\n            WHERE active AND (\n                SELECT count(*) FILTER (WHERE status IS NULL OR status NOT BETWEEN 200 AND 299)\n                FROM (\n                    SELECT status FROM webhook_delivery\n                    WHERE webhook_id = webhook.id ORDER BY at DESC, id DESC LIMIT $1\n                ) AS recent\n            ) = $1\n            ORDER BY webhook.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "label!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "webhook",
+            "name": "label"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "b2ad343c6e68f5e4e0398b30e5286292e3828e1bd945e1ca26404a0b72b98645"
+}

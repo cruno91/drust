@@ -173,3 +173,21 @@ export interface StateChange {
   /** Whether visitors can see a version in this state. */
   published: boolean;
 }
+
+export interface Webhook {
+  id: number;
+  label: string;
+  url: string;
+  events: string[];
+  content_types: string[];
+  active: boolean;
+}
+
+export interface WebhookDelivery {
+  id: number;
+  event: { type?: string };
+  status: number | null;
+  error: string | null;
+  duration_ms: number | null;
+  at: string;
+}
