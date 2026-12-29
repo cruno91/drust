@@ -15,7 +15,7 @@ use crate::{
     Api,
     cache::Tags,
     caller::Caller,
-    content::{can_view, pairs, represent_any},
+    content::{can_view, pairs, represent_any, viewable},
     include::Options,
     problem::{Problem, Result},
 };
@@ -68,7 +68,8 @@ pub(crate) async fn route(
         },
     };
     if let Some(node) = node {
-        let Some(id) = node.id.filter(|_| can_view(&caller, &node)) else {
+        let allowed = can_view(&api, &caller, &node).await?;
+        let Some(id) = node.id.filter(|_| allowed) else {
             return Err(Problem::not_found());
         };
         let uuid = crate::content::uuid(&api.db, id).await?;
@@ -125,7 +126,7 @@ pub(crate) async fn site(State(api): State<Api>, caller: Caller) -> Result<Respo
     let site = api.layout.site().await?;
     let front_page = match site.front_page {
         Some(LinkTarget::Node(id)) => match api.content.load(id).await? {
-            Some(node) if can_view(&caller, &node) => {
+            Some(node) if can_view(&api, &caller, &node).await? => {
                 Some(content(&node, &crate::content::uuid(&api.db, id).await?))
             }
             _ => None,
@@ -171,8 +172,8 @@ pub(crate) async fn view(
         }
         Err(error) => return Err(error.into()),
     };
-    let mut nodes = results.nodes;
-    nodes.retain(|node| can_view(&caller, node));
+    let nodes = results.nodes;
+    let nodes = viewable(&api, &caller, nodes).await?;
     let included = crate::include::included(&api, &caller, &nodes, &options).await?;
     let tags = Tags::of_nodes(&nodes);
     let mut data: Vec<_> = represent_any(&api, nodes)

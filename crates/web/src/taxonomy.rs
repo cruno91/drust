@@ -86,7 +86,11 @@ async fn show_terms(
         .iter()
         .map(|term| json!({ "id": term.id, "name": term.name, "url": term.url() }))
         .collect();
-    let props = json!({ "vocabulary": vocabulary, "terms": terms });
+    let props = json!({
+        "vocabulary": vocabulary,
+        "terms": terms,
+        "canDelete": visitor.permissions.has(&ADMINISTER_TAXONOMY),
+    });
     if errors.is_empty() {
         return Ok(visitor.page("AdminTerms", props));
     }
@@ -163,4 +167,22 @@ pub(crate) async fn delete_term(
     let (vocabulary, term) = managed_term(&app, &visitor, id).await?;
     let result = app.content.delete_term(&term).await;
     finish(&app, &visitor, &vocabulary, result).await
+}
+
+/// Deletes a vocabulary, unless it has terms or a field uses it.
+pub(crate) async fn delete_vocabulary(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+    Path(id): Path<String>,
+) -> Result<Response> {
+    visitor.require(&ADMINISTER_TAXONOMY)?;
+    let vocabulary = app.content.vocabulary(&id).await?;
+    match app.content.delete_vocabulary(&id).await {
+        Ok(()) => {
+            tracing::info!(target: "audit", user = crate::admin::actor(&visitor), vocabulary = id, "vocabulary deleted");
+            Ok(Redirect::to("/admin/taxonomy").into_response())
+        }
+        Err(EntityError::Invalid(errors)) => show_terms(&app, &visitor, &vocabulary, &errors).await,
+        Err(error) => Err(error.into()),
+    }
 }

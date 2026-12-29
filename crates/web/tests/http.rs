@@ -4194,6 +4194,372 @@ mod webhook_pages {
     }
 }
 
+fn draft_article(title: &str, alias: &str) -> Value {
+    let mut node = article(title, None);
+    node["state"] = json!("draft");
+    node["alias"] = json!(alias);
+    node
+}
+
+/// The items of the content list as the bulk action takes them.
+fn items(list: &Value) -> Value {
+    let items = list["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|node| json!({ "id": node["id"], "revision": node["revision"] }));
+    Value::Array(items.collect())
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn bulk_publishing_skips_what_the_visitor_may_not_publish_and_says_so(db: PgPool) {
+    let (visitor, admin, ada) = moderated_site(&db).await;
+    admin
+        .post("/node/add/article", draft_article("One", "/one"))
+        .await;
+    admin
+        .post("/node/add/article", draft_article("Two", "/two"))
+        .await;
+    let list = ada.get("/admin/content?state=draft").await.props();
+    assert_eq!(list["total"], 2);
+    let publish =
+        |items: Value| json!({ "action": "transition", "state": "published", "items": items });
+
+    let reply = ada.post("/admin/content/bulk", publish(items(&list))).await;
+    let report = reply.props()["report"].clone();
+    assert_eq!(report["done"], 0);
+    assert_eq!(report["refused"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        report["refused"][0]["reason"],
+        "You are not allowed to do this."
+    );
+    assert_eq!(visitor.get("/one").await.status, StatusCode::FORBIDDEN);
+
+    // One item of the two goes through for someone who may publish.
+    let list = admin.get("/admin/content?state=draft").await.props();
+    let reply = admin
+        .post("/admin/content/bulk", publish(items(&list)))
+        .await;
+    let report = reply.props()["report"].clone();
+    assert_eq!(
+        (report["done"].clone(), report["action"].clone()),
+        (json!(2), json!("moved to “Published”"))
+    );
+    assert_eq!(visitor.get("/one").await.status, StatusCode::OK);
+    assert_eq!(visitor.get("/two").await.status, StatusCode::OK);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_bulk_action_on_content_that_changed_in_the_meantime_reports_it(db: PgPool) {
+    let (visitor, admin, _ada) = moderated_site(&db).await;
+    admin
+        .post("/node/add/article", draft_article("One", "/one"))
+        .await;
+    let list = admin.get("/admin/content?state=draft").await.props();
+    let stale = items(&list);
+    // Someone else saves another version.
+    let id = list["nodes"][0]["id"].clone();
+    let form = admin.get(&format!("/node/{id}/edit")).await.props();
+    let mut changed = draft_article("One, changed", "/one");
+    changed["revision"] = form["node"]["revision"].clone();
+    admin.post(&format!("/node/{id}/edit"), changed).await;
+
+    let action = json!({ "action": "transition", "state": "published", "items": stale });
+    let report = admin.post("/admin/content/bulk", action).await.props()["report"].clone();
+    assert_eq!(report["done"], 0);
+    assert_eq!(
+        report["refused"][0]["reason"],
+        "Someone else changed it. Open it and try again."
+    );
+    assert_eq!(visitor.get("/one").await.status, StatusCode::FORBIDDEN);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn bulk_actions_take_at_most_a_hundred_items_and_only_from_people_logged_in(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    let many: Vec<Value> = (1..=101)
+        .map(|id| json!({ "id": id, "revision": 1 }))
+        .collect();
+    let reply = admin
+        .post(
+            "/admin/content/bulk",
+            json!({ "action": "delete", "items": many }),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(reply.body.contains("at most 100"), "{}", reply.body);
+    let none = admin
+        .post(
+            "/admin/content/bulk",
+            json!({ "action": "delete", "items": [] }),
+        )
+        .await;
+    assert_eq!(none.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let one = json!({ "action": "delete", "items": [{ "id": 1, "revision": 1 }] });
+    assert_eq!(
+        visitor.post("/admin/content/bulk", one).await.status,
+        StatusCode::FORBIDDEN
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn bulk_delete_checks_each_item_as_a_single_delete_would(db: PgPool) {
+    let (visitor, admin, ada) = moderated_site(&db).await;
+    admin
+        .post("/node/add/article", draft_article("One", "/one"))
+        .await;
+    admin
+        .post("/node/add/article", draft_article("Two", "/two"))
+        .await;
+    let list = admin.get("/admin/content").await.props();
+    let delete = json!({ "action": "delete", "items": items(&list) });
+    // Ada may edit articles but not delete them.
+    let report = ada
+        .post("/admin/content/bulk", delete.clone())
+        .await
+        .props()["report"]
+        .clone();
+    assert_eq!(
+        (
+            report["done"].clone(),
+            report["refused"].as_array().unwrap().len()
+        ),
+        (json!(0), 2)
+    );
+    let report = admin.post("/admin/content/bulk", delete).await.props()["report"].clone();
+    assert_eq!(report["done"], 2);
+    assert_eq!(report["action"], "deleted");
+    assert_eq!(admin.get("/admin/content").await.props()["total"], 0);
+    let _ = visitor;
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn the_content_list_filters_by_title_and_type_and_counts_what_it_shows(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    for (title, alias) in [("Alpha one", "/a1"), ("Alpha two", "/a2"), ("Beta", "/b")] {
+        let mut node = article(title, None);
+        node["alias"] = json!(alias);
+        admin.post("/node/add/article", node).await;
+    }
+    let list = admin.get("/admin/content?q=alpha").await.props();
+    assert_eq!(
+        (
+            list["total"].clone(),
+            list["nodes"].as_array().unwrap().len()
+        ),
+        (json!(2), 2)
+    );
+    assert_eq!(list["q"], "alpha");
+    let list = admin
+        .get("/admin/content?q=&type=article&page=7")
+        .await
+        .props();
+    assert_eq!(
+        (
+            list["total"].clone(),
+            list["page"].clone(),
+            list["pages"].clone()
+        ),
+        (json!(3), json!(1), json!(1))
+    );
+    assert_eq!(
+        admin.get("/admin/content?type=nothing").await.props()["total"],
+        0
+    );
+    assert_eq!(
+        visitor.get("/admin/content").await.status,
+        StatusCode::FORBIDDEN
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_content_type_is_deleted_by_those_who_may_and_only_when_unused(db: PgPool) {
+    let (_visitor, admin, ada) = moderated_site(&db).await;
+    admin.post("/node/add/article", article("Live", None)).await;
+    assert_eq!(
+        ada.post("/admin/types/article/delete", json!({}))
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+    let refused = admin.post("/admin/types/article/delete", json!({})).await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        refused.body.contains("1 piece of content"),
+        "{}",
+        refused.body
+    );
+    admin
+        .post(
+            "/admin/types",
+            json!({ "id": "spare", "label": "Spare", "fields": [] }),
+        )
+        .await;
+    let reply = admin.post("/admin/types/spare/delete", json!({})).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        admin.get("/admin/types/spare").await.status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_vocabulary_is_deleted_only_by_those_who_administer_taxonomy_and_when_unused(db: PgPool) {
+    let (_visitor, admin, ada) = moderated_site(&db).await;
+    admin
+        .post(
+            "/admin/taxonomy",
+            json!({ "id": "spare", "label": "Spare" }),
+        )
+        .await;
+    admin
+        .post("/admin/taxonomy/spare", json!({ "name": "One" }))
+        .await;
+    assert_eq!(
+        ada.post("/admin/taxonomy/spare/delete", json!({}))
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+    let refused = admin.post("/admin/taxonomy/spare/delete", json!({})).await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(refused.body.contains("1 term"), "{}", refused.body);
+    let term = admin.get("/admin/taxonomy/spare").await.props()["terms"][0]["id"].clone();
+    admin
+        .post(&format!("/admin/terms/{term}/delete"), json!({}))
+        .await;
+    let reply = admin.post("/admin/taxonomy/spare/delete", json!({})).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn the_history_is_paged(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let admin = visitor.log_in("admin").await;
+    admin.post("/node/add/article", article("Busy", None)).await;
+    let page = admin.get("/hello").await.props();
+    let id = page["node"]["id"].clone();
+    let mut revision = page["node"]["revision"].clone();
+    for index in 0..54 {
+        let form = admin.get(&format!("/node/{id}/edit")).await.props();
+        revision = form["node"]["revision"].clone();
+        admin
+            .post(
+                &format!("/node/{id}/edit"),
+                article(&format!("Busy {index}"), revision.as_i64()),
+            )
+            .await;
+    }
+    let _ = revision;
+    let first = admin.get(&format!("/node/{id}/history")).await.props();
+    assert_eq!(first["revisions"].as_array().unwrap().len(), 50);
+    assert_eq!(
+        (first["page"].clone(), first["pages"].clone()),
+        (json!(1), json!(2))
+    );
+    let second = admin
+        .get(&format!("/node/{id}/history?page=2"))
+        .await
+        .props();
+    assert_eq!(second["revisions"].as_array().unwrap().len(), 5);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn a_role_with_a_transition_out_of_a_state_can_see_content_in_it_and_nothing_more(
+    db: PgPool,
+) {
+    let (visitor, admin, _ada) = moderated_site(&db).await;
+    admin.post("/node/add/article", article("Old", None)).await;
+    admin
+        .post("/node/add/article", draft_article("Wip", "/wip"))
+        .await;
+    let page = admin.get("/hello").await.props();
+    let id = page["node"]["id"].clone();
+    let archive = json!({ "state": "archived", "revision": page["moderation"]["revision"] });
+    admin.post(&format!("/node/{id}/state"), archive).await;
+    admin
+        .post("/admin/roles", json!({ "id": "keeper", "label": "Keeper" }))
+        .await;
+    let grant = json!({ "role": "keeper", "permission": "use editorial transition restore", "granted": true });
+    admin.post("/admin/permissions", grant).await;
+    let role = rustpal_auth::RoleId::new("keeper").unwrap();
+    User::create(&db, "kim", PASSWORD, &[role]).await.unwrap();
+    let kim = visitor.log_in("kim").await;
+
+    assert_eq!(visitor.get("/hello").await.status, StatusCode::FORBIDDEN);
+    assert_eq!(kim.get("/hello").await.status, StatusCode::OK);
+    // Not the draft, which no transition of theirs leaves.
+    assert_eq!(kim.get("/wip").await.status, StatusCode::FORBIDDEN);
+    // Not editing, deleting or restoring.
+    assert_eq!(
+        kim.get(&format!("/node/{id}/edit")).await.status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        kim.post(&format!("/node/{id}/delete"), json!({}))
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+    let list = kim.get("/admin/content").await.props();
+    assert_eq!(list["total"], 1);
+    assert_eq!(list["nodes"][0]["title"], "Old");
+    assert_eq!(list["nodes"][0]["canEdit"], false);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn an_anonymous_role_with_a_transition_permission_still_sees_nothing_in_that_state(
+    db: PgPool,
+) {
+    let (visitor, admin, _ada) = moderated_site(&db).await;
+    admin.post("/node/add/article", article("Old", None)).await;
+    let page = admin.get("/hello").await.props();
+    let id = page["node"]["id"].clone();
+    let archive = json!({ "state": "archived", "revision": page["moderation"]["revision"] });
+    admin.post(&format!("/node/{id}/state"), archive).await;
+    assert_eq!(visitor.get("/hello").await.status, StatusCode::FORBIDDEN);
+    let grant = json!({ "role": "anonymous", "permission": "use editorial transition restore", "granted": true });
+    admin.post("/admin/permissions", grant).await;
+    assert_eq!(visitor.get("/hello").await.status, StatusCode::FORBIDDEN);
+    assert_eq!(visitor.get("/hello").await.status, StatusCode::FORBIDDEN);
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn the_bulk_report_names_only_content_the_visitor_may_view(db: PgPool) {
+    let (visitor, admin, _ada) = moderated_site(&db).await;
+    admin
+        .post("/node/add/article", draft_article("Secret plan", "/secret"))
+        .await;
+    let list = admin.get("/admin/content").await.props();
+    let id = list["nodes"][0]["id"].clone();
+    let revision = list["nodes"][0]["revision"].clone();
+    User::create(&db, "bob", PASSWORD, &[]).await.unwrap();
+    let bob = visitor.log_in("bob").await;
+    assert_eq!(bob.get("/secret").await.status, StatusCode::FORBIDDEN);
+    for items in [
+        json!([{ "id": id, "revision": revision }]),
+        json!([{ "id": id, "revision": 0 }]),
+        json!([{ "id": 999999, "revision": 0 }]),
+    ] {
+        let reply = bob
+            .post(
+                "/admin/content/bulk",
+                json!({ "action": "delete", "items": items }),
+            )
+            .await;
+        assert!(!reply.body.contains("Secret plan"), "{}", reply.body);
+        let refused = reply.props()["report"]["refused"][0].clone();
+        assert_eq!(refused["title"], Value::Null);
+        assert_eq!(
+            refused["reason"],
+            "You cannot change this, or it does not exist."
+        );
+    }
+    assert_eq!(admin.get("/admin/content").await.props()["total"], 1);
+}
+
 #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
 async fn text_with_the_nul_character_is_refused_instead_of_failing(db: PgPool) {
     let visitor = Client::site(&db).await;
@@ -5085,4 +5451,50 @@ async fn values_that_a_page_does_not_read_do_not_make_copies_in_the_cache(db: Pg
         title(visitor.get("/sizes?size=large&junk=1").await),
         "Changed"
     );
+}
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn the_history_of_an_anonymous_visitor_does_not_count_versions_a_transition_would_show(
+    db: PgPool,
+) {
+    let (visitor, admin, _ada) = moderated_site(&db).await;
+    admin.post("/node/add/article", article("Busy", None)).await;
+    let page = admin.get("/hello").await.props();
+    let id = page["node"]["id"].clone();
+    let change_state = |state: &'static str| {
+        let admin = &admin;
+        let id = id.clone();
+        async move {
+            let page = admin.get("/hello").await.props();
+            let body = json!({ "state": state, "revision": page["moderation"]["revision"] });
+            admin.post(&format!("/node/{id}/state"), body).await
+        }
+    };
+    change_state("archived").await;
+    // An archived page is not at its address for others, so go by the ID.
+    let node = format!("/node/{id}");
+    let form = admin.get(&format!("{node}/edit")).await.props();
+    let mut again = article("Busy", form["node"]["revision"].as_i64());
+    again["state"] = json!("published");
+    admin.post(&format!("{node}/edit"), again).await;
+    for index in 0..48 {
+        let form = admin.get(&format!("{node}/edit")).await.props();
+        let revision = form["node"]["revision"].as_i64();
+        admin
+            .post(
+                &format!("{node}/edit"),
+                article(&format!("Busy {index}"), revision),
+            )
+            .await;
+    }
+    for permission in ["view all revisions", "use editorial transition restore"] {
+        let grant = json!({ "role": "anonymous", "permission": permission, "granted": true });
+        admin.post("/admin/permissions", grant).await;
+    }
+    let history = visitor.get(&format!("{node}/history")).await.props();
+    assert_eq!(history["revisions"].as_array().unwrap().len(), 50);
+    // The archived version is not theirs to see, nor to count.
+    assert_eq!(history["pages"], 1);
+    let all = admin.get(&format!("{node}/history?page=2")).await.props();
+    assert_eq!(all["revisions"].as_array().unwrap().len(), 1);
 }

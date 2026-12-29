@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use axum::{
     Extension, Json,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{Method, Uri},
     response::{IntoResponse, Redirect, Response},
 };
@@ -303,7 +303,15 @@ async fn node_page(
     content_type: &ContentType,
     mut node: Node,
 ) -> Result<NodePage> {
-    let access = |operation| node.access(operation, &visitor.account, &visitor.permissions);
+    let workflow = app.content.workflow_of(content_type).await?;
+    let access = |operation| {
+        node.access_in(
+            operation,
+            &visitor.account,
+            &visitor.permissions,
+            workflow.as_ref(),
+        )
+    };
     let [view, update, delete, history] = [
         Operation::View,
         Operation::Update,
@@ -314,7 +322,7 @@ async fn node_page(
     if !view.is_allowed() {
         return Err(Error::Denied);
     }
-    let moderation = match app.content.workflow_of(content_type).await? {
+    let moderation = match workflow {
         Some(workflow) => {
             moderation_props(app, visitor, &workflow, &node, update.is_allowed()).await?
         }
@@ -336,13 +344,14 @@ async fn node_page(
 
 async fn show_node(app: &App, visitor: &Visitor, node: Node) -> Result<Response> {
     let content_type = app.content.content_type(&node.content_type).await?;
+    let workflow = app.content.workflow_of(&content_type).await?;
     let draft = node.draft.clone().filter(|draft| {
         let draft = Node {
             state: draft.state.clone(),
             published: draft.published,
             ..node.clone()
         };
-        can_view(visitor, &draft)
+        can_view_in(visitor, &draft, workflow.as_ref())
     });
     let mut page = node_page(app, visitor, &content_type, node).await?;
     if let (Some(draft), false) = (draft, page.moderation.is_null()) {
@@ -386,11 +395,11 @@ pub(crate) async fn show_draft(
 
 #[derive(Deserialize)]
 pub(crate) struct StateChange {
-    state: ContentState,
+    pub(crate) state: ContentState,
     /// The revision that was being looked at.
-    revision: i64,
+    pub(crate) revision: i64,
     #[serde(default)]
-    note: String,
+    pub(crate) note: String,
 }
 
 /// Publishes a version, sends it back, and so on, without editing it.
@@ -399,6 +408,17 @@ pub(crate) async fn change_state(
     Extension(visitor): Extension<Visitor>,
     Path(id): Path<i64>,
     Json(change): Json<StateChange>,
+) -> Result<Response> {
+    apply_transition(&app, &visitor, id, change).await
+}
+
+/// The change of a state, with every check of a single change. The bulk
+/// actions of the content list use it for each item.
+pub(crate) async fn apply_transition(
+    app: &App,
+    visitor: &Visitor,
+    id: i64,
+    change: StateChange,
 ) -> Result<Response> {
     let live = app
         .content
@@ -413,7 +433,7 @@ pub(crate) async fn change_state(
         return Err(Error::Denied);
     };
     let allowed = |node: &Node| {
-        can_view(&visitor, node)
+        can_view_in(visitor, node, Some(&workflow))
             && workflow
                 .usable(std::slice::from_ref(&node.state), &visitor.permissions)
                 .any(|transition| transition.to == *change.state.as_str())
@@ -442,7 +462,7 @@ pub(crate) async fn change_state(
     let goes_live = workflow
         .state(change.state.as_str())
         .is_some_and(|state| state.live);
-    if !can_edit && !goes_live && !publishes(&workflow, &from.state, &visitor) {
+    if !can_edit && !goes_live && !publishes(&workflow, &from.state, visitor) {
         return Err(Error::Denied);
     }
     // When acting on the live page, that is what was looked at.
@@ -463,18 +483,18 @@ pub(crate) async fn change_state(
         app.content
             .save_live_as(live, &visitor.account, &visitor.permissions, &change.note)
             .await?;
-        return after_change(&app, &visitor, id).await;
+        return after_change(app, visitor, id).await;
     }
     node.state = change.state;
     if can_edit {
         app.content.fit(&content_type, &mut node.fields).await?;
         // If something is wrong with it, they can fix it right away.
-        return save(&app, &visitor, node, &change.note).await;
+        return save(app, visitor, node, &change.note).await;
     }
     app.content
         .save_as(node, &visitor.account, &visitor.permissions, &change.note)
         .await?;
-    after_change(&app, &visitor, id).await
+    after_change(app, visitor, id).await
 }
 
 /// Goes back to the content after a change of state. A person who can no
@@ -751,8 +771,15 @@ async fn load_for(app: &App, visitor: &Visitor, id: i64, operation: Operation) -
         .load(EntityId(id))
         .await?
         .ok_or(Error::NotFound)?;
+    let content_type = app.content.content_type(&node.content_type).await?;
+    let workflow = app.content.workflow_of(&content_type).await?;
     if node
-        .access(operation, &visitor.account, &visitor.permissions)
+        .access_in(
+            operation,
+            &visitor.account,
+            &visitor.permissions,
+            workflow.as_ref(),
+        )
         .is_allowed()
     {
         Ok(node)
@@ -822,32 +849,75 @@ fn revision_props(revision: &Revision, current: &Node, workflow: Option<&Workflo
     })
 }
 
+#[derive(Deserialize)]
+pub(crate) struct HistoryPage {
+    #[serde(default)]
+    page: Option<i64>,
+}
+
 pub(crate) async fn history(
     State(app): State<App>,
     Extension(visitor): Extension<Visitor>,
     Path(id): Path<i64>,
+    Query(paging): Query<HistoryPage>,
 ) -> Result<Response> {
     let node = load_for(&app, &visitor, id, Operation::ViewHistory).await?;
     let content_type = app.content.content_type(&node.content_type).await?;
     let workflow = app.content.workflow_of(&content_type).await?;
-    let revisions: Vec<_> = app
+    // Whether a version can be seen depends on its being published, and on
+    // nothing else that differs between versions of the node.
+    let sees = |published| {
+        can_view_in(
+            &visitor,
+            &Node {
+                published,
+                state: if published {
+                    ContentState::published()
+                } else {
+                    ContentState::draft()
+                },
+                ..node.clone()
+            },
+            None,
+        )
+    };
+    let seen_states: Vec<String> = workflow.as_ref().map_or_else(Vec::new, |workflow| {
+        workflow
+            .states_viewable(&visitor.account, &visitor.permissions)
+            .iter()
+            .map(|state| state.as_str().to_owned())
+            .collect()
+    });
+    let (revisions, page, pages) = app
         .content
-        .history(&node)
-        .await?
+        .history_page(&node, paging.page.unwrap_or(1), sees(false), &seen_states)
+        .await?;
+    let revisions: Vec<_> = revisions
         .iter()
-        .filter(|revision| can_view(&visitor, &revision.node))
+        .filter(|revision| can_view_in(&visitor, &revision.node, workflow.as_ref()))
         .map(|revision| revision_props(revision, &node, workflow.as_ref()))
         .collect();
     Ok(visitor.page(
         "History",
-        json!({ "node": summary(&node), "revisions": revisions }),
+        json!({ "node": summary(&node), "revisions": revisions, "page": page, "pages": pages }),
     ))
 }
 
 /// An earlier version can be a draft that not everyone may see.
 pub(crate) fn can_view(visitor: &Visitor, node: &Node) -> bool {
-    node.access(Operation::View, &visitor.account, &visitor.permissions)
-        .is_allowed()
+    can_view_in(visitor, node, None)
+}
+
+/// Like `can_view`, with the workflow of the node's content type, which gives
+/// whoever holds a transition out of the node's state the right to see it.
+pub(crate) fn can_view_in(visitor: &Visitor, node: &Node, workflow: Option<&Workflow>) -> bool {
+    node.access_in(
+        Operation::View,
+        &visitor.account,
+        &visitor.permissions,
+        workflow,
+    )
+    .is_allowed()
 }
 
 async fn load_revision(
@@ -861,7 +931,9 @@ async fn load_revision(
         .revision(node, revision)
         .await?
         .ok_or(Error::NotFound)?;
-    if can_view(visitor, &revision.node) {
+    let content_type = app.content.content_type(&node.content_type).await?;
+    let workflow = app.content.workflow_of(&content_type).await?;
+    if can_view_in(visitor, &revision.node, workflow.as_ref()) {
         Ok(revision)
     } else {
         Err(Error::Denied)

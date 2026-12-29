@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT block.position::int AS \"number!\", block.item ->> 'title' AS title FROM config,\n                jsonb_array_elements(data) WITH ORDINALITY AS block (item, position)\n            WHERE name = 'blocks'\n                AND jsonb_exists(block.item -> 'show' -> 'content_types', $1)\n            ORDER BY block.position",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "number!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "title",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "88030ccc4b3540abff4ae81b0957a3a059e75d0d1aea86eb59b63baee50f926a"
+}

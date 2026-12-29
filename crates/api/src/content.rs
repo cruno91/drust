@@ -8,7 +8,8 @@ use axum::{
 };
 use rustpal_core::{EntityId, FieldValue};
 use rustpal_entity::{
-    ACCESS_CONTENT, ContentType, LANGCODE, Node, Operation, State as ContentState, referenced_ids,
+    ACCESS_CONTENT, ContentType, LANGCODE, Node, Operation, State as ContentState, Workflow,
+    referenced_ids,
 };
 use rustpal_media::Media;
 use rustpal_views::Selection;
@@ -144,8 +145,8 @@ pub(crate) async fn list(
             (ids, None)
         }
     };
-    let mut nodes = api.content.load_many(&ids).await?;
-    nodes.retain(|node| can_view(&caller, node));
+    let nodes = api.content.load_many(&ids).await?;
+    let nodes = viewable(&api, &caller, nodes).await?;
     let included = include::included(&api, &caller, &nodes, &options).await?;
     let tags = Tags::of_nodes(&nodes).list();
     let mut data = represent(&api, &content_type, nodes).await?;
@@ -160,9 +161,35 @@ pub(crate) async fn list(
     Ok((tags, Json(body)).into_response())
 }
 
-pub(crate) fn can_view(caller: &Caller, node: &Node) -> bool {
-    node.access(Operation::View, &caller.account, &caller.permissions)
-        .is_allowed()
+/// The nodes that the caller may view. Whoever holds a transition out of the
+/// state of a node may view it, so the workflow of each type is read, once.
+pub(crate) async fn viewable(api: &Api, caller: &Caller, nodes: Vec<Node>) -> Result<Vec<Node>> {
+    let mut workflows: HashMap<String, Option<Workflow>> = HashMap::new();
+    let mut kept = Vec::with_capacity(nodes.len());
+    for node in nodes {
+        if !workflows.contains_key(&node.content_type) {
+            let content_type = api.content.content_type(&node.content_type).await?;
+            let workflow = api.content.workflow_of(&content_type).await?;
+            workflows.insert(node.content_type.clone(), workflow);
+        }
+        let workflow = workflows.get(&node.content_type).and_then(Option::as_ref);
+        let allowed = node
+            .access_in(
+                Operation::View,
+                &caller.account,
+                &caller.permissions,
+                workflow,
+            )
+            .is_allowed();
+        if allowed {
+            kept.push(node);
+        }
+    }
+    Ok(kept)
+}
+
+pub(crate) async fn can_view(api: &Api, caller: &Caller, node: &Node) -> Result<bool> {
+    Ok(!viewable(api, caller, vec![node.clone()]).await?.is_empty())
 }
 
 #[derive(Deserialize)]
@@ -191,10 +218,10 @@ pub(crate) async fn show(
     if version?.version == WhichVersion::Latest {
         node = api.content.latest(node).await?;
     }
-    if !can_view(&caller, &node) {
+    let content_type = api.content.content_type(&content_type).await?;
+    if !can_view(&api, &caller, &node).await? {
         return Err(caller.denied());
     }
-    let content_type = api.content.content_type(&content_type).await?;
     let options = Options::parse(&pairs(raw), &api.content.types().await?)?;
     let included = include::included(&api, &caller, std::slice::from_ref(&node), &options).await?;
     let tags = Tags::of_nodes(std::slice::from_ref(&node));

@@ -13,7 +13,7 @@ use crate::{
 
 pub const ADMINISTER_TAXONOMY: PermissionId = PermissionId::new("administer taxonomy");
 
-const VOCABULARY_PREFIX: &str = "vocabulary.";
+pub(crate) const VOCABULARY_PREFIX: &str = "vocabulary.";
 const MANAGE_TERMS: &str = "manage terms in ";
 
 /// A set of terms, such as tags.
@@ -67,7 +67,7 @@ impl Vocabulary {
     }
 }
 
-fn manage_terms(vocabulary: &str) -> PermissionId {
+pub(crate) fn manage_terms(vocabulary: &str) -> PermissionId {
     format!("{MANAGE_TERMS}{vocabulary}").into()
 }
 

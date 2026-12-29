@@ -10,7 +10,7 @@ use serde_json::{Map, Value, json};
 use crate::{
     Api,
     caller::Caller,
-    content::{can_view, details, represent_any},
+    content::{details, represent_any, viewable},
     library,
     problem::{Problem, Result},
 };
@@ -223,10 +223,9 @@ async fn load(
             .map(|row| row.id)
             .collect()
     };
-    for node in api.content.load_many(&of("node")).await? {
-        if can_view(caller, &node)
-            && let Some(id) = node.id
-        {
+    let nodes = api.content.load_many(&of("node")).await?;
+    for node in viewable(api, caller, nodes).await? {
+        if let Some(id) = node.id {
             loaded.insert(id, Loaded::Node(node));
         }
     }
