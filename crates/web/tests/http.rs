@@ -4122,3 +4122,39 @@ async fn mistakes_are_explained_in_plain_sentences(db: PgPool) {
         "Choose how long the token works."
     );
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn the_status_page_says_where_email_goes(db: PgPool) {
+    let admin = Client::site(&db).await.log_in("admin").await;
+    let status = admin.get("/admin/reports/status").await.props();
+    let (severity, message) = check_message(&status, "Email");
+    assert_eq!(severity, "warning");
+    assert!(message.contains("only written to the log"), "{message}");
+
+    let app = App::new(
+        db.clone(),
+        Arc::new(InMemory::new()),
+        Assets::default(),
+        true,
+    )
+    .unwrap()
+    .with_mail(
+        Mailer::smtp("smtps://user:secret@mail.example.com:465", "a@example.com").unwrap(),
+        SITE_URL,
+    );
+    let visitor = Client {
+        router: router(app),
+        cookie: None,
+    };
+    let login = json!({ "name": "admin", "password": PASSWORD });
+    let cookie = visitor.post("/user/login", login).await.cookie.unwrap();
+    let admin = Client {
+        router: visitor.router.clone(),
+        cookie: cookie.split(';').next().map(str::to_owned),
+    };
+    let status = admin.get("/admin/reports/status").await;
+    let (severity, message) = check_message(&status.props(), "Email");
+    assert_eq!(severity, "fine");
+    assert_eq!(message, "Email is sent through mail.example.com.");
+    assert!(!status.body.contains("secret"));
+}
