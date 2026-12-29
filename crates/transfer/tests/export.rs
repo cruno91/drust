@@ -61,3 +61,18 @@ fn folders_follow_the_site_and_keep_other_files() {
     let names: Vec<_> = read_folder(path).unwrap().into_keys().collect();
     assert_eq!(names, ["package", "site", "view.new"]);
 }
+
+#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+async fn webhooks_and_their_secrets_are_not_exported(db: PgPool) {
+    sqlx::query(
+        "INSERT INTO webhook (label, url, events, secret)
+        VALUES ('Rebuild', 'https://hooks.example/secret-path', '{content.published}', 'sealed')",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    let exported = snapshot(&db).await;
+    let text = serde_json::to_string(&exported.items).unwrap();
+    assert!(!text.contains("hooks.example") && !text.contains("Rebuild"));
+    assert!(!exported.items.keys().any(|name| name.contains("webhook")));
+}

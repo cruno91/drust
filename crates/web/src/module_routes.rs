@@ -144,6 +144,7 @@ fn is_json(headers: &HeaderMap) -> bool {
 fn into_response(visitor: &Visitor, reply: Reply) -> Result<Response> {
     Ok(match reply {
         Reply::Page { component, props } => visitor.page(&component, props),
+        Reply::Sensitive { component, props } => visitor.sensitive(&component, props),
         Reply::Invalid {
             component,
             props,

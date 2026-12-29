@@ -883,7 +883,9 @@ pub(crate) async fn delete_user(
     User::summary(&app.db, id).await?.ok_or(Error::NotFound)?;
     let mut tx = app.db.begin().await?;
     if form.content == ContentFate::Delete {
-        app.content.delete_owned_content(&mut tx, id).await?;
+        app.content
+            .delete_owned_content(&mut tx, id, visitor.account.id())
+            .await?;
     }
     match User::delete(&mut tx, id).await {
         Ok(()) => {}

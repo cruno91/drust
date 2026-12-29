@@ -1,7 +1,8 @@
 use rustpal_auth::{Account, AccountPermissions, UserId};
 use rustpal_cache::invalidate;
 use rustpal_core::{
-    Dispatcher, Entity, EntityId, FieldType, FieldValue, PluginRegistry, ReservedPaths,
+    ContentEvent, ContentEventKind, Dispatcher, Entity, EntityId, FieldType, FieldValue,
+    PluginRegistry, ReservedPaths,
 };
 use sqlx::{PgConnection, PgPool, types::Json};
 
@@ -777,6 +778,7 @@ impl Content {
         };
 
         let mut is_published = false;
+        let is_new = node.id.is_none();
         let id = match node.id {
             Some(EntityId(id)) => {
                 let saved = sqlx::query!(
@@ -906,27 +908,85 @@ impl Content {
 
         node.id = Some(EntityId(id));
         invalidate(&mut tx, &changed_tags(&node)).await?;
+        let kind = match (is_new, is_published, published) {
+            (true, _, _) => ContentEventKind::Created,
+            _ if waits => ContentEventKind::Updated,
+            (_, false, true) => ContentEventKind::Published,
+            (_, true, false) => ContentEventKind::Unpublished,
+            _ => ContentEventKind::Updated,
+        };
+        let uuid = sqlx::query_scalar!(
+            r#"SELECT uuid::text AS "uuid!" FROM entity WHERE id = $1"#,
+            id
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        let event = ContentEvent::now(
+            kind,
+            EntityId(id),
+            uuid,
+            node.content_type.clone(),
+            Some(revision),
+            !waits,
+            author.map(|author| author.0),
+        );
+        emit(&mut tx, &event).await?;
         tx.commit().await?;
         Ok(EntityId(id))
     }
 
     /// Deletes the node and all its revisions.
     pub async fn delete(&self, node: &Node) -> Result<()> {
+        self.delete_as(node, None).await
+    }
+
+    /// Deletes the node, for the event that tells who did it.
+    pub async fn delete_as(&self, node: &Node, actor: Option<UserId>) -> Result<()> {
         let Some(EntityId(id)) = node.id else {
             return Err(Error::NotFound);
         };
         let mut tx = self.db.begin().await?;
-        sqlx::query!(
-            "DELETE FROM entity WHERE id = $1 AND entity_type = 'node'",
+        let uuid = sqlx::query_scalar!(
+            "DELETE FROM entity WHERE id = $1 AND entity_type = 'node' RETURNING uuid::text",
             id
         )
-        .execute(&mut *tx)
-        .await?;
+        .fetch_optional(&mut *tx)
+        .await?
+        .flatten();
         invalidate(&mut tx, &changed_tags(node)).await?;
+        // Without a row there was nothing to delete, so nothing happened.
+        if let Some(uuid) = uuid {
+            let event = ContentEvent::now(
+                ContentEventKind::Deleted,
+                EntityId(id),
+                uuid,
+                node.content_type.clone(),
+                None,
+                true,
+                actor.map(|actor| actor.0),
+            );
+            emit(&mut tx, &event).await?;
+        }
         tx.commit().await?;
         Ok(())
     }
 }
+
+/// Queues the event in the transaction of the change. Modules read it from
+/// the job queue once the change is saved.
+pub(crate) async fn emit(tx: &mut PgConnection, event: &ContentEvent) -> Result<()> {
+    rustpal_system::enqueue(tx, CONTENT_EVENT_JOB, event, None)
+        .await
+        .map_err(|error| match error {
+            rustpal_system::Error::Database(error) => Error::Database(error),
+            rustpal_system::Error::Json(error) => Error::Core(error.into()),
+            rustpal_system::Error::Core(error) => Error::Core(error),
+        })?;
+    Ok(())
+}
+
+/// The kind of job that carries a [`ContentEvent`].
+pub const CONTENT_EVENT_JOB: &str = "content.event";
 
 /// Fails unless a transition leads from one of the states to the new one.
 /// When someone is saving, they also need the permission for one, which is

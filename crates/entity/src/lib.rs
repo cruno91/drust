@@ -29,7 +29,7 @@ pub use accounts::{
 };
 pub use compare::{DiffKind, DiffLine, FieldDiff, compare};
 pub use config::IMAGE_STYLE_PREFIX;
-pub use content::{Content, LANGCODE, NodePresave, Revision};
+pub use content::{CONTENT_EVENT_JOB, Content, LANGCODE, NodePresave, Revision};
 pub use content_type::{
     ContentType, FieldDefinition, ListOption, TypeContext, id_error, path_error,
 };

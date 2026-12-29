@@ -345,7 +345,9 @@ async fn pages_of_modules_are_collected_and_clashes_are_refused(db: PgPool) {
         Arc::new(Pages("b", vec![get("/w/{id}/edit")])),
     ]);
     let paths: Vec<_> = ok.routes().unwrap().into_iter().map(|r| r.path).collect();
-    assert_eq!(paths.len(), 4);
+    // Not counting the pages of the webhooks module.
+    let ours = paths.iter().filter(|p| !p.starts_with("/admin/config/"));
+    assert_eq!(ours.count(), 4);
     assert!(paths.contains(&"/admin/reports/logs".to_owned()));
 
     let clash = |a: Vec<_>, b: Vec<_>| {

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use rustpal_auth::Permission;
-use rustpal_core::FieldType;
+use rustpal_core::{ContentSubscriber, FieldType};
 use rustpal_layout::BlockType;
 use rustpal_system::{JobHandler, ScheduledTask, StatusCheck};
 
@@ -50,6 +50,12 @@ pub trait Module: Send + Sync {
     /// Pages, with who may see each. The server checks that before it runs the
     /// code of the page. Two pages cannot have the same method and path.
     fn routes(&self) -> Vec<Route> {
+        vec![]
+    }
+
+    /// Code that reacts to changes to content, after they are saved. Each
+    /// subscriber is tried again on its own when it fails.
+    fn content_subscribers(&self) -> Vec<Arc<dyn ContentSubscriber>> {
         vec![]
     }
 }

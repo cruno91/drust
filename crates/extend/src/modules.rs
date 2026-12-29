@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use rustpal_auth::{AccountPermissions, PermissionRegistry};
-use rustpal_core::{FieldType, PathError, PluginRegistry, ReservedPaths};
+use rustpal_core::{ContentSubscriber, FieldType, PathError, PluginRegistry, ReservedPaths};
 use rustpal_entity::Content;
 use rustpal_layout::BlockType;
 use rustpal_system::{JobHandler, ScheduledTask, StatusCheck, StatusChecks};
@@ -168,5 +168,38 @@ impl Modules {
             .iter()
             .flat_map(|module| module.job_handlers())
             .collect()
+    }
+
+    pub fn content_subscribers(&self) -> Vec<Arc<dyn ContentSubscriber>> {
+        self.0
+            .iter()
+            .flat_map(|module| module.content_subscribers())
+            .collect()
+    }
+
+    /// The jobs that pass content events to the subscribers: one that fans an
+    /// event out, and one kind for each subscriber. Register them with the
+    /// ones from `job_handlers`. Fails if two subscribers have the same ID.
+    pub fn content_event_handlers(&self, db: &PgPool) -> Result<Vec<Arc<dyn JobHandler>>> {
+        let subscribers = self.content_subscribers();
+        let mut seen = std::collections::BTreeSet::new();
+        let mut handlers: Vec<Arc<dyn JobHandler>> = vec![];
+        for subscriber in &subscribers {
+            if !seen.insert(subscriber.id().to_owned()) {
+                return Err(
+                    rustpal_core::Error::DuplicatePlugin(subscriber.id().to_owned()).into(),
+                );
+            }
+            handlers.push(Arc::new(crate::events::Deliver {
+                kind: crate::subscriber_job(subscriber.id()),
+                subscriber: subscriber.clone(),
+            }));
+        }
+        handlers.push(Arc::new(crate::events::FanOut {
+            db: db.clone(),
+            subscribers,
+            kind: rustpal_entity::CONTENT_EVENT_JOB.to_owned(),
+        }));
+        Ok(handlers)
     }
 }
