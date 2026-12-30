@@ -20,4 +20,4 @@ for _ in $(seq 1 30); do
 done
 
 TEST_S3_ENDPOINT="http://127.0.0.1:$port" \
-  cargo test -p drust-web --bin drust -- --ignored
+  cargo test -p drust --lib -- --ignored

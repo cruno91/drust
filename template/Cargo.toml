@@ -1,0 +1,24 @@
+# A drust site. Copy this folder to start one; see README.md.
+[package]
+name = "my-site"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Named `drust`, so that the commands read `drust upgrade`, `drust export`...
+[[bin]]
+name = "drust"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+drust.workspace = true
+hello = { path = "modules/hello" }
+
+[workspace]
+members = [".", "modules/*"]
+
+[workspace.dependencies]
+# To update drust: change the tag, then `cargo update -p drust`. Read the
+# "Upgrading" part of drust's CHANGELOG.md for each release in between.
+drust = { git = "https://github.com/cruno91/drust", tag = "v0.1.0" }

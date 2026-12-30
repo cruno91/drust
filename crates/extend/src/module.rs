@@ -76,4 +76,13 @@ pub trait Module: Send + Sync {
     fn install(&self) -> Option<Arc<dyn UpdateFn>> {
         None
     }
+
+    /// The folder of the module's Svelte pages, which `drust frontend` copies
+    /// into the frontend. Name it from where the crate is built, as
+    /// `Some(concat!(env!("CARGO_MANIFEST_DIR"), "/pages"))`. A page
+    /// `Forecast.svelte` there is shown by `Reply::page("<module ID>/Forecast",
+    /// ...)`.
+    fn pages_dir(&self) -> Option<&'static str> {
+        None
+    }
 }
