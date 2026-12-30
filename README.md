@@ -43,6 +43,7 @@ To run a real site, see **[Deploying](https://cruno91.github.io/drust/production
 | | |
 |---|---|
 | [Getting started](https://cruno91.github.io/drust/getting-started.html) | Install, run, and the command line |
+| [Starting a site](https://cruno91.github.io/drust/sites.html) | A site of your own, with drust as a dependency |
 | [Configuration](https://cruno91.github.io/drust/configuration.html) | Every environment variable |
 | [Building a site](https://cruno91.github.io/drust/content.html) | Content, workflows, accounts, search, themes |
 | [REST API](https://cruno91.github.io/drust/api.html) | Reading and writing content, headless frontends, webhooks |

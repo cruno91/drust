@@ -1,0 +1,6 @@
+target
+build
+media
+.env
+deploy/.env
+.git

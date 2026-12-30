@@ -47,7 +47,7 @@ export SSR_URL=http://127.0.0.1:13715
 export SECRET_KEY=$(openssl rand -base64 32)
 mkdir -p "$MEDIA_DIR"
 
-SQLX_OFFLINE=true cargo build -q -p drust-web
+SQLX_OFFLINE=true cargo build -q -p drust
 password=$(openssl rand -hex 12)
 echo "$password" | target/debug/drust setup admin >/dev/null 2>&1
 

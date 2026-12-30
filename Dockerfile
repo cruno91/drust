@@ -20,13 +20,16 @@ RUN npm run build
 # answers are saved in .sqlx, so building needs no database.
 FROM rust:1.101-slim-trixie@sha256:80ef3a39857119e38e07dec5b547e64e0834a0454a94786fd3b4addf82d18f97 AS build
 ENV SQLX_OFFLINE=true CARGO_TERM_COLOR=never CARGO_PROFILE_RELEASE_STRIP=true
+# The image has no .git, so `drust --version` gets the commit from here:
+#   docker build --build-arg DRUST_COMMIT=$(git rev-parse --short=12 HEAD) .
+ARG DRUST_COMMIT=
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates crates
 COPY .sqlx .sqlx
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
-    cargo build --release --locked -p drust-web --bin drust \
+    cargo build --release --locked -p drust --bin drust \
     && install -D target/release/drust /out/drust \
     && mkdir -p /out/data/media
 

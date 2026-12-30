@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# Copied to start a site; it is a workspace of its own.
+exclude = ["template"]
 
 [workspace.package]
 version = "0.1.0"
@@ -23,6 +25,7 @@ drust-system = { path = "crates/system" }
 drust-transfer = { path = "crates/transfer" }
 drust-upgrade = { path = "crates/upgrade" }
 drust-views = { path = "crates/views" }
+drust-web = { path = "crates/web" }
 drust-webhooks = { path = "crates/webhooks" }
 aes-gcm = "0.11"
 ammonia = "4"

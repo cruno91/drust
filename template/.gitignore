@@ -1,0 +1,6 @@
+/target
+/build
+.env
+/deploy/.env
+/media
+.DS_Store

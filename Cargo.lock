@@ -745,6 +745,38 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1aaf95b3e5c8f23aa320147307562d361db0ae0d51242340f558153b4eb2439b"
 
 [[package]]
+name = "drust"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "axum",
+ "dotenvy",
+ "drust-api",
+ "drust-auth",
+ "drust-cache",
+ "drust-core",
+ "drust-db",
+ "drust-entity",
+ "drust-extend",
+ "drust-layout",
+ "drust-mail",
+ "drust-media",
+ "drust-system",
+ "drust-transfer",
+ "drust-upgrade",
+ "drust-views",
+ "drust-web",
+ "drust-webhooks",
+ "object_store",
+ "sqlx",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "drust-api"
 version = "0.1.0"
 dependencies = [
@@ -1008,10 +1040,8 @@ dependencies = [
 name = "drust-web"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "async-trait",
  "axum",
- "dotenvy",
  "drust-api",
  "drust-auth",
  "drust-cache",
@@ -1023,7 +1053,6 @@ dependencies = [
  "drust-mail",
  "drust-media",
  "drust-system",
- "drust-transfer",
  "drust-upgrade",
  "drust-views",
  "drust-webhooks",

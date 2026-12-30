@@ -6,6 +6,7 @@
 
 - [Install and run](getting-started.md)
 - [Configuration](configuration.md)
+- [Starting a site](sites.md)
 
 # Building a site
 
@@ -37,3 +38,4 @@
 - [Testing](testing.md)
 - [Writing a module](modules.md)
 - [Architecture](architecture.md)
+- [Releases](releases.md)

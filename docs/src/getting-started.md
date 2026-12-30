@@ -46,5 +46,13 @@ it up along with the database. To keep uploads in S3 instead, see [File storage]
 | `drust reset-two-factor NAME` | Removes someone's second login step so they can set it up again |
 | `drust export FOLDER` | Writes the site's setup to files (see [Moving a site's setup](config-export.md)) |
 | `drust import FOLDER [--dry-run \| --yes]` | Makes the site match the files |
+| `drust upgrade [--dry-run] [--config FOLDER]` | Brings the database up to date after an update (see [Upgrading](backups.md#upgrading)) |
+| `drust updates` | Lists what an upgrade would do |
+| `drust cache-clear` | Empties every cache |
+| `drust frontend FOLDER` | Gathers the frontend with the pages of a site and its modules (see [Starting a site](sites.md)) |
+| `drust --version` | The version of drust, and the Git commit it was built from |
 
 While developing, run these through Cargo, for example `cargo run -- export config/`.
+
+This runs drust on its own. To build a site of your own on it, with its own modules and pages, see
+[Starting a site](sites.md).

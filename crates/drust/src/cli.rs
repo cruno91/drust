@@ -17,6 +17,8 @@ use drust_transfer::{Snapshot, read_folder, write_folder};
 use drust_upgrade::{ConfigCheck, ConfigStage, Options, Upgrade};
 use drust_views::Views;
 use drust_web::{App, Assets, Renderer, setup};
+
+use crate::Site;
 use object_store::{
     ObjectStore, ObjectStoreExt, aws::AmazonS3Builder, local::LocalFileSystem, memory::InMemory,
     prefix::PrefixStore,
@@ -24,8 +26,8 @@ use object_store::{
 use tokio::net::TcpListener;
 use tracing_subscriber::{EnvFilter, Layer, layer::SubscriberExt, util::SubscriberInitExt};
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+/// Runs the command in the program's arguments for `site`.
+pub(crate) async fn main(site: Site) -> anyhow::Result<()> {
     dotenvy::dotenv().ok();
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
     // The log layer is installed before the database is ready; entries wait
@@ -38,15 +40,31 @@ async fn main() -> anyhow::Result<()> {
 
     let args: Vec<_> = env::args().skip(1).collect();
     let command = Command::parse(&args.iter().map(String::as_str).collect::<Vec<_>>())?;
+    // These need no database.
+    match &command {
+        Command::Version => {
+            println!("drust {}", crate::VERSION);
+            return Ok(());
+        }
+        Command::Frontend(folder) => {
+            crate::frontend::gather(&site, folder)?;
+            eprintln!(
+                "The frontend is in {}. Build it there with npm.",
+                folder.display()
+            );
+            return Ok(());
+        }
+        _ => {}
+    }
     let url = setting("DATABASE_URL").context("DATABASE_URL is not set")?;
     let db = drust_db::connect(&url).await?;
 
     // The upgrade comes first, so that the log has its table when it starts.
-    let prepared = prepare(&db, &command).await;
+    let prepared = prepare(&site, &db, &command).await;
     let (stop, stopped) = tokio::sync::watch::channel(false);
     let log = tokio::spawn(log_writer.run(db.clone(), stopped));
     let result = match prepared {
-        Ok(()) => run(&db, command).await,
+        Ok(()) => run(&site, &db, command).await,
         Err(error) => Err(error),
     };
     // Whatever happened, write what is still waiting in the log.
@@ -55,11 +73,13 @@ async fn main() -> anyhow::Result<()> {
     result
 }
 
-const USAGE: &str = "usage: drust [setup NAME | upgrade [--dry-run] [--config FOLDER] [--forget MODULE]... \
+const USAGE: &str = "usage: drust [setup NAME | --version | frontend FOLDER | upgrade [--dry-run] [--config FOLDER] [--forget MODULE]... \
     | updates | cache-clear | reset-two-factor NAME | export FOLDER | import FOLDER [--dry-run | --yes]]";
 
 enum Command {
     Serve,
+    Version,
+    Frontend(PathBuf),
     Setup(String),
     Upgrade(UpgradeArgs),
     Updates,
@@ -80,6 +100,8 @@ impl Command {
     fn parse(args: &[&str]) -> anyhow::Result<Self> {
         Ok(match args {
             [] => Self::Serve,
+            ["--version"] => Self::Version,
+            ["frontend", folder] => Self::Frontend(folder.into()),
             ["setup", name] => Self::Setup((*name).to_owned()),
             ["upgrade", rest @ ..] => Self::Upgrade(UpgradeArgs::parse(rest)?),
             ["updates"] => Self::Updates,
@@ -124,37 +146,42 @@ impl UpgradeArgs {
 
 /// The modules of this site, as the server has them.
 fn site_modules(
+    site: &Site,
     db: &sqlx::PgPool,
     files: Arc<dyn ObjectStore>,
 ) -> anyhow::Result<drust_extend::Modules> {
-    Ok(drust_web::modules_with(db, files, added_modules())?)
+    Ok(drust_web::modules_with(db, files, site.modules.clone())?)
 }
 
-fn upgrade_of(db: &sqlx::PgPool, files: Arc<dyn ObjectStore>) -> anyhow::Result<Upgrade> {
+fn upgrade_of(
+    site: &Site,
+    db: &sqlx::PgPool,
+    files: Arc<dyn ObjectStore>,
+) -> anyhow::Result<Upgrade> {
     Ok(Upgrade::new(
         db.clone(),
-        site_modules(db, files)?,
-        env!("CARGO_PKG_VERSION"),
+        site_modules(site, db, files)?,
+        crate::VERSION,
     ))
 }
 
 /// Brings the database up to date, or refuses to go on while it is not.
-async fn prepare(db: &sqlx::PgPool, command: &Command) -> anyhow::Result<()> {
+async fn prepare(site: &Site, db: &sqlx::PgPool, command: &Command) -> anyhow::Result<()> {
     // Commands that only read the plan, or that do the upgrade, need no files.
     let memory = || -> Arc<dyn ObjectStore> { Arc::new(InMemory::new()) };
     match command {
-        Command::Upgrade(args) => upgrade(db, args).await,
+        Command::Upgrade(args) => upgrade(site, db, args).await,
         Command::Updates => {
-            print!("{}", upgrade_of(db, memory())?.plan(&[]).await?);
+            print!("{}", upgrade_of(site, db, memory())?.plan(&[]).await?);
             Ok(())
         }
         // A new site starts with setup, so it always upgrades.
-        Command::Setup(_) => upgrade_on_start(db).await,
+        Command::Setup(_) => upgrade_on_start(site, db).await,
         Command::Serve if setting("AUTO_UPGRADE").is_none_or(|value| value != "off") => {
-            upgrade_on_start(db).await
+            upgrade_on_start(site, db).await
         }
         _ => {
-            let plan = upgrade_of(db, memory())?.plan(&[]).await?;
+            let plan = upgrade_of(site, db, memory())?.plan(&[]).await?;
             if !plan.problems.is_empty() || !plan.is_empty() {
                 bail!(
                     "the database is not up to date with this program, so run drust upgrade first:\n{plan}"
@@ -166,8 +193,8 @@ async fn prepare(db: &sqlx::PgPool, command: &Command) -> anyhow::Result<()> {
 }
 
 /// What `serve` and `setup` do first: everything but the setup import.
-async fn upgrade_on_start(db: &sqlx::PgPool) -> anyhow::Result<()> {
-    let report = upgrade_of(db, file_storage()?)?
+async fn upgrade_on_start(site: &Site, db: &sqlx::PgPool) -> anyhow::Result<()> {
+    let report = upgrade_of(site, db, file_storage()?)?
         .run(Options::default())
         .await?;
     for step in &report.steps {
@@ -176,15 +203,15 @@ async fn upgrade_on_start(db: &sqlx::PgPool) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn upgrade(db: &sqlx::PgPool, args: &UpgradeArgs) -> anyhow::Result<()> {
-    let upgrade = upgrade_of(db, file_storage()?)?;
+async fn upgrade(site: &Site, db: &sqlx::PgPool, args: &UpgradeArgs) -> anyhow::Result<()> {
+    let upgrade = upgrade_of(site, db, file_storage()?)?;
     let plan = upgrade.plan(&args.forget).await?;
     print!("{plan}");
     if !plan.problems.is_empty() {
         bail!("nothing was upgraded");
     }
     let config = match &args.config {
-        Some(folder) => Some(SetupFiles::read(db, folder)?),
+        Some(folder) => Some(SetupFiles::read(site, db, folder)?),
         None => None,
     };
     if args.dry_run {
@@ -224,11 +251,11 @@ fn print_config(check: &ConfigCheck) {
     }
 }
 
-async fn run(db: &sqlx::PgPool, command: Command) -> anyhow::Result<()> {
+async fn run(site: &Site, db: &sqlx::PgPool, command: Command) -> anyhow::Result<()> {
     match command {
-        Command::Serve => serve(db.clone()).await,
+        Command::Serve => serve(site, db.clone()).await,
         // Done by `prepare`.
-        Command::Upgrade(_) | Command::Updates => Ok(()),
+        Command::Upgrade(_) | Command::Updates | Command::Version | Command::Frontend(_) => Ok(()),
         Command::Setup(name) => {
             eprintln!("Password for {name}:");
             let mut password = String::new();
@@ -253,7 +280,7 @@ async fn run(db: &sqlx::PgPool, command: Command) -> anyhow::Result<()> {
             Ok(())
         }
         Command::Export(folder) => export(db, &folder).await,
-        Command::Import(folder, mode) => import(db, &folder, mode).await,
+        Command::Import(folder, mode) => import(site, db, &folder, mode).await,
     }
 }
 
@@ -269,12 +296,6 @@ async fn export(db: &sqlx::PgPool, folder: &Path) -> anyhow::Result<()> {
         folder.display()
     );
     Ok(())
-}
-
-/// The modules this site adds to the ones that come with drust. Add yours
-/// here; see "Adding a module" in the README.
-fn added_modules() -> Vec<Arc<dyn drust_extend::Module>> {
-    vec![]
 }
 
 #[derive(PartialEq, Eq)]
@@ -296,13 +317,21 @@ struct SetupFiles {
 }
 
 impl SetupFiles {
-    fn read(db: &sqlx::PgPool, folder: &Path) -> anyhow::Result<Self> {
+    fn read(site: &Site, db: &sqlx::PgPool, folder: &Path) -> anyhow::Result<Self> {
         let items = read_folder(folder)?;
+        // Importing makes the site match the files, so no files would delete
+        // the whole setup: a folder that was never exported to, most likely.
+        if items.is_empty() {
+            bail!(
+                "{} has no exported setup in it, so nothing was imported; fill it with drust export",
+                folder.display()
+            );
+        }
         // Two-factor login cannot be turned on for roles on a site without it.
         let key_set = drust_core::SecretKey::from_env()?.is_some();
         // Importing does not touch uploads.
         let files = Arc::new(InMemory::new());
-        let modules = site_modules(db, files.clone())?;
+        let modules = site_modules(site, db, files.clone())?;
         // Without the built frontend, any theme is accepted.
         let dist = PathBuf::from(env::var("FRONTEND_DIST").unwrap_or("frontend/dist".into()));
         let themes = Assets::load(&dist)
@@ -374,8 +403,8 @@ fn import_failed(error: drust_transfer::Error) -> UpdateError {
     UpdateError::Failed(drust_system::describe(&error))
 }
 
-async fn import(db: &sqlx::PgPool, folder: &Path, mode: Mode) -> anyhow::Result<()> {
-    let files = SetupFiles::read(db, folder)?;
+async fn import(site: &Site, db: &sqlx::PgPool, folder: &Path, mode: Mode) -> anyhow::Result<()> {
+    let files = SetupFiles::read(site, db, folder)?;
     let (report, _) = files.import(None).await?;
     print!("{report}");
     if !report.problems.is_empty() {
@@ -475,14 +504,14 @@ async fn check_storage(files: &Arc<dyn ObjectStore>, remote: bool) -> anyhow::Re
     }
 }
 
-async fn serve(db: sqlx::PgPool) -> anyhow::Result<()> {
+async fn serve(site: &Site, db: sqlx::PgPool) -> anyhow::Result<()> {
     let dist = PathBuf::from(setting("FRONTEND_DIST").unwrap_or("frontend/dist".into()));
     let address = setting("ADDRESS").unwrap_or("127.0.0.1:3000".into());
     let secure_cookies = setting("INSECURE_COOKIES").is_none();
     let assets = Assets::load(&dist)?;
     let files = file_storage()?;
     check_storage(&files, setting("STORAGE_URL").is_some()).await?;
-    let modules = drust_web::modules_with(&db, files.clone(), added_modules())?;
+    let modules = site_modules(site, &db, files.clone())?;
     let mut app = App::with_modules(db.clone(), files, assets, secure_cookies, modules)?;
     if let Some(url) = setting("SSR_URL") {
         app = app.with_renderer(Renderer::new(&url)?);

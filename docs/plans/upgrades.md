@@ -1,8 +1,8 @@
 # Plan: upgrading a site, and its modules
 
 Status: **phase 1 approved** by the owner on 2026-12-29, with the command named `drust upgrade`, `serve`
-upgrading on start unless `AUTO_UPGRADE=off`, and a new `crates/upgrade`. **Phase 2 is a proposal**, waiting
-for approval.
+upgrading on start unless `AUTO_UPGRADE=off`, and a new `crates/upgrade`; built and merged. **Phase 2
+approved** the same day: Git tags for now (not crates.io), and a site may replace built-in pages.
 
 ## Before this
 
@@ -113,53 +113,61 @@ Nothing is undone when a step fails, as in Drupal. Running `upgrade` again carri
   setup stage runs between the two kinds of update, and `invalidate_all` empties caches.
 - `crates/cache/tests`: `invalidate_all`.
 
-## Phase 2 (proposal): how sites get new versions
+## Phase 2: how sites get new versions
 
 ### Versions
 
-- Tags in semver (`v0.2.0`). The workspace version follows them.
+- Tags in semver (`v0.2.0`). The workspace version follows them. Only Git tags for now: crates.io would
+  only package what is inside each crate.
 - `CHANGELOG.md`, with an "Upgrading" part per release: new migrations and updates, and anything a person
-  has to do.
-- `drust --version` prints the version and the Git commit, from a build script. The `upgrades` table records
-  both.
+  has to do. `docs/src/releases.md` says how to make a release.
+- `drust --version` prints the version and the Git commit, from a build script (`DRUST_COMMIT` wins, for
+  builds without `.git`). The `upgrades` table records the same text in `drust_version`, so no migration.
+
+### The program moves into a crate called `drust`
+
+- `crates/drust` (package `drust`) holds what `crates/web/src/main.rs` had, as a library:
+  `drust::Site::new().module(m).pages(dir).run()`. Its own `main.rs` is that, with no modules, for
+  developing drust. `crates/web` has no binary any more. A binary in `web` cannot call `drust`,
+  because `drust` depends on `web`.
+- `drust` re-exports the crates a module needs (`drust::extend`, `drust::auth`, `drust::core`, ...), so a
+  site or a module depends on `drust` alone, and always on the same version as the program.
 
 ### A site is its own repository
 
-Today a site is a clone of drust with its modules added to `main.rs`, so `git pull` mixes drust's changes
-with the site's. Instead, a template repository, like Drupal's `recommended-project`:
+`template/` in this repository, outside the workspace, is copied to start a site:
 
 ```
 my-site/
-  Cargo.toml          # drust = { git = "...", tag = "v0.3.0" }, plus module crates
-  src/main.rs         # fn main() { drust::main(vec![Arc::new(weather::Weather)]) }
-  modules/weather/    # the site's own modules, as crates
+  Cargo.toml          # drust = { git = "...", tag = "v0.2.0" }; a workspace with modules/*
+  src/main.rs         # drust::Site::new().module(Arc::new(hello::Hello)).pages(...).run()
+  modules/hello/      # an example module with a page
+  frontend/pages/     # the site's own Svelte pages, which may replace drust's
   config/             # exported setup, committed; CONFIG_DIR points here
-  frontend/pages/     # the site's own Svelte pages
   deploy/             # compose file, Caddyfile, .env.example
   Dockerfile
 ```
 
-- A new crate, `drust`, becomes the program: today's `main.rs` moves into it as `drust::main(added_modules)`.
-  `crates/web` keeps its binary as a thin call to it, for developing drust itself.
-- Updating drust: change the tag, `cargo update -p drust`, build, `drust upgrade --config config/`.
-- Modules made by others are crates from Git (later crates.io), updated with `cargo update -p <name>`. A
-  module that does not fit the new drust stops the build, not the running site.
+- Updating drust: change the tag, `cargo update -p drust`, build, `drust upgrade --config config`.
+- Modules made by others are crates from Git, updated with `cargo update -p <name>`. A module that does not
+  fit the new drust stops the build, not the running site.
 
 ### The frontend
 
-This is the hard part. Pages are found with `import.meta.glob('./pages/*.svelte')` in drust's
-`frontend/src/app.ts`, and the Dockerfile builds the frontend from drust's own folder.
+- `Module::pages_dir()` returns the folder of a module's Svelte files, written as
+  `concat!(env!("CARGO_MANIFEST_DIR"), "/pages")`, so the program knows where it was built from. drust's
+  own frontend is found the same way, from the `drust` crate. No `cargo metadata` is needed.
+- `drust frontend OUT` copies drust's frontend (without `node_modules` and `dist`) to `OUT`, each module's
+  folder to `OUT/src/modules/<module>/`, and the site's pages to `OUT/src/site/`. It needs no database.
+  The site then builds `OUT` with npm, as drust does now. It only works where the program was built, which
+  is the Rust stage of the Dockerfile.
+- `app.ts` looks a page up in `site/` first, then `modules/<module>/` for names with a `/`
+  (`hello/Hello`), then drust's `pages/`. So a site page called `Home.svelte` replaces drust's.
+- `$lib` points to drust's `src/lib`, so module and site pages can use its components.
+- Modules cannot add npm packages: the frontend has drust's `package-lock.json`.
 
-- The Git checkout of the `drust` dependency contains `frontend/`, so its version always matches the Rust
-  code. `drust frontend-path` (or `cargo metadata`) tells the site's Dockerfile where it is.
-- A module crate declares its pages in `Cargo.toml`: `[package.metadata.drust] pages = "pages"`.
-- A small tool (`drust frontend-sources`) uses `cargo metadata` to list the page folders of drust, of every
-  module crate, and of the site, and writes `pages.generated.ts`, which `app.ts` imports instead of its glob.
-- Module pages are named `<module>/<Page>`, so two modules cannot clash. The site's own pages can replace
-  drust's, which is how a site changes a built-in page.
+### Checks
 
-### Questions for phase 2
-
-1. Is Git tags enough for now, or should drust be ready for crates.io? crates.io would only package what is
-   inside each crate, so the frontend would have to move into the `drust` crate.
-2. Should a site be able to replace a built-in page, or only add pages?
+- Unit tests: copying the frontend (what is left out, where modules and site pages go, bad module IDs).
+- The template is built in a scratch copy against this checkout, its frontend is gathered and built, and
+  the example module's page is in the bundle.

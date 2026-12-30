@@ -34,7 +34,9 @@ impl Module for Weather {
 }
 ```
 
-To turn it on, add it to `added_modules` in `crates/web/src/main.rs`. A site can also pass modules to
+To turn it on, add it to the site's `main.rs` with `.module(Weather)` (see
+[Starting a site](sites.md)). A module is usually a crate of its own, which depends on `drust` and
+uses the crates it re-exports, such as `drust::extend` and `drust::auth`. Code can also pass modules to
 `drust_web::modules_with` and `App::with_modules` itself, as the tests do.
 
 ## What a module can add
@@ -110,9 +112,28 @@ now hides.
 
 ### The frontend
 
-The component named in the reply is a Svelte file in `frontend/src/pages`, like any other page. A
-module crate can't bring its own frontend files. If the file is missing, a development build says
-which one in the browser console; a live site just shows "This page could not be shown."
+A module crate brings its own pages. Name their folder in `pages_dir`, and give the page's name with the
+module's ID in front:
+
+```rust
+fn pages_dir(&self) -> Option<&'static str> {
+    Some(concat!(env!("CARGO_MANIFEST_DIR"), "/pages"))
+}
+
+async fn show(request: Request) -> Result<Reply, RouteError> {
+    Ok(Reply::page("weather/Forecast", json!({ /* ... */ })))   // pages/Forecast.svelte
+}
+```
+
+`drust frontend` copies the folder into the frontend when the site is built (see
+[Starting a site](sites.md#pages)). Pages can use drust's components through `$lib`, as in
+`import Title from '$lib/Title.svelte'`, but can't add npm packages. Files in folders below `pages/`
+are copied too, for components the pages share; only the files at the top are pages.
+
+drust's own modules keep their pages in `frontend/src/pages`, with no ID in front.
+
+If the file is missing, a development build says which one in the browser console; a live site just
+shows "This page could not be shown."
 
 ### Limits
 
