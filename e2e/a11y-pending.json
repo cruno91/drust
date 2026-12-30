@@ -1,16 +1,5 @@
 [
-  "AdminBlocks",
   "AdminImageStyles",
   "AdminMedia",
-  "AdminMediaItem",
-  "AdminMenu",
-  "AdminMenus",
-  "AdminTaxonomy",
-  "AdminTerms",
-  "AdminType",
-  "AdminTypes",
-  "AdminView",
-  "AdminViews",
-  "AdminWorkflow",
-  "AdminWorkflows"
+  "AdminMediaItem"
 ]

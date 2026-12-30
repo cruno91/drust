@@ -20,10 +20,14 @@ const adminPages = [
   '/admin/workflows',
   '/admin/workflows/editorial',
   '/admin/taxonomy',
+  '/admin/taxonomy/tags',
   '/admin/views',
+  '/admin/views/events',
+  '/admin/add-view',
   '/admin/media',
   '/admin/media/styles',
   '/admin/menus',
+  '/admin/menus/main',
   '/admin/blocks',
   '/admin/site',
   '/admin/people',
@@ -194,6 +198,48 @@ async function addEvent(page: Page): Promise<string> {
   return '/party';
 }
 
+/**
+ * Opens what the structure pages keep closed, such as the fields of a content type and the
+ * form for a new one, so that axe sees those too.
+ */
+async function openStructureForms(page: Page, problems: string[], theme: string, dir: string) {
+  const openAll = async () => {
+    const closed = page.locator('main [data-slot=collapsible-trigger][aria-expanded=false]');
+    while ((await closed.count()) > 0) await closed.first().click();
+  };
+  await visit(page, problems, '/admin/types', theme, `${dir}/admin-types-list.png`);
+  await page.getByRole('button', { name: 'Add content type' }).click();
+  await page.getByRole('button', { name: 'Add field' }).click();
+  await expect(page.getByLabel('Label', { exact: true })).toBeFocused();
+  await page.getByLabel('Label', { exact: true }).fill('Subtitle');
+  await page.screenshot({ path: `${dir}/admin-types-add.png`, fullPage: true });
+  await checkAccessibility(page, `${theme} /admin/types (adding)`, test.info());
+
+  await visit(page, problems, '/admin/types/article', theme, `${dir}/admin-types-article-list.png`);
+  await openAll();
+  await page.screenshot({ path: `${dir}/admin-types-article-open.png`, fullPage: true });
+  await checkAccessibility(page, `${theme} /admin/types/article (fields open)`, test.info());
+  // Moving a field keeps focus on its buttons (at the bottom, on "up") and says where it went.
+  const first = page.locator('[data-field-card]').first();
+  const label = await first.getByLabel('Label', { exact: true }).inputValue();
+  await page.getByRole('button', { name: `Move ${label} down` }).click();
+  await expect(page.getByRole('button', { name: `Move ${label} up` })).toBeFocused();
+  await expect(page.locator('body > [aria-live=polite]')).toHaveText(`${label} moved to position 2 of 2.`);
+
+  for (const path of ['/admin/workflows', '/admin/taxonomy', '/admin/menus']) {
+    await visit(page, problems, path, theme, `${dir}/admin-${name(path)}-list.png`);
+    await page.getByRole('main').getByRole('button', { name: /^Add / }).first().click();
+    await page.screenshot({ path: `${dir}/admin-${name(path)}-add.png`, fullPage: true });
+    await checkAccessibility(page, `${theme} ${path} (adding)`, test.info());
+  }
+
+  await visit(page, problems, '/admin/blocks', theme, `${dir}/admin-blocks-list.png`);
+  await page.getByRole('button', { name: 'Add block' }).click();
+  await openAll();
+  await page.screenshot({ path: `${dir}/admin-blocks-open.png`, fullPage: true });
+  await checkAccessibility(page, `${theme} /admin/blocks (blocks open)`, test.info());
+}
+
 const name = (path: string) =>
   path.replace(/^\//, '').replace(/[/?=&]/g, '_') || 'home';
 
@@ -236,6 +282,7 @@ for (const theme of themes) {
     for (const path of [...adminPages, event, '/events', '/long', '/node/add/event']) {
       await visit(admin, adminProblems, path, theme, `${dir}/admin-${name(path)}.png`);
     }
+    await openStructureForms(admin, adminProblems, theme, dir);
 
     // A visitor who is not logged in, so server-side rendering is used.
     const visitor = await (await browser.newContext()).newPage();
@@ -559,23 +606,51 @@ for (const theme of themes) {
     await change(admin, '/admin/taxonomy', { id: tag, label: 'Spare' });
     await change(admin, `/admin/taxonomy/${tag}`, { name: 'One' });
 
+    // Dialogs fade in and out; axe measures contrast only once they are still.
+    const settled = (role: 'dialog' | 'alertdialog') =>
+      admin.getByRole(role).evaluate((element) =>
+        Promise.all(element.getAnimations({ subtree: true }).map((animation) => animation.finished)),
+      );
+    const closed = () => expect(admin.locator('[role=dialog], [role=alertdialog]')).toHaveCount(0);
+
+    // Deleting asks first, in a dialog.
+    const confirmDelete = async (trigger: string) => {
+      await admin.getByRole('button', { name: trigger }).click();
+      const dialog = admin.getByRole('alertdialog');
+      await expect(dialog).toBeVisible();
+      await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
+    };
+
     await admin.goto('/admin/types/article');
     await admin.getByRole('button', { name: 'Delete content type' }).scrollIntoViewIfNeeded();
-    admin.once('dialog', (dialog) => dialog.accept());
     await admin.getByRole('button', { name: 'Delete content type' }).click();
+    await settled('alertdialog');
+    await admin.screenshot({ path: `${dir}/type-delete-dialog.png` });
+    await checkAccessibility(admin, `${theme} /admin/types/article (delete dialog)`, test.info());
+    await admin.getByRole('alertdialog').getByRole('button', { name: 'Delete', exact: true }).click();
     await expect(admin.getByRole('alert').filter({ hasText: 'in use' }).first()).toBeVisible();
+    await closed();
     await admin.screenshot({ path: `${dir}/type-delete-refused.png`, fullPage: true });
+    await checkAccessibility(admin, `${theme} /admin/types/article (delete refused)`, test.info());
+    // The refusal is a 422, which the browser logs; it is expected here.
+    problems.length = 0;
 
-    await admin.goto(`/admin/taxonomy/${tag}`);
-    admin.once('dialog', (dialog) => dialog.accept());
-    await admin.getByRole('button', { name: 'Delete vocabulary' }).click();
+    await visit(admin, problems, `/admin/taxonomy/${tag}`, theme, `${dir}/terms.png`);
+    await admin.getByRole('button', { name: 'Rename One' }).click();
+    await expect(admin.getByLabel('New name')).toBeFocused();
+    await settled('dialog');
+    await checkAccessibility(admin, `${theme} /admin/taxonomy/${tag} (rename dialog)`, test.info());
+    await admin.keyboard.press('Escape');
+    await closed();
+    await confirmDelete('Delete vocabulary');
     await expect(admin.getByRole('alert').filter({ hasText: '1 term' }).first()).toBeVisible();
+    await closed();
     await admin.screenshot({ path: `${dir}/vocabulary-delete-refused.png`, fullPage: true });
+    await checkAccessibility(admin, `${theme} /admin/taxonomy/${tag} (delete refused)`, test.info());
+    problems.length = 0;
 
-    await admin.goto(`/admin/types/${tag}`);
-    await admin.screenshot({ path: `${dir}/type-delete-button.png`, fullPage: true });
-    admin.once('dialog', (dialog) => dialog.accept());
-    await admin.getByRole('button', { name: 'Delete content type' }).click();
+    await visit(admin, problems, `/admin/types/${tag}`, theme, `${dir}/type-delete-button.png`);
+    await confirmDelete('Delete content type');
     await expect(admin).toHaveURL(/\/admin\/types$/);
     await admin.screenshot({ path: `${dir}/types-after-delete.png`, fullPage: true });
     await admin.close();
@@ -613,6 +688,40 @@ for (const theme of themes) {
     await admin.getByRole('textbox', { name: 'Body', exact: true }).click();
     await admin.keyboard.press('ControlOrMeta+b');
     await expect(toolbar.getByRole('button', { name: 'Bold' })).toHaveAttribute('aria-pressed', 'true');
+    // A link, from the keyboard: type, choose the words, go back to the toolbar.
+    await admin.keyboard.type('Read the guide');
+    await admin.keyboard.press('Shift+Home');
+    await admin.keyboard.press('Shift+Tab');
+    await expect(toolbar.getByRole('button', { name: 'Italic' })).toBeFocused();
+    await admin.keyboard.press('ArrowRight');
+    await expect(toolbar.getByRole('button', { name: 'Link' })).toBeFocused();
+    await admin.keyboard.press('Enter');
+    const linkDialog = admin.getByRole('dialog', { name: 'Add a link' });
+    await expect(linkDialog).toBeVisible();
+    await expect(linkDialog.getByLabel('Link address')).toBeFocused();
+    await expect(admin.getByRole('tooltip')).toHaveCount(0);
+    // The dialog fades in; wait for it, so the picture and axe see it as it ends up.
+    await admin.evaluate(() => Promise.all(document.getAnimations().filter((animation) => animation.effect?.getTiming().iterations !== Infinity).map((animation) => animation.finished)));
+    await admin.screenshot({ path: `${dir}/content-link-dialog.png`, fullPage: true });
+    await checkAccessibility(admin, `${theme} link dialog`, info);
+    await admin.keyboard.type('https://example.com/guide');
+    await admin.keyboard.press('Enter');
+    await expect(linkDialog).toBeHidden();
+    await expect(toolbar.getByRole('button', { name: 'Link' })).toBeFocused();
+    const body = admin.getByRole('textbox', { name: 'Body', exact: true });
+    await expect(body.locator('a[href="https://example.com/guide"]')).toHaveText('Read the guide');
+    await expect(toolbar.getByRole('button', { name: 'Link' })).toHaveAttribute('aria-pressed', 'true');
+    // The words are still chosen, so it opens again to change the link; Escape changes nothing.
+    await admin.keyboard.press('Enter');
+    const changeDialog = admin.getByRole('dialog', { name: 'Change the link' });
+    await expect(changeDialog.getByLabel('Link address')).toHaveValue('https://example.com/guide');
+    await expect(changeDialog.getByRole('button', { name: 'Remove link' })).toBeVisible();
+    await admin.evaluate(() => Promise.all(document.getAnimations().filter((animation) => animation.effect?.getTiming().iterations !== Infinity).map((animation) => animation.finished)));
+    await admin.screenshot({ path: `${dir}/content-link-change.png`, fullPage: true });
+    await admin.keyboard.press('Escape');
+    await expect(admin.getByRole('dialog')).toBeHidden();
+    await expect(toolbar.getByRole('button', { name: 'Link' })).toBeFocused();
+    await expect(body.locator('a')).toHaveCount(1);
 
     await visit(admin, problems, `${story}/history`, theme, `${dir}/content-history.png`);
     await admin.getByRole('button', { name: 'Compare versions' }).click();

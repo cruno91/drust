@@ -207,7 +207,7 @@ fn has_blocks(path: &str) -> bool {
             | [
                 "node",
                 _,
-                "edit" | "history" | "delete" | "schedule" | "compare",
+                "edit" | "history" | "delete" | "schedule" | "compare" | "preview-links",
                 ..
             ]
     )
@@ -317,6 +317,9 @@ mod tests {
             "/node/1/history/3",
             "/node/1/schedule",
             "/node/1/compare",
+            "/node/1/schedule/2/cancel",
+            "/node/1/preview-links",
+            "/node/1/preview-links/2/revoke",
         ] {
             assert!(!has_blocks(path), "{path}");
         }
