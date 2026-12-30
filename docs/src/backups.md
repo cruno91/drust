@@ -40,12 +40,15 @@ bucket's own versioning or copies.
 **Take a backup first.** Nothing an upgrade does is undone if you go back to older code: to go
 back, restore the backup.
 
+For a site made from the template, change the tag of drust first, as
+[Starting a site](sites.md#updating-drust) says. For drust on its own:
+
 ```sh
 git pull
 site up -d --build
 ```
 
-The server upgrades the database when it starts, before it accepts requests. Rebuild the renderer
+Read the "Upgrading" part of `CHANGELOG.md` for every release in between. The server upgrades the database when it starts, before it accepts requests. Rebuild the renderer
 along with the program, because they share the pages (`--build` does both).
 
 ### What an upgrade does
@@ -92,7 +95,7 @@ status page shows it too, under "Database updates".
 |---|---|
 | a migration or update "that this program does not know" | Older code is running against a database a newer version upgraded. Run the newer code, or restore the backup from before that upgrade. |
 | "was changed after it ran" | Someone edited a SQL file that already ran. Put it back and add a new file instead. |
-| "is installed but is not in the program" | A module was removed from `main.rs`. Put it back, or forget it with `--forget`. |
+| "is installed but is not in the program" | A module was removed from the site's `main.rs`. Put it back, or forget it with `--forget`. |
 
 If a step fails, the steps before it stay done. Fix the cause and run `drust upgrade` again: it
 carries on from where it stopped. The `upgrades` table keeps a history of every upgrade and its

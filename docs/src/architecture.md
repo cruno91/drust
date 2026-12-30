@@ -20,7 +20,8 @@ builds fast and the boundaries clear.
 | `system` | Background jobs, scheduled tasks, the log and the status report |
 | `extend` | The module API, and the modules of the crates above it |
 | `upgrade` | `drust upgrade`: migrations, module SQL and updates, the setup import, emptying caches |
-| `web` | HTTP routes, and the `drust` command |
+| `web` | HTTP routes and pages |
+| `drust` | The program and its commands, `Site` for sites of their own, and the crates a module needs |
 
 The frontend is a Svelte app in `frontend/`. The server sends each page's data along with the
 name of the component to show, and an optional renderer (`docker compose up -d ssr`) turns pages
