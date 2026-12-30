@@ -21,6 +21,7 @@ drust-mail = { path = "crates/mail" }
 drust-media = { path = "crates/media" }
 drust-system = { path = "crates/system" }
 drust-transfer = { path = "crates/transfer" }
+drust-upgrade = { path = "crates/upgrade" }
 drust-views = { path = "crates/views" }
 drust-webhooks = { path = "crates/webhooks" }
 aes-gcm = "0.11"

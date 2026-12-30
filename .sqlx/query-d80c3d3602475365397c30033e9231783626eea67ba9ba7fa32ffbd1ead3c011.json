@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO installed_modules (id, state) SELECT unnest($1::text[]), $2\n                ON CONFLICT (id) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d80c3d3602475365397c30033e9231783626eea67ba9ba7fa32ffbd1ead3c011"
+}

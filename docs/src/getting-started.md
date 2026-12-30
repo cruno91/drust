@@ -18,7 +18,7 @@ cargo run                                                          # serves http
 
 Open <http://127.0.0.1:3000> and log in as `admin`.
 
-The database is migrated automatically every time the program starts.
+The database is upgraded every time the program starts. See [Upgrading](backups.md#upgrading).
 
 ## Optional: server-side rendering
 

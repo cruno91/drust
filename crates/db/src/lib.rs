@@ -13,12 +13,17 @@ pub enum Error {
     Migrate(#[from] sqlx::migrate::MigrateError),
 }
 
-/// Connects to the database and brings its schema up to date.
+/// Connects to the database. It does not change the schema: `drust upgrade`
+/// does that, through [`migrate`].
 pub async fn connect(url: &str) -> Result<PgPool, Error> {
-    let pool = PgPoolOptions::new()
+    PgPoolOptions::new()
         .connect(url)
         .await
-        .map_err(Error::Connect)?;
-    MIGRATOR.run(&pool).await?;
-    Ok(pool)
+        .map_err(Error::Connect)
+}
+
+/// Brings drust's own schema up to date.
+pub async fn migrate(db: &PgPool) -> Result<(), Error> {
+    MIGRATOR.run(db).await?;
+    Ok(())
 }

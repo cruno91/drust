@@ -119,6 +119,63 @@ which one in the browser console; a live site just shows "This page could not be
 Only `GET` and `POST` with JSON bodies are supported. Other content types get status 415, and file
 uploads aren't supported. For those, add a route to `lib.rs` directly.
 
+## Tables and updates
+
+A module can have its own tables, and code that changes a site's data once when the module changes.
+`drust upgrade` runs them, and so does the server when it starts. See
+[Upgrading](backups.md#upgrading).
+
+```rust
+use drust_extend::{Migration, Stage, Update, UpdateContext, UpdateError, UpdateFn};
+
+impl Module for Weather {
+    // ...
+
+    fn schema(&self) -> Vec<Migration> {
+        vec![Migration {
+            id: "0001_forecasts",
+            sql: include_str!("../migrations/0001_forecasts.sql"),
+        }]
+    }
+
+    fn updates(&self) -> Vec<Update> {
+        vec![Update::new("0001_round_temperatures", "Round temperatures", Stage::AfterSchema, round)]
+    }
+
+    fn install(&self) -> Option<Arc<dyn UpdateFn>> {
+        Some(Arc::new(add_home_town))
+    }
+}
+
+async fn round(ctx: UpdateContext) -> Result<(), UpdateError> {
+    sqlx::query("UPDATE weather_forecasts SET celsius = round(celsius)")
+        .execute(&ctx.db)
+        .await?;
+    Ok(())
+}
+```
+
+| Method | Runs |
+|---|---|
+| `schema` | Each SQL file once, in ID order, in a transaction of its own. |
+| `install` | Once, when the module is new to a site, after its SQL. |
+| `updates` | Once on each site that already had the module. Sites that install it later never run them, since its SQL already makes the tables as they are now. `Stage::AfterConfig` updates run after the setup is imported, for changes that need it. |
+
+Rules:
+
+- **Name your tables after the module**, such as `weather_forecasts`, so that they can't clash with
+  drust's or another module's.
+- **Never change a SQL file that has run** on a site. The upgrade refuses, because its checksum no
+  longer matches. Add the next file instead.
+- **IDs** are lower case letters, digits and `_`, and sort in the order they run, so start them with
+  a number.
+- **Keep updates short.** For work on all content, queue a job with `ctx.enqueue`, so that the site
+  serves again while it runs.
+- An update that fails stops the upgrade, and runs again next time. Write it so that running it
+  twice does no harm.
+- Old updates can be deleted once every site has run them. SQL files can't, because new sites need
+  them.
+
 ## Examples
 
 - `GET /admin/reports/logs` is served by the `system` module in `crates/extend/src/built_in.rs`.

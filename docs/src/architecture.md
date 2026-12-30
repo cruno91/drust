@@ -19,6 +19,7 @@ builds fast and the boundaries clear.
 | `webhooks` | Signed requests to other websites when content changes |
 | `system` | Background jobs, scheduled tasks, the log and the status report |
 | `extend` | The module API, and the modules of the crates above it |
+| `upgrade` | `drust upgrade`: migrations, module SQL and updates, the setup import, emptying caches |
 | `web` | HTTP routes, and the `drust` command |
 
 The frontend is a Svelte app in `frontend/`. The server sends each page's data along with the
