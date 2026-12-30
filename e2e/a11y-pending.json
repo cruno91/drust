@@ -19,20 +19,14 @@
   "AdminWebhooks",
   "Compare",
   "ConfirmLink",
-  "Error",
   "History",
-  "Home",
   "Login",
   "LoginCode",
-  "Node",
   "NodeAdd",
   "NodeForm",
   "NodeSchedule",
-  "Notice",
   "Register",
   "ResetPassword",
   "ResetRequest",
-  "Revision",
-  "Search",
-  "View"
+  "Revision"
 ]

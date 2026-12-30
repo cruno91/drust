@@ -298,6 +298,153 @@ for (const theme of themes) {
   });
 }
 
+/** The props of a page, as the server writes them into its HTML. */
+async function propsOf(page: Page, path: string): Promise<any> {
+  await page.goto(path);
+  return page.evaluate(() => JSON.parse(document.querySelector('script[data-page="app"]')?.textContent ?? '{}').props);
+}
+
+/** Text with every kind of formatting the editor makes, to see the prose styles. */
+const richText = `<p>Fjords are long, narrow inlets with steep sides, carved by glaciers. This page shows
+<strong>rich text</strong> with <em>emphasis</em>, <a href="https://example.com/">a link to another site</a>
+and <code>inline code</code>.</p>
+<h2>Where fjords are found</h2>
+<p>Most are in Norway, Chile, New Zealand, Greenland and Canada. A paragraph that is long enough to wrap
+over several lines, so that the line length and the spacing between lines can be judged.</p>
+<ul><li>A first point</li><li>A second point, long enough to wrap onto another line on a phone</li>
+<li>A point with a list in it<ul><li>One inside</li><li>Two inside</li></ul></li></ul>
+<h3>How they are made</h3>
+<ol><li>A glacier cuts a valley below the sea.</li><li>The ice melts, and the sea fills the valley.</li></ol>
+<blockquote><p>The water was so still that the mountains stood in it upside down.</p></blockquote>
+<pre><code>fn depth(fjord: &amp;Fjord) -> u32 {
+    fjord.soundings.iter().copied().max().unwrap_or(0)
+}</code></pre>
+<hr>
+<h4>A note</h4>
+<p>The last paragraph, after a rule.</p>`;
+
+for (const theme of themes) {
+  test(`public pages with blocks and rich text look right with the ${theme} theme`, async ({ browser }, info) => {
+    expect(password, 'set ADMIN_PASSWORD').not.toBe('');
+    const dir = `screenshots/${info.project.name}/${theme}`;
+    const admin = await (await browser.newContext()).newPage();
+    await logIn(admin);
+    await chooseTheme(admin, theme);
+    const headers = { 'x-inertia': 'true' };
+
+    // An article with rich text, found by its own word.
+    const word = `fjord${info.project.name.replace(/\W/g, '')}${theme}`;
+    const made = await admin.request.post('/node/add/article', {
+      headers,
+      maxRedirects: 0,
+      data: {
+        title: `How fjords are made (${word})`,
+        state: 'published',
+        alias: '',
+        fields: { body: [{ type: 'html', value: richText }] },
+      },
+    });
+    expect(made.status(), await made.text()).toBeLessThan(400);
+    const rich = new URL(made.headers()['location'] ?? '/', 'http://site').pathname;
+    expect(rich).toMatch(/^\/node\/\d+$/);
+
+    // A list display of the same articles.
+    if ((await admin.request.get('/story-list')).status() === 404) {
+      const view = {
+        id: 'story_list',
+        label: 'Story list',
+        path: '/story-list',
+        permission: null,
+        content_type: 'article',
+        filters: [],
+        sort: { by: 'created', descending: true },
+        page_size: 6,
+        display: { type: 'list', columns: [{ kind: 'title' }, { kind: 'created' }, { kind: 'type' }] },
+        group_by: null,
+      };
+      const saved = await admin.request.post('/admin/views', { headers, maxRedirects: 0, data: { original: null, changed: view } });
+      expect(saved.status()).toBeLessThan(400);
+    }
+
+    // A main menu with links under links, and blocks in every region. Put back as they were at the end.
+    const menu = (await propsOf(admin, '/admin/menus/main')).menu;
+    const placed = (await propsOf(admin, '/admin/blocks')).placed;
+    const url = (label: string, value: string, children: object[] = []) => ({
+      label,
+      target: { kind: 'url', value },
+      children,
+    });
+    const fuller = {
+      ...menu,
+      links: [
+        url('Home', '/'),
+        url('Stories', '/stories', [url('Story list', '/story-list'), url('Events', '/events')]),
+        url('Search', '/search'),
+        url('About fjords', rich),
+      ],
+    };
+    const everywhere = { paths: [], content_types: [], roles: [] };
+    const blocks = [
+      ...placed,
+      {
+        title: 'About this site',
+        region: 'sidebar',
+        block_type: 'text',
+        settings: { text: '<p>A site about fjords, with <a href="/stories">stories</a> and events.</p>' },
+        show: everywhere,
+      },
+      { title: 'Explore', region: 'sidebar', block_type: 'menu', settings: { menu: 'main' }, show: everywhere },
+      { title: 'Explore', region: 'footer', block_type: 'menu', settings: { menu: 'main' }, show: everywhere },
+      {
+        title: 'Contact',
+        region: 'footer',
+        block_type: 'text',
+        settings: { text: '<p>Write to <a href="mailto:hello@example.com">hello@example.com</a>.</p>' },
+        show: everywhere,
+      },
+    ];
+    const save = async (path: string, original: object, changed: object) => {
+      const reply = await admin.request.post(path, { headers, maxRedirects: 0, data: { original, changed } });
+      expect(reply.status(), `${path}: ${(await reply.text()).slice(0, 300)}`).toBeLessThan(400);
+    };
+    await save('/admin/menus', menu, fuller);
+    await save('/admin/blocks', placed, blocks);
+    try {
+      const problems = watch(admin);
+      await visit(admin, problems, rich, theme, `${dir}/blocks-admin-rich.png`);
+
+      const visitor = await (await browser.newContext()).newPage();
+      const seen = watch(visitor);
+      const paths: [string, string][] = [
+        ['/', 'home'],
+        [rich, 'rich'],
+        ['/stories', 'stories'],
+        ['/story-list', 'story-list'],
+        ['/events', 'events'],
+        [`/search?q=${word}`, 'search'],
+      ];
+      for (const [path, shot] of paths) {
+        await visit(visitor, seen, path, theme, `${dir}/blocks-${shot}.png`);
+      }
+      await visit(visitor, seen, '/user/verify/not-a-real-token', theme, `${dir}/blocks-notice.png`);
+      await visit(visitor, seen, '/no/such/page', theme, `${dir}/blocks-missing.png`, 404);
+      // Links under a menu link open from the header on wide screens.
+      if (!info.project.name.startsWith('phone')) {
+        await visitor.goto('/');
+        await visitor.getByRole('button', { name: 'More links under Stories' }).click();
+        await expect(visitor.getByRole('menuitem', { name: 'Story list' })).toBeVisible();
+        await visitor.screenshot({ path: `${dir}/blocks-submenu.png` });
+      }
+      await visitor.close();
+    } finally {
+      // The server stores them in its own form, so compare with what it has now.
+      await save('/admin/blocks', (await propsOf(admin, '/admin/blocks')).placed, placed);
+      await save('/admin/menus', (await propsOf(admin, '/admin/menus/main')).menu, menu);
+      await admin.close();
+    }
+  });
+}
+
 /** The code that an authenticator app shows for a base32 secret, `ahead` steps from now. */
 function totp(secret: string, ahead = 0): string {
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';

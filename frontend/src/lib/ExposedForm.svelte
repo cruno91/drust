@@ -1,59 +1,86 @@
 <script lang="ts">
-  import { router } from '@inertiajs/svelte';
-  import Field from './Field.svelte';
+  import { Link, router } from '@inertiajs/svelte';
+  import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
+  import { Button, buttonVariants } from '$lib/components/ui/button';
+  import { Input } from '$lib/components/ui/input';
+  import { NativeSelect, NativeSelectOption } from '$lib/components/ui/native-select';
+  import { Field, Fieldset } from '$lib/ui';
   import type { Control } from './views';
 
+  /**
+   * The filters of a view that visitors choose. It is an ordinary form that
+   * puts what was chosen in the address, so it also works before the page's
+   * script has loaded.
+   */
   let { controls, path }: { controls: Control[]; path: string } = $props();
 
-  /** What is typed in each input, by the name it has in the address. */
-  let values = $state<Record<string, string>>({});
-  $effect(() => {
-    const chosen: Record<string, string> = {};
-    for (const control of controls) {
-      if (control.input === 'range') {
-        chosen[`${control.key}_from`] = control.value;
-        chosen[`${control.key}_to`] = control.value_to;
-      } else {
-        chosen[control.key] = control.value;
-      }
-    }
-    values = chosen;
-  });
+  const chosen = $derived(controls.some(({ value, value_to }) => value !== '' || value_to !== ''));
 
   function submit(event: SubmitEvent) {
     event.preventDefault();
-    const data = Object.fromEntries(Object.entries(values).filter(([, value]) => value !== ''));
+    const form = new FormData(event.currentTarget as HTMLFormElement);
+    const data = Object.fromEntries(
+      [...form].filter((entry): entry is [string, string] => typeof entry[1] === 'string' && entry[1] !== ''),
+    );
     router.get(path, data);
   }
 </script>
 
-<form class="filters" onsubmit={submit} role="search">
+<form
+  method="get"
+  action={path}
+  onsubmit={submit}
+  role="search"
+  aria-label="Filters"
+  class="bg-card text-card-foreground mb-8 flex max-w-none flex-wrap items-end gap-4 rounded-xl border p-4 shadow-xs sm:p-5"
+>
   {#each controls as control (control.key)}
     {#if control.input === 'range'}
       {@const type = control.options[0]?.value === 'date' ? 'date' : 'number'}
-      <Field label={`${control.label}, from`}>
-        <input {type} step="any" bind:value={values[`${control.key}_from`]} />
-      </Field>
-      <Field label={`${control.label}, to`}>
-        <input {type} step="any" bind:value={values[`${control.key}_to`]} />
-      </Field>
+      <Fieldset legend={control.label} class="min-w-full flex-[2] sm:min-w-80">
+        <div class="grid grid-cols-2 gap-3">
+          <Field label="From">
+            {#snippet children(props)}
+              <Input {...props} {type} step="any" name={`${control.key}_from`} value={control.value} />
+            {/snippet}
+          </Field>
+          <Field label="To">
+            {#snippet children(props)}
+              <Input {...props} {type} step="any" name={`${control.key}_to`} value={control.value_to} />
+            {/snippet}
+          </Field>
+        </div>
+      </Fieldset>
     {:else if control.input === 'select'}
-      <Field label={control.label}>
-        <select bind:value={values[control.key]}>
-          <option value="">Any</option>
-          {#each control.options as option (option.value)}
-            <option value={option.value}>{option.label}</option>
-          {/each}
-        </select>
+      <Field label={control.label} class="min-w-52 flex-1">
+        {#snippet children(props)}
+          <NativeSelect {...props} name={control.key} value={control.value} class="w-full">
+            <NativeSelectOption value="">Any</NativeSelectOption>
+            {#each control.options as option (option.value)}
+              <NativeSelectOption value={option.value}>{option.label}</NativeSelectOption>
+            {/each}
+          </NativeSelect>
+        {/snippet}
       </Field>
     {:else}
-      <Field label={control.label}>
-        <input type={control.input} bind:value={values[control.key]} />
+      <Field label={control.label} class="min-w-52 flex-1">
+        {#snippet children(props)}
+          <Input
+            {...props}
+            type={control.input === 'text' ? 'search' : control.input}
+            name={control.key}
+            value={control.value}
+          />
+        {/snippet}
       </Field>
     {/if}
   {/each}
-  <div class="row">
-    <button>Show results</button>
-    <a href={path}>Clear</a>
+  <div class="flex flex-wrap items-center gap-2">
+    <Button type="submit">Show results</Button>
+    {#if chosen}
+      <Link href={path} data-slot="button" class={buttonVariants({ variant: 'ghost' })}>
+        <RotateCcw aria-hidden="true" />Reset
+      </Link>
+    {/if}
   </div>
 </form>
