@@ -1,7 +1,6 @@
 [
   "Account",
   "AccountTwoFactor",
-  "AdminAccountSettings",
   "AdminBlocks",
   "AdminContent",
   "AdminImageStyles",
@@ -12,7 +11,6 @@
   "AdminPeople",
   "AdminPermissions",
   "AdminPerson",
-  "AdminSso",
   "AdminTaxonomy",
   "AdminTerms",
   "AdminType",
