@@ -2819,6 +2819,36 @@ fn link_labels(props: &Value) -> Vec<String> {
 }
 
 #[sqlx::test(migrator = "drust_db::MIGRATOR")]
+async fn the_permissions_page_groups_permissions_by_the_module_that_defines_them(db: PgPool) {
+    let admin = Client::site(&db).await.log_in("admin").await;
+    let props = admin.get("/admin/permissions").await.props();
+    let permissions = props["permissions"].as_array().unwrap();
+    let module_of = |id: &str| {
+        permissions
+            .iter()
+            .find(|permission| permission["id"] == id)
+            .map(|permission| permission["module"].as_str().unwrap().to_owned())
+            .unwrap()
+    };
+    assert_eq!(module_of("administer users"), "People and permissions");
+    assert_eq!(module_of("administer views"), "Views");
+    assert_eq!(
+        module_of("edit any article content"),
+        module_of("administer content types")
+    );
+    // Each module's permissions come together, so the page shows each group once.
+    let mut seen: Vec<&str> = permissions
+        .iter()
+        .map(|permission| permission["module"].as_str().unwrap())
+        .collect();
+    seen.dedup();
+    let mut unique = seen.clone();
+    unique.sort_unstable();
+    unique.dedup();
+    assert_eq!(seen.len(), unique.len(), "{seen:?}");
+}
+
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn administration_links_come_from_the_modules_and_respect_permissions(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;

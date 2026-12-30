@@ -611,10 +611,28 @@ async fn role_props(app: &App) -> Result<Vec<Value>> {
 }
 
 async fn permission_props(app: &App) -> Result<Value> {
-    let defined = defined_permissions(app).await?;
+    let site = SiteDefinition::load(&app.content).await?;
+    let defined = app.modules.permissions(&site)?;
+    // The module that defines each permission, for the groups on the page, in
+    // the order of the modules.
+    let mut modules: BTreeMap<String, (usize, &str)> = BTreeMap::new();
+    for (index, module) in app.modules.iter().enumerate() {
+        for permission in module.permissions(&site) {
+            modules
+                .entry(permission.id.as_str().to_owned())
+                .or_insert((index, module.label()));
+        }
+    }
+    let module_of = |id: &str| modules.get(id).copied().unwrap_or((usize::MAX, "Other"));
     let mut defined: Vec<_> = defined.iter().collect();
-    // Keeps the permissions for each content type together.
-    defined.sort_by_key(|permission| (!permission.restricted, &permission.title));
+    // Keeps the permissions of each module, and of each content type, together.
+    defined.sort_by_key(|permission| {
+        (
+            module_of(permission.id.as_str()).0,
+            !permission.restricted,
+            &permission.title,
+        )
+    });
     let permissions: Vec<_> = defined
         .into_iter()
         .map(|permission| {
@@ -622,6 +640,7 @@ async fn permission_props(app: &App) -> Result<Value> {
                 "id": permission.id.as_str(),
                 "title": permission.title,
                 "restricted": permission.restricted,
+                "module": module_of(permission.id.as_str()).1,
             })
         })
         .collect();
