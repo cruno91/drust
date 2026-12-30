@@ -79,11 +79,11 @@
   }
 
   .card.is-warning {
-    border-left: 0.3rem solid var(--accent);
+    border-left: 0.3rem solid var(--primary);
   }
 
   .card.is-problem {
-    border-left: 0.3rem solid var(--danger);
+    border-left: 0.3rem solid var(--destructive);
   }
 
   .card p {

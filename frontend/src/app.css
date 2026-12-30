@@ -1,555 +1,522 @@
+/* Only src/ is scanned for class names. `drust frontend` copies module and
+   site pages into it, so they are found too. */
+@import 'tailwindcss' source(none);
+@source './';
+@import 'tw-animate-css';
+
+
+/* ------------------------------------------------------------------------
+   Light and dark.
+
+   `data-mode` on <html> is the person's choice, from a cookie the server
+   reads. Without it the page follows the system. Every colour of a theme is a
+   `light-dark()` pair, which follows `color-scheme`.
+   ------------------------------------------------------------------------ */
 :root {
   color-scheme: light dark;
 }
-
-* {
-  box-sizing: border-box;
+:root[data-mode='light'] {
+  color-scheme: light;
+}
+:root[data-mode='dark'] {
+  color-scheme: dark;
 }
 
-body {
-  margin: 0;
-  background: var(--surface);
-  color: var(--text);
-  font: 1rem/1.6 system-ui, sans-serif;
-  /* A long word, such as a title without spaces, must not widen the page. */
-  overflow-wrap: anywhere;
+@custom-variant dark {
+  &:where([data-mode='dark'], [data-mode='dark'] *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where(:root:not([data-mode='light']), :root:not([data-mode='light']) *) {
+      @slot;
+    }
+  }
 }
 
-header {
-  border-bottom: 1px solid var(--line);
-  background: var(--raised);
+/* The states that bits-ui writes as data attributes. */
+@custom-variant data-open {
+  &:where([data-state='open']),
+  &:where([data-open]:not([data-open='false'])) {
+    @slot;
+  }
+}
+@custom-variant data-closed {
+  &:where([data-state='closed']),
+  &:where([data-closed]:not([data-closed='false'])) {
+    @slot;
+  }
+}
+@custom-variant data-checked {
+  &:where([data-state='checked']),
+  &:where([data-checked]:not([data-checked='false'])) {
+    @slot;
+  }
+}
+@custom-variant data-unchecked {
+  &:where([data-state='unchecked']),
+  &:where([data-unchecked]:not([data-unchecked='false'])) {
+    @slot;
+  }
+}
+@custom-variant data-disabled {
+  &:where([data-disabled='true']),
+  &:where([data-disabled]:not([data-disabled='false'])) {
+    @slot;
+  }
+}
+@custom-variant data-active {
+  &:where([data-state='active']),
+  &:where([data-active]:not([data-active='false'])) {
+    @slot;
+  }
+}
+@custom-variant data-horizontal {
+  &:where([data-orientation='horizontal']) {
+    @slot;
+  }
+}
+@custom-variant data-vertical {
+  &:where([data-orientation='vertical']) {
+    @slot;
+  }
 }
 
-nav,
-main {
-  max-width: var(--column-width);
-  margin: 0 auto;
-  padding: 0.75rem 1rem;
+@utility no-scrollbar {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
 }
 
-main {
-  padding-block: 2rem 4rem;
+/* ------------------------------------------------------------------------
+   The theme's variables, as Tailwind colours, radii and fonts.
+   ------------------------------------------------------------------------ */
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+
+  --font-sans: var(--font-body);
+  --font-display: var(--font-heading);
+  --container-content: var(--content-width);
 }
 
-nav,
-.row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem 1.25rem;
+/* ------------------------------------------------------------------------
+   Bare elements. A page that uses no components, such as a module's, still
+   looks like it belongs. `[data-slot]` marks shadcn-svelte's components,
+   which style themselves.
+   ------------------------------------------------------------------------ */
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  html {
+    /* Sticky bars never hide what has the focus (WCAG 2.4.11). */
+    scroll-padding-top: 5rem;
+  }
+
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+    line-height: 1.6;
+    /* A long word, such as a title without spaces, must not widen the page. */
+    overflow-wrap: anywhere;
+  }
+
+  :where(h1, h2, h3, h4):not([data-slot]) {
+    font-family: var(--font-heading);
+    line-height: 1.25;
+    text-wrap: balance;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+  }
+  :where(h1):not([data-slot]) {
+    @apply mb-2 text-3xl;
+  }
+  :where(h2):not([data-slot]) {
+    @apply mt-10 mb-3 text-xl;
+  }
+  :where(h3):not([data-slot]) {
+    @apply mt-6 mb-2 text-lg;
+  }
+  :where(p, ul, ol, dl):not([data-slot]) {
+    @apply my-3;
+  }
+  :where(ul, ol):not([data-slot], .plain) {
+    @apply pl-6;
+  }
+  :where(ul):not([data-slot], .plain) {
+    list-style: disc;
+  }
+  :where(ol):not([data-slot]) {
+    list-style: decimal;
+  }
+
+  /* Links in text are underlined, so colour is not the only sign of them
+     (WCAG 1.4.1). */
+  :where(a):not([data-slot]) {
+    @apply text-primary underline underline-offset-3 decoration-1;
+  }
+  :where(a):not([data-slot]):hover {
+    @apply decoration-2;
+  }
+
+  :where(form):not([data-slot]) {
+    display: grid;
+    gap: 1.25rem;
+    max-width: 42rem;
+  }
+
+  :where(input:not([type='checkbox'], [type='radio'], [type='file'], [type='range']), textarea, select):not(
+      [data-slot]
+    ) {
+    @apply border-input bg-background w-full rounded-md border px-3 py-2 text-base shadow-xs;
+    min-height: 2.5rem;
+    color: inherit;
+  }
+  :where(input[type='checkbox'], input[type='radio']):not([data-slot]) {
+    @apply size-5;
+    accent-color: var(--primary);
+  }
+  :where(input[type='file']):not([data-slot]) {
+    @apply text-sm;
+  }
+  :where(input[type='file']):not([data-slot])::file-selector-button {
+    @apply border-input bg-background mr-3 rounded-md border px-3 py-1.5 font-medium;
+    color: inherit;
+  }
+
+  :where(button):not([data-slot]),
+  .button:not([data-slot]) {
+    @apply bg-primary text-primary-foreground inline-flex min-h-10 items-center justify-center gap-2 justify-self-start rounded-md border border-transparent px-4 py-2 text-sm font-medium no-underline;
+    cursor: pointer;
+  }
+  :where(button):not([data-slot]):hover,
+  .button:not([data-slot]):hover {
+    background: color-mix(in oklab, var(--primary) 88%, var(--foreground));
+  }
+  :where(button):not([data-slot]):disabled {
+    @apply cursor-not-allowed opacity-60;
+  }
+
+  :where(table):not([data-slot]) {
+    @apply w-full border-collapse text-sm;
+  }
+  :where(th, td):not([data-slot]) {
+    @apply border-border border-b px-3 py-2.5 text-left align-top;
+  }
+  :where(thead th):not([data-slot]) {
+    @apply text-muted-foreground font-medium;
+  }
+  :where(tbody th):not([data-slot]) {
+    @apply font-medium;
+  }
+
+  :where(fieldset):not([data-slot]) {
+    @apply m-0 min-w-0 border-0 p-0;
+  }
+  :where(legend):not([data-slot]) {
+    @apply p-0 font-semibold;
+  }
+
+  :where(dialog):not([data-slot]) {
+    @apply bg-background border-border m-auto rounded-xl border p-6 shadow-lg;
+    width: min(52rem, calc(100vw - 2rem));
+    max-height: calc(100dvh - 2rem);
+    color: inherit;
+  }
+  :where(dialog):not([data-slot])::backdrop {
+    background: rgb(0 0 0 / 50%);
+  }
+
+  :where(pre, code) {
+    @apply font-mono text-[0.9em];
+  }
+
+  [aria-current='page']:not([data-slot]) {
+    color: inherit;
+    font-weight: 600;
+    text-decoration: none;
+  }
 }
 
-.brand {
-  font-weight: 700;
+/* ------------------------------------------------------------------------
+   Classes that pages used before the components. They stay for one release,
+   so that module and site pages keep working; new pages use the components
+   in $lib/components/ui and $lib/ui instead.
+   ------------------------------------------------------------------------ */
+@layer components {
+  .muted {
+    @apply text-muted-foreground;
+  }
+  .error {
+    @apply text-destructive;
+  }
+  .warning {
+    @apply text-destructive block text-sm font-normal;
+  }
+  .row {
+    @apply flex flex-wrap items-center gap-x-5 gap-y-2;
+  }
+  .spacer {
+    flex: 1;
+  }
+  .brand {
+    font-weight: 700;
+  }
+  .field {
+    @apply m-0 grid gap-1.5 border-0 p-0;
+  }
+  .field > span:first-child {
+    @apply text-sm font-medium;
+  }
+  .field .row > :is(input:not([type='checkbox']), textarea) {
+    flex: 1;
+  }
+  .card {
+    @apply bg-card text-card-foreground grid gap-4 rounded-xl border p-5 shadow-xs;
+  }
+  .check {
+    @apply flex items-center gap-2;
+  }
+  :where(button).secondary,
+  :where(button).danger {
+    @apply border-input text-foreground bg-transparent;
+  }
+  :where(button).secondary:hover,
+  :where(button).danger:hover {
+    @apply bg-accent;
+  }
+  :where(button).danger {
+    @apply border-destructive text-destructive;
+  }
+  :where(button).plain {
+    @apply text-primary min-h-0 bg-transparent p-0 underline underline-offset-3;
+  }
+  :where(button).plain:hover {
+    @apply bg-transparent decoration-2;
+  }
+  .scroll {
+    overflow-x: auto;
+  }
+  ul.plain {
+    @apply m-0 list-none p-0;
+  }
+  thead .plain {
+    @apply block text-xs font-normal;
+  }
+  .label {
+    @apply mt-6 mb-0 text-sm;
+  }
+  .paragraph {
+    max-width: 42rem;
+    white-space: pre-line;
+  }
+  .teaser h2 {
+    @apply mt-6 mb-0 text-lg;
+  }
+  .teaser p {
+    margin: 0;
+  }
+  .nested {
+    @apply grid gap-4 border-l-[3px] pl-4;
+  }
+  .moderation {
+    @apply bg-muted mb-8 rounded-lg border px-4 py-3;
+  }
+  .moderation p {
+    @apply mt-0 mb-2;
+  }
+  .moderation .field {
+    @apply mb-3 max-w-[30rem];
+  }
+  .pager {
+    @apply mt-10 mb-0 p-0;
+  }
+  .filter {
+    @apply grid items-center gap-x-3 gap-y-2;
+    grid-template-columns: 1fr 1fr auto;
+  }
+  @media (max-width: 32rem) {
+    .filter {
+      grid-template-columns: 1fr;
+    }
+  }
+  .upload {
+    @apply grid max-w-[42rem] gap-3 rounded-xl border p-4;
+  }
+  .preview {
+    max-width: 100%;
+    height: auto;
+  }
+  .document {
+    @apply text-muted-foreground grid place-items-center;
+  }
+  .media-grid {
+    @apply my-4 grid list-none gap-4 p-0;
+    grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
+  }
+  .media-grid button {
+    @apply border-border hover:bg-accent grid w-full justify-stretch gap-1.5 bg-transparent p-1.5 text-left text-sm;
+    color: inherit;
+  }
+  .media-grid :is(img, .document) {
+    @apply bg-muted w-full object-contain;
+    aspect-ratio: 4 / 3;
+  }
+
+  /* A table whose rows become small blocks on a phone, each cell with its
+     heading. */
+  @media (max-width: 32rem) {
+    table.stacked thead {
+      display: none;
+    }
+    table.stacked :is(tbody, tr, th, td) {
+      display: block;
+    }
+    table.stacked tr {
+      @apply border-b;
+    }
+    table.stacked :is(th, td) {
+      @apply border-b-0 px-3 py-1;
+    }
+    table.stacked td.none {
+      display: none;
+    }
+    table.stacked td[data-label]::before {
+      content: attr(data-label);
+      @apply text-muted-foreground block text-xs;
+    }
+  }
+
+  /* Rich text, written by people in the editor. */
+  .prose {
+    max-width: 42rem;
+    overflow-wrap: break-word;
+  }
+  .prose :is(h2, h3, h4) {
+    @apply mt-7 mb-2;
+  }
+  .prose pre {
+    @apply bg-muted overflow-x-auto rounded-md p-3;
+  }
+  .prose blockquote {
+    @apply text-muted-foreground mx-0 border-l-[3px] pl-4;
+  }
+  .prose img {
+    @apply my-4 block h-auto max-w-full;
+  }
+
+  /* The rich-text editor. */
+  .editor {
+    @apply border-input min-w-0 flex-1 rounded-md border;
+  }
+  .toolbar {
+    @apply bg-muted flex flex-wrap gap-1 border-b p-1.5;
+  }
+  .toolbar button {
+    @apply min-h-8 border-transparent bg-transparent px-2.5 py-1 text-sm;
+    color: inherit;
+  }
+  .toolbar button:hover {
+    @apply bg-background;
+  }
+  .toolbar button[aria-pressed='true'] {
+    @apply border-primary text-primary bg-background;
+  }
+  .editor [role='textbox'] {
+    @apply min-h-48 px-3 py-1;
+  }
+  .editor img.ProseMirror-selectednode {
+    outline: 2px solid var(--ring);
+  }
+
+  /* Choosing an image's focal point. */
+  .focal {
+    @apply relative inline-block max-w-full border-0 bg-transparent p-0;
+    cursor: crosshair;
+  }
+  .focal img {
+    @apply block h-auto max-w-full;
+  }
+  .focal .marker {
+    @apply pointer-events-none absolute size-6 rounded-full border-2 border-white;
+    translate: -50% -50%;
+    box-shadow: 0 0 0 2px #000;
+  }
+
+  /* Blocks, on public pages. */
+  .block h2 {
+    @apply mt-0 mb-2 text-base;
+  }
+  .block ul {
+    @apply m-0 list-none p-0;
+  }
+  .block ul ul {
+    @apply pl-4 text-sm;
+  }
+  .block .prose > :first-child {
+    margin-top: 0;
+  }
 }
 
-.spacer {
-  flex: 1;
-}
-
-h1,
-h2 {
-  font-family: var(--heading-font);
-  line-height: 1.25;
-  text-wrap: balance;
-}
-
-h1 {
-  margin: 0 0 0.5rem;
-}
-
-h2 {
-  margin: 2.5rem 0 0.75rem;
-}
-
-.teaser h2 {
-  margin: 1.5rem 0 0;
-  font-size: 1.25rem;
-}
-
-.teaser p {
-  margin: 0;
-}
-
-.label {
-  margin: 1.5rem 0 0;
-  font-size: 0.9rem;
-}
-
-.paragraph {
-  max-width: 42rem;
-  white-space: pre-line;
-}
-
-a {
-  color: var(--accent);
-}
-
-nav a {
-  color: inherit;
-  text-decoration: none;
-}
-
-nav a:hover {
-  text-decoration: underline;
-}
-
-.muted {
-  color: var(--muted);
-}
-
-.error {
-  color: var(--danger);
-}
-
-.warning {
-  display: block;
-  color: var(--danger);
-  font-size: 0.8rem;
-  font-weight: 400;
-}
-
-form {
-  display: grid;
-  gap: 1.25rem;
-  max-width: 42rem;
-}
-
-.field {
-  display: grid;
-  gap: 0.3rem;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-.field > span:first-child,
-legend {
-  padding: 0;
-  font-weight: 600;
-}
-
-.card {
-  display: grid;
-  gap: 1rem;
-  padding: 1rem;
-  border: 1px solid var(--line);
-  border-radius: 0.4rem;
-}
-
-.check {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-input:not([type='checkbox']),
-textarea,
-select {
-  width: 100%;
-  padding: 0.5rem 0.6rem;
-  border: 1px solid var(--line);
-  border-radius: 0.3rem;
-  background: var(--surface);
-  color: inherit;
-  font: inherit;
-}
-
-input[type='checkbox'] {
-  width: 1.1rem;
-  height: 1.1rem;
-  accent-color: var(--accent);
-}
-
-.field .row > :is(input:not([type='checkbox']), textarea) {
-  flex: 1;
-}
-
-button,
-.button {
-  justify-self: start;
-  padding: 0.5rem 1rem;
-  border: 1px solid var(--accent);
-  border-radius: 0.3rem;
-  background: var(--accent);
-  color: var(--on-accent);
-  font: inherit;
-  text-decoration: none;
-  cursor: pointer;
-}
-
-button:disabled {
-  opacity: 0.6;
-}
-
-button.secondary,
-button.danger {
-  background: transparent;
-  color: var(--accent);
-}
-
-button.danger {
-  border-color: var(--danger);
-  color: var(--danger);
-}
-
-button.plain {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--accent);
-  text-decoration: underline;
-}
-
+/* ------------------------------------------------------------------------
+   Focus. Outside the layers, so it wins over components that switch the
+   outline off: every focused control gets a solid ring with at least 3:1
+   contrast (WCAG 2.4.7, 1.4.11). The theme's contrast test checks --ring.
+   ------------------------------------------------------------------------ */
 :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
 
-.scroll {
-  overflow-x: auto;
+/* The heading that receives focus after a page change shows no ring: it is
+   not something to act on. */
+[data-route-focus]:focus {
+  outline: none;
 }
 
-ul.plain {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-/* A table whose rows become small blocks on a phone, each cell with its heading. */
-@media (max-width: 32rem) {
-  table.stacked thead {
-    display: none;
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
-
-  table.stacked :is(tbody, tr, th, td) {
-    display: block;
-  }
-
-  table.stacked tr {
-    border-bottom: 1px solid var(--line);
-  }
-
-  table.stacked :is(th, td) {
-    border-bottom: 0;
-    padding: 0.3rem 0.75rem;
-  }
-
-  /* A cell with nothing to show takes no room. */
-  table.stacked td.none {
-    display: none;
-  }
-
-  table.stacked td[data-label]::before {
-    content: attr(data-label);
-    display: block;
-    color: var(--muted, inherit);
-    font-size: 0.8rem;
-  }
-}
-
-table {
-  width: 100%;
-  border-collapse: collapse;
-}
-
-th,
-td {
-  padding: 0.6rem 0.75rem;
-  border-bottom: 1px solid var(--line);
-  text-align: left;
-  vertical-align: top;
-}
-
-thead .plain {
-  display: block;
-  font-size: 0.8rem;
-  font-weight: 400;
-}
-
-tbody th {
-  font-weight: 500;
-}
-
-.editor {
-  flex: 1;
-  min-width: 0;
-  border: 1px solid var(--line);
-  border-radius: 0.3rem;
-}
-
-.toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem;
-  padding: 0.35rem;
-  border-bottom: 1px solid var(--line);
-  background: var(--raised);
-}
-
-.toolbar button {
-  padding: 0.2rem 0.6rem;
-  border-color: transparent;
-  background: transparent;
-  color: inherit;
-  font-size: 0.9rem;
-}
-
-.toolbar button[aria-pressed='true'] {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.editor [role='textbox'] {
-  min-height: 12rem;
-  padding: 0.25rem 0.75rem;
-}
-
-.prose {
-  max-width: 42rem;
-  overflow-wrap: break-word;
-}
-
-.prose :is(h2, h3, h4) {
-  margin: 1.75rem 0 0.5rem;
-}
-
-.prose pre {
-  overflow-x: auto;
-  padding: 0.75rem;
-  background: var(--raised);
-}
-
-.prose blockquote {
-  margin-inline: 0;
-  padding-left: 1rem;
-  border-left: 3px solid var(--line);
-  color: var(--muted);
-}
-
-.pager {
-  margin: 2.5rem 0 0;
-  padding: 0;
-}
-
-.filter {
-  display: grid;
-  grid-template-columns: 1fr 1fr auto;
-  align-items: center;
-  gap: 0.5rem 0.75rem;
-}
-
-@media (max-width: 32rem) {
-  .filter {
-    grid-template-columns: 1fr;
-  }
-}
-
-.media-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
-  gap: 1rem;
-  margin: 1rem 0;
-  padding: 0;
-  list-style: none;
-}
-
-.media-grid button {
-  display: grid;
-  gap: 0.4rem;
-  width: 100%;
-  padding: 0.4rem;
-  border-color: var(--line);
-  background: transparent;
-  color: inherit;
-  font-size: 0.9rem;
-  text-align: left;
-  overflow-wrap: anywhere;
-}
-
-.media-grid :is(img, .document) {
-  width: 100%;
-  aspect-ratio: 4 / 3;
-  background: var(--raised);
-  object-fit: contain;
-}
-
-.document {
-  display: grid;
-  place-items: center;
-  color: var(--muted);
-}
-
-.upload {
-  display: grid;
-  gap: 0.75rem;
-  max-width: 42rem;
-  padding: 1rem;
-  border: 1px solid var(--line);
-  border-radius: 0.4rem;
-}
-
-.preview {
-  max-width: 100%;
-  height: auto;
-}
-
-dialog {
-  width: min(52rem, calc(100vw - 2rem));
-  max-height: calc(100dvh - 2rem);
-  border: 1px solid var(--line);
-  border-radius: 0.5rem;
-  background: var(--surface);
-  color: inherit;
-}
-
-dialog::backdrop {
-  background: rgb(0 0 0 / 50%);
-}
-
-.prose img {
-  display: block;
-  max-width: 100%;
-  height: auto;
-  margin: 1rem 0;
-}
-
-.editor img.ProseMirror-selectednode {
-  outline: 2px solid var(--accent);
-}
-
-.nested {
-  display: grid;
-  gap: 1rem;
-  padding-left: 1rem;
-  border-left: 3px solid var(--line);
-}
-
-.admin-bar {
-  background: var(--text);
-  color: var(--surface);
-  font-size: 0.9rem;
-}
-
-.admin-bar :is(a, button.plain, .muted) {
-  color: inherit;
-}
-
-.admin-bar nav {
-  max-width: none;
-  gap: 0.25rem 1rem;
-}
-
-.columns {
-  max-width: var(--column-width);
-  margin: 0 auto;
-}
-
-.columns > main {
-  width: 100%;
-}
-
-@media (min-width: 48rem) {
-  .columns.has-sidebar {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 16rem;
-    gap: 2rem;
-  }
-}
-
-.columns > aside {
-  padding: 2rem 1rem;
-}
-
-footer {
-  border-top: 1px solid var(--line);
-}
-
-.footer {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 1rem 3rem;
-  max-width: var(--column-width);
-  margin: 0 auto;
-  padding: 1.5rem 1rem;
-}
-
-.block h2 {
-  margin: 0 0 0.5rem;
-  font-size: 1rem;
-}
-
-.block ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.block ul ul {
-  padding-left: 1rem;
-  font-size: 0.9rem;
-}
-
-header .block > nav > ul {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 1.25rem;
-}
-
-.block nav {
-  padding: 0;
-}
-
-.block .prose > :first-child {
-  margin-top: 0;
-}
-
-.moderation {
-  margin-bottom: 2rem;
-  padding: 0.75rem 1rem;
-  border: 1px solid var(--line);
-  border-radius: 0.4rem;
-  background: var(--raised);
-}
-
-.moderation p {
-  margin: 0 0 0.5rem;
-}
-
-.moderation .field {
-  max-width: 30rem;
-  margin-bottom: 0.75rem;
-}
-
-[aria-current='page'] {
-  color: inherit;
-  font-weight: 600;
-  text-decoration: none;
-}
-
-.focal {
-  position: relative;
-  display: inline-block;
-  max-width: 100%;
-  padding: 0;
-  border: 0;
-  background: none;
-  cursor: crosshair;
-}
-
-.focal img {
-  display: block;
-  max-width: 100%;
-  height: auto;
-}
-
-.focal .marker {
-  position: absolute;
-  width: 1.5rem;
-  height: 1.5rem;
-  translate: -50% -50%;
-  border: 2px solid #fff;
-  border-radius: 50%;
-  box-shadow: 0 0 0 2px #000;
-  pointer-events: none;
 }
