@@ -156,6 +156,12 @@
     /* A long word, such as a title without spaces, must not widen the page. */
     overflow-wrap: anywhere;
   }
+  /* Except a table's headings: "anywhere" lets a column shrink below its
+     heading's longest word ("Sche duled"). These break a word only when it
+     cannot fit at all, so the column is at least that wide. */
+  th {
+    overflow-wrap: break-word;
+  }
 
   :where(h1, h2, h3, h4):not([data-slot]) {
     font-family: var(--font-heading);

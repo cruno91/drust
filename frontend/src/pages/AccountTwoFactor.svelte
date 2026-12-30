@@ -94,7 +94,7 @@
 <PageHeader
   title="Two-factor login"
   description="Logging in takes your password and a code from an app on your phone, so a stolen password is not enough."
-  breadcrumbs={[{ label: 'Your account', href: '/user/account' }, { label: 'Two-factor login' }]}
+  breadcrumbs={[{ label: 'Your account', href: '/user/account' }]}
 >
   {#snippet actions()}
     {#if available}
