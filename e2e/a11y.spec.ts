@@ -82,6 +82,27 @@ test('on a phone the administration menu opens, traps focus and closes with Esca
   await expect(trigger).toBeFocused();
 });
 
+test('on a phone the site menu opens, traps focus and closes with Escape', async ({ page }, info) => {
+  test.skip(!isPhone(info.project.name), 'phones only');
+  // A visitor, so the page comes from server-side rendering first.
+  await page.goto('/');
+  const trigger = page.getByRole('banner').getByRole('button', { name: 'Menu' });
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  const box = await trigger.boundingBox();
+  expect(box!.width).toBeGreaterThanOrEqual(24);
+  expect(box!.height).toBeGreaterThanOrEqual(24);
+  await trigger.focus();
+  await page.keyboard.press('Enter');
+  const menu = page.getByRole('dialog', { name: 'Site menu' });
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole('link', { name: 'Home' })).toBeVisible();
+  for (let i = 0; i < 10; i++) await page.keyboard.press('Tab');
+  expect(await menu.evaluate((element) => element.contains(document.activeElement))).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+  await expect(trigger).toBeFocused();
+});
+
 test('moving to another page announces it and puts focus on its heading (2.4.3, 4.1.3)', async ({
   page,
 }, info) => {
