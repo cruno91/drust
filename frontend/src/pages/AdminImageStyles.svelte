@@ -99,7 +99,7 @@
                       <Input {...props} type="text" autocomplete="off" bind:value={edit.label} />
                     {/snippet}
                   </Field>
-                  <div class="grid gap-4 sm:grid-cols-2">
+                  <div class="grid items-start gap-4 sm:grid-cols-2">
                     <Field label="Width in pixels" error={errors[`${id}.width`]} required>
                       {#snippet children(props)}
                         <Input {...props} type="number" min="16" max="4000" inputmode="numeric" bind:value={edit.width} />
@@ -170,7 +170,7 @@
     </Card.Header>
     <Card.Content>
       <form class="grid max-w-3xl gap-5" onsubmit={create}>
-        <div class="grid gap-4 sm:grid-cols-2">
+        <div class="grid items-start gap-4 sm:grid-cols-2">
           <Field label="Name" error={errors.label} required>
             {#snippet children(props)}
               <Input {...props} type="text" autocomplete="off" bind:value={add.label} />

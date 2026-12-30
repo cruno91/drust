@@ -136,6 +136,7 @@
           <form class="grid gap-5" onsubmit={saveFocalPoint}>
             <button
               type="button"
+              data-slot="focal-picker"
               class="focus-visible:ring-ring relative block w-full cursor-crosshair overflow-hidden rounded-lg border p-0 focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none"
               aria-label="Focal point picker"
               aria-describedby="focal-help focal-where"

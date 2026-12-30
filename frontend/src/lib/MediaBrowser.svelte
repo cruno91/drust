@@ -146,8 +146,10 @@
               type="file"
               accept={imagesOnly ? 'image/*' : undefined}
               bind:ref={fileInput}
-              bind:files
-              onchange={() => (errors = {})}
+              onchange={(event) => {
+                files = event.currentTarget.files;
+                errors = {};
+              }}
             />
           {/snippet}
         </Field>
@@ -217,6 +219,7 @@
           <li class="min-w-0">
             <button
               type="button"
+              data-slot="media-card"
               class="group bg-card text-card-foreground hover:border-primary focus-visible:ring-ring flex h-full w-full flex-col overflow-hidden rounded-xl border text-left shadow-xs transition-colors focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none"
               onclick={() => onpick(item)}
             >
