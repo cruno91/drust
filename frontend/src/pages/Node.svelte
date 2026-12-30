@@ -1,6 +1,12 @@
 <script lang="ts">
-  import Title from '../lib/Title.svelte';
   import { Link, router } from '@inertiajs/svelte';
+  import CalendarClock from '@lucide/svelte/icons/calendar-clock';
+  import History from '@lucide/svelte/icons/rotate-ccw';
+  import Trash from '@lucide/svelte/icons/trash';
+  import Pencil from '@lucide/svelte/icons/pencil';
+  import { Badge } from '$lib/components/ui/badge';
+  import { Button, buttonVariants } from '$lib/components/ui/button';
+  import { ConfirmDialog, Notice, PageHeader } from '$lib/ui';
   import { formatDate } from '../lib/date';
   import Fields from '../lib/Fields.svelte';
   import ModerationPanel from '../lib/Moderation.svelte';
@@ -19,38 +25,59 @@
   }
   let { node, fields, canEdit, canDelete, canViewHistory, moderation, preview }: Props = $props();
 
-  function remove() {
-    if (confirm(`Delete “${node.title}”? This cannot be undone.`)) {
-      router.post(`/node/${node.id}/delete`);
-    }
-  }
+  const quiet = buttonVariants({ variant: 'ghost', size: 'sm' });
 </script>
 
-<Title text={`${node.title}`} />
-
 {#if preview}
-  <div class="card" role="status">
-    <strong>{preview.notice}</strong>
+  <Notice variant="warning" title={preview.notice}>
     {#if preview.problems.length}
       <p>Saving would not work yet:</p>
-      <ul>{#each preview.problems as problem (problem)}<li>{problem}</li>{/each}</ul>
+      <ul class="m-0 list-disc pl-5">
+        {#each preview.problems as problem (problem)}<li>{problem}</li>{/each}
+      </ul>
     {/if}
-  </div>
+  </Notice>
 {/if}
 {#if moderation}<ModerationPanel id={node.id} {moderation} />{/if}
-<article>
-  <h1>{node.title}</h1>
-  <p class="muted">
-    {formatDate(node.created)}
-    {#if !node.published}<strong>{moderation?.stateLabel ?? stateName(node.state)}</strong>{/if}
-  </p>
+
+<article class="max-w-[46rem]">
+  <PageHeader title={node.title} class="mb-8 [&_h1]:leading-tight sm:[&_h1]:text-4xl">
+    {#snippet actions()}
+      {#if canEdit}
+        <Link href={`/node/${node.id}/edit`} data-slot="button" class={buttonVariants({ size: 'sm' })}>
+          <Pencil aria-hidden="true" />Edit
+        </Link>
+      {/if}
+      {#if canViewHistory}
+        <Link href={`/node/${node.id}/history`} data-slot="button" class={quiet}>
+          <History aria-hidden="true" />History
+        </Link>
+      {/if}
+      {#if canEdit}
+        <Link href={`/node/${node.id}/schedule`} data-slot="button" class={quiet}>
+          <CalendarClock aria-hidden="true" />Schedule and share
+        </Link>
+      {/if}
+      {#if canDelete}
+        <ConfirmDialog
+          title={`Delete “${node.title}”?`}
+          description="This cannot be undone."
+          confirmLabel="Delete"
+          destructive
+          onconfirm={() => router.post(`/node/${node.id}/delete`)}
+        >
+          {#snippet trigger(props)}
+            <Button {...props} variant="destructive" size="sm"><Trash aria-hidden="true" />Delete</Button>
+          {/snippet}
+        </ConfirmDialog>
+      {/if}
+    {/snippet}
+    <p class="text-muted-foreground m-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+      <time datetime={new Date(node.created * 1000).toISOString()}>{formatDate(node.created)}</time>
+      {#if !node.published}
+        <Badge variant="secondary">{moderation?.stateLabel ?? stateName(node.state)}</Badge>
+      {/if}
+    </p>
+  </PageHeader>
   <Fields {fields} />
 </article>
-{#if canEdit || canDelete || canViewHistory}
-  <div class="row">
-    {#if canEdit}<Link href={`/node/${node.id}/edit`} class="button">Edit</Link>{/if}
-    {#if canViewHistory}<Link href={`/node/${node.id}/history`}>History</Link>{/if}
-    {#if canEdit}<Link href={`/node/${node.id}/schedule`}>Schedule and share</Link>{/if}
-    {#if canDelete}<button class="danger" onclick={remove}>Delete</button>{/if}
-  </div>
-{/if}
