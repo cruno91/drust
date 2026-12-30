@@ -2,7 +2,6 @@
   "Account",
   "AccountTwoFactor",
   "AdminAccountSettings",
-  "AdminContent",
   "AdminImageStyles",
   "AdminLogs",
   "AdminMedia",
@@ -17,16 +16,10 @@
   "AdminWebhook",
   "AdminWebhookSecret",
   "AdminWebhooks",
-  "Compare",
   "ConfirmLink",
-  "History",
   "Login",
   "LoginCode",
-  "NodeAdd",
-  "NodeForm",
-  "NodeSchedule",
   "Register",
   "ResetPassword",
-  "ResetRequest",
-  "Revision"
+  "ResetRequest"
 ]

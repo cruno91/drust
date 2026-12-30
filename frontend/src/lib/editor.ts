@@ -22,13 +22,14 @@ const mediaImage = (thumbnail: (id: number) => string | null | undefined) =>
         const src = thumbnail(node.attrs.id);
         if (!src) {
           const dom = document.createElement('p');
-          dom.className = 'muted';
+          dom.className = 'text-muted-foreground rounded-md border border-dashed px-3 py-6 text-center text-sm';
           dom.textContent = 'Deleted image';
           return { dom };
         }
         const dom = document.createElement('img');
         dom.src = src;
-        dom.alt = 'Image';
+        dom.alt = 'Image from the media library';
+        dom.className = 'rounded-md';
         return { dom };
       },
   });
