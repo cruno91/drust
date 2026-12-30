@@ -1,6 +1,7 @@
 import { createHmac } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
-import { checkAccessibility } from './support';
+import AxeBuilder from '@axe-core/playwright';
+import { checkAccessibility, WCAG_22_AA } from './support';
 
 // Opens every page with each theme, as a visitor and as the administrator,
 // and fails on server errors, script errors and the wrong theme.
@@ -665,13 +666,19 @@ for (const theme of themes) {
     await admin.getByRole('button', { name: 'Delete account' }).click();
     const dialog = admin.getByRole('alertdialog');
     await expect(dialog).toBeVisible();
-    await admin.screenshot({ path: `${dir}/admin-person-delete.png`, fullPage: true });
-    await checkAccessibility(admin, `${theme} delete a person`, test.info());
+    // It fades in; what it looks like and its contrast count once it is there.
+    await dialog.evaluate((element) =>
+      Promise.all(element.getAnimations({ subtree: true }).map((animation) => animation.finished)),
+    );
+    await admin.screenshot({ path: `${dir}/admin-person-delete.png` });
+    // Only the dialog: what is behind it cannot be used while it is open.
+    const inDialog = await new AxeBuilder({ page: admin }).include('[role=alertdialog]').withTags(WCAG_22_AA).analyze();
+    expect(inDialog.violations.map(({ id, help }) => `${id}: ${help}`), 'the delete dialog').toEqual([]);
     await dialog.getByRole('button', { name: 'Delete account' }).click();
     await expect(admin).toHaveURL(/\/admin\/people$/);
 
     // Redirects, with one in the list.
-    await change(admin, '/admin/config/redirects', { source: `/old-${tag}`, target: '/', status: 301 });
+    await change(admin, '/admin/config/redirects', { source: `/old-${tag}`, target: '/search', status: 301 });
     await visit(admin, problems, '/admin/config/redirects', theme, `${dir}/admin-redirects.png`);
 
     // A webhook: the secret is shown once, then its own page. It sends nothing,

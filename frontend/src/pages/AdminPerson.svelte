@@ -36,15 +36,21 @@
       <Card.Title><h2 class="m-0 text-base font-semibold">Account</h2></Card.Title>
     </Card.Header>
     <Card.Content>
-      <dl class="m-0 grid gap-x-6 gap-y-3 sm:grid-cols-[12rem_1fr]">
-        <dt class="text-muted-foreground">Name</dt>
-        <dd class="m-0 font-medium">{name}{isSelf ? ' (you)' : ''}</dd>
-        <dt class="text-muted-foreground">Email address</dt>
-        <dd class="m-0 break-all">
-          {#if email}{email}{:else}<span class="text-muted-foreground">No email address</span>{/if}
-        </dd>
-        <dt class="text-muted-foreground">Content</dt>
-        <dd class="m-0">{owned === 0 ? 'Owns no content' : `Owns ${ownedText}`}</dd>
+      <dl class="m-0 grid gap-3">
+        <div class="grid gap-0.5 sm:grid-cols-[12rem_1fr] sm:gap-6">
+          <dt class="text-muted-foreground">Name</dt>
+          <dd class="m-0 font-medium">{name}{isSelf ? ' (you)' : ''}</dd>
+        </div>
+        <div class="grid gap-0.5 sm:grid-cols-[12rem_1fr] sm:gap-6">
+          <dt class="text-muted-foreground">Email address</dt>
+          <dd class="m-0 break-all">
+            {#if email}{email}{:else}<span class="text-muted-foreground">No email address</span>{/if}
+          </dd>
+        </div>
+        <div class="grid gap-0.5 sm:grid-cols-[12rem_1fr] sm:gap-6">
+          <dt class="text-muted-foreground">Content</dt>
+          <dd class="m-0">{owned === 0 ? 'Owns no content' : `Owns ${ownedText}`}</dd>
+        </div>
       </dl>
       <p class="text-muted-foreground mt-4 mb-0 text-sm">
         Roles, logging in and two-factor login are changed on the <Link href="/admin/people">list of people</Link>.
@@ -60,16 +66,18 @@
       </Card.Header>
       <Card.Content>
         {#if profile.fields.length}
-          <dl class="m-0 grid gap-x-6 gap-y-3 sm:grid-cols-[12rem_1fr]">
+          <dl class="m-0 grid gap-3">
             {#each profile.fields as field (field.name)}
-              <dt class="text-muted-foreground">{field.label}</dt>
-              <dd class="m-0">
-                {#if field.values.length}
-                  {#each field.values as value, index (index)}<span class="block break-words">{value}</span>{/each}
-                {:else}
-                  <span class="text-muted-foreground">Not filled in</span>
-                {/if}
-              </dd>
+              <div class="grid gap-0.5 sm:grid-cols-[12rem_1fr] sm:gap-6">
+                <dt class="text-muted-foreground">{field.label}</dt>
+                <dd class="m-0">
+                  {#if field.values.length}
+                    {#each field.values as value, index (index)}<span class="block break-words">{value}</span>{/each}
+                  {:else}
+                    <span class="text-muted-foreground">Not filled in</span>
+                  {/if}
+                </dd>
+              </div>
             {/each}
           </dl>
         {:else}
