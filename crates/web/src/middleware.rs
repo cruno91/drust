@@ -204,7 +204,12 @@ fn has_blocks(path: &str) -> bool {
         ["admin", ..]
             | ["user", "account", ..]
             | ["node", "add", ..]
-            | ["node", _, "edit" | "history" | "delete", ..]
+            | [
+                "node",
+                _,
+                "edit" | "history" | "delete" | "schedule" | "compare",
+                ..
+            ]
     )
 }
 
@@ -300,5 +305,31 @@ mod tests {
             address("/news?a=1")
         );
         assert_eq!(address("/news?gclid=1"), address("/news"));
+    }
+
+    #[test]
+    fn pages_for_running_the_site_have_no_blocks() {
+        for path in [
+            "/admin/content",
+            "/user/account/two-factor",
+            "/node/add/article",
+            "/node/1/edit",
+            "/node/1/history/3",
+            "/node/1/schedule",
+            "/node/1/compare",
+        ] {
+            assert!(!has_blocks(path), "{path}");
+        }
+        // A draft is shown as the page will look, so it keeps the site around it.
+        for path in [
+            "/",
+            "/node/1",
+            "/node/1/draft",
+            "/about",
+            "/search",
+            "/user/login",
+        ] {
+            assert!(has_blocks(path), "{path}");
+        }
     }
 }

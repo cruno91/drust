@@ -2,7 +2,6 @@
   "Account",
   "AccountTwoFactor",
   "AdminBlocks",
-  "AdminContent",
   "AdminImageStyles",
   "AdminMedia",
   "AdminMediaItem",
@@ -16,16 +15,10 @@
   "AdminViews",
   "AdminWorkflow",
   "AdminWorkflows",
-  "Compare",
   "ConfirmLink",
-  "History",
   "Login",
   "LoginCode",
-  "NodeAdd",
-  "NodeForm",
-  "NodeSchedule",
   "Register",
   "ResetPassword",
-  "ResetRequest",
-  "Revision"
+  "ResetRequest"
 ]
