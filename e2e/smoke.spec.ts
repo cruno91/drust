@@ -612,6 +612,40 @@ for (const theme of themes) {
     await admin.getByRole('textbox', { name: 'Body', exact: true }).click();
     await admin.keyboard.press('ControlOrMeta+b');
     await expect(toolbar.getByRole('button', { name: 'Bold' })).toHaveAttribute('aria-pressed', 'true');
+    // A link, from the keyboard: type, choose the words, go back to the toolbar.
+    await admin.keyboard.type('Read the guide');
+    await admin.keyboard.press('Shift+Home');
+    await admin.keyboard.press('Shift+Tab');
+    await expect(toolbar.getByRole('button', { name: 'Italic' })).toBeFocused();
+    await admin.keyboard.press('ArrowRight');
+    await expect(toolbar.getByRole('button', { name: 'Link' })).toBeFocused();
+    await admin.keyboard.press('Enter');
+    const linkDialog = admin.getByRole('dialog', { name: 'Add a link' });
+    await expect(linkDialog).toBeVisible();
+    await expect(linkDialog.getByLabel('Link address')).toBeFocused();
+    await expect(admin.getByRole('tooltip')).toHaveCount(0);
+    // The dialog fades in; wait for it, so the picture and axe see it as it ends up.
+    await admin.evaluate(() => Promise.all(document.getAnimations().filter((animation) => animation.effect?.getTiming().iterations !== Infinity).map((animation) => animation.finished)));
+    await admin.screenshot({ path: `${dir}/content-link-dialog.png`, fullPage: true });
+    await checkAccessibility(admin, `${theme} link dialog`, info);
+    await admin.keyboard.type('https://example.com/guide');
+    await admin.keyboard.press('Enter');
+    await expect(linkDialog).toBeHidden();
+    await expect(toolbar.getByRole('button', { name: 'Link' })).toBeFocused();
+    const body = admin.getByRole('textbox', { name: 'Body', exact: true });
+    await expect(body.locator('a[href="https://example.com/guide"]')).toHaveText('Read the guide');
+    await expect(toolbar.getByRole('button', { name: 'Link' })).toHaveAttribute('aria-pressed', 'true');
+    // The words are still chosen, so it opens again to change the link; Escape changes nothing.
+    await admin.keyboard.press('Enter');
+    const changeDialog = admin.getByRole('dialog', { name: 'Change the link' });
+    await expect(changeDialog.getByLabel('Link address')).toHaveValue('https://example.com/guide');
+    await expect(changeDialog.getByRole('button', { name: 'Remove link' })).toBeVisible();
+    await admin.evaluate(() => Promise.all(document.getAnimations().filter((animation) => animation.effect?.getTiming().iterations !== Infinity).map((animation) => animation.finished)));
+    await admin.screenshot({ path: `${dir}/content-link-change.png`, fullPage: true });
+    await admin.keyboard.press('Escape');
+    await expect(admin.getByRole('dialog')).toBeHidden();
+    await expect(toolbar.getByRole('button', { name: 'Link' })).toBeFocused();
+    await expect(body.locator('a')).toHaveCount(1);
 
     await visit(admin, problems, `${story}/history`, theme, `${dir}/content-history.png`);
     await admin.getByRole('button', { name: 'Compare versions' }).click();
