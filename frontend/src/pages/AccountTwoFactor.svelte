@@ -179,7 +179,7 @@
         <Card.Description>
           {required
             ? 'The site requires two-factor login for your role, so you cannot turn it off.'
-            : 'Logging in then takes only your password. Your recovery codes stop working.'}
+            : 'Logging in then takes only your password, and the recovery codes stop working.'}
         </Card.Description>
       </Card.Header>
       {#if !required}
