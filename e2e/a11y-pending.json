@@ -1,12 +1,9 @@
 [
   "AdminAccountSettings",
-  "AdminBlocks",
   "AdminImageStyles",
   "AdminLogs",
   "AdminMedia",
   "AdminMediaItem",
-  "AdminMenu",
-  "AdminMenus",
   "AdminPeople",
   "AdminPermissions",
   "AdminPerson",
@@ -14,15 +11,7 @@
   "AdminSite",
   "AdminSso",
   "AdminStatus",
-  "AdminTaxonomy",
-  "AdminTerms",
-  "AdminType",
-  "AdminTypes",
-  "AdminView",
-  "AdminViews",
   "AdminWebhook",
   "AdminWebhookSecret",
-  "AdminWebhooks",
-  "AdminWorkflow",
-  "AdminWorkflows"
+  "AdminWebhooks"
 ]
