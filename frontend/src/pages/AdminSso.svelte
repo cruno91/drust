@@ -1,7 +1,14 @@
 <script lang="ts">
-  import Title from '../lib/Title.svelte';
-  import { Link, router, useForm } from '@inertiajs/svelte';
-  import Field from '../lib/Field.svelte';
+  import { router, useForm } from '@inertiajs/svelte';
+  import KeyRound from '@lucide/svelte/icons/key-round';
+  import Pencil from '@lucide/svelte/icons/pencil';
+  import { tick } from 'svelte';
+  import { Badge } from '$lib/components/ui/badge';
+  import { Button } from '$lib/components/ui/button';
+  import * as Card from '$lib/components/ui/card';
+  import { Checkbox } from '$lib/components/ui/checkbox';
+  import { Input } from '$lib/components/ui/input';
+  import { ConfirmDialog, EmptyState, Field, FormActions, Notice, PageHeader } from '$lib/ui';
   import type { Errors } from '../lib/types';
 
   interface Provider {
@@ -31,8 +38,10 @@
     enabled: true,
     linkByEmail: false,
   });
+  let editing = $state<string | null>(null);
+  let formCard = $state<HTMLElement | null>(null);
 
-  function edit(provider: Provider) {
+  async function edit(provider: Provider) {
     form.id = provider.id;
     form.label = provider.label;
     form.issuer = provider.issuer;
@@ -40,104 +49,169 @@
     form.clientSecret = '';
     form.enabled = provider.enabled;
     form.linkByEmail = provider.linkByEmail;
+    editing = provider.id;
+    // Take keyboard and screen reader users to the form they now edit.
+    await tick();
+    formCard?.querySelector<HTMLElement>('h2')?.focus();
+  }
+
+  function clear() {
+    form.reset();
+    editing = null;
   }
 
   function save(event: SubmitEvent) {
     event.preventDefault();
-    form.post('/admin/people/sso', { onSuccess: () => form.reset() });
+    form.post('/admin/people/sso', { onSuccess: clear });
   }
 
   function remove(provider: Provider) {
-    if (confirm(`Delete ${provider.label}? Everyone's link to it is removed.`)) {
-      router.post(`/admin/people/sso/${provider.id}/delete`);
-    }
+    router.post(`/admin/people/sso/${provider.id}/delete`);
   }
 </script>
 
-<style>
-  .wrap {
-    overflow-wrap: anywhere;
-  }
-</style>
+<PageHeader
+  title="Single sign-on"
+  breadcrumbs={[{ label: 'People', href: '/admin/people' }]}
+  description="People can log in with an account from an OpenID Connect provider, such as Google, Microsoft, Okta or Keycloak."
+/>
 
-<Title text="Single sign-on" />
-
-<h1>Single sign-on</h1>
-<p><Link href="/admin/people">Back to people</Link></p>
-<p class="muted">
-  People can log in with an account from an OpenID Connect provider, such as Google, Microsoft,
-  Okta or Keycloak. Their own account is linked by a confirmed email address, or by linking it
-  from their account page. The provider's own second step applies, so they are not asked for a
-  code here.
+<p class="text-muted-foreground mt-0 mb-6 max-w-prose text-sm">
+  Their own account is linked by a confirmed email address, or by linking it from their account page.
+  The provider's own second step applies, so they are not asked for a code here.
 </p>
+
 {#if !secretKeySet}
-  <p class="error" role="alert">
-    Set SECRET_KEY on the server before adding a provider. It protects the client secrets.
-  </p>
+  <Notice variant="error">Set SECRET_KEY on the server before adding a provider. It protects the client secrets.</Notice>
 {/if}
 
-{#if providers.length}
-  {#each providers as provider (provider.id)}
-    <section class="card" aria-label={provider.label}>
-      <h2>{provider.label}</h2>
-      <p class="muted">
-        {provider.issuer} · {provider.enabled ? 'Offered on the login page' : 'Turned off'}
-      </p>
-      <p>Redirect address to register at the provider:</p>
-      <p><code class="wrap">{provider.callback}</code></p>
-      <div class="row">
-        <button class="secondary" onclick={() => edit(provider)}>Edit</button>
-        <button
-          class="danger"
-          aria-label={`Delete ${provider.label}`}
-          onclick={() => remove(provider)}
+<section aria-labelledby="providers" class="grid gap-3">
+  <h2 id="providers" class="m-0 text-lg font-semibold">Providers</h2>
+  {#if providers.length}
+    <ul class="plain m-0 grid list-none gap-3 p-0">
+      {#each providers as provider (provider.id)}
+        <li>
+          <Card.Root size="sm">
+            <Card.Header>
+              <Card.Title>
+                <h3 class="m-0 flex flex-wrap items-center gap-2 text-base font-semibold">
+                  {provider.label}
+                  {#if provider.enabled}
+                    <Badge class="bg-success text-success-foreground">On the login page</Badge>
+                  {:else}
+                    <Badge variant="outline">Turned off</Badge>
+                  {/if}
+                  {#if provider.linkByEmail}<Badge variant="secondary">Links by email</Badge>{/if}
+                </h3>
+              </Card.Title>
+              <Card.Description class="break-all">{provider.issuer}</Card.Description>
+            </Card.Header>
+            <Card.Content class="grid gap-1">
+              <p class="m-0 text-sm">Redirect address to register at the provider:</p>
+              <code class="bg-muted rounded-md px-2 py-1 text-xs break-all">{provider.callback}</code>
+            </Card.Content>
+            <Card.Footer class="flex-wrap gap-2">
+              <Button variant="outline" onclick={() => edit(provider)}>
+                <Pencil aria-hidden="true" />Edit<span class="sr-only"> {provider.label}</span>
+              </Button>
+              <ConfirmDialog
+                title="Delete {provider.label}?"
+                description="Everyone's link to it is removed. People who only logged in with it need another way in."
+                confirmLabel="Delete provider"
+                destructive
+                onconfirm={() => remove(provider)}
+              >
+                {#snippet trigger(props)}
+                  <Button {...props} variant="destructive" aria-label="Delete {provider.label}">Delete</Button>
+                {/snippet}
+              </ConfirmDialog>
+            </Card.Footer>
+          </Card.Root>
+        </li>
+      {/each}
+    </ul>
+  {:else}
+    <EmptyState
+      icon={KeyRound}
+      title="No providers yet."
+      description="Add one below. People keep logging in with their password as well."
+    />
+  {/if}
+</section>
+
+<div bind:this={formCard} class="mt-10 max-w-3xl">
+  <Card.Root>
+    <Card.Header>
+      <Card.Title>
+        <h2 tabindex="-1" class="m-0 text-base font-semibold outline-none">
+          {editing ? `Change ${form.label || editing}` : 'Add a provider'}
+        </h2>
+      </Card.Title>
+      <Card.Description>
+        Register this site at the provider first. Its redirect address is <code class="text-xs break-all"
+          >{callbackBase}</code
+        > followed by the ID below and <code class="text-xs">/callback</code>. Saving with the ID of a provider that exists
+        changes it.
+      </Card.Description>
+    </Card.Header>
+    <Card.Content>
+      <form onsubmit={save} class="grid gap-5 max-w-none">
+        {#if errors.form}<Notice variant="error" class="my-0">{errors.form}</Notice>{/if}
+        <div class="grid items-start gap-5 sm:grid-cols-2">
+          <Field label="ID" description="Letters, digits, - and _." required error={errors.id}>
+            {#snippet children(props)}<Input {...props} type="text" bind:value={form.id} />{/snippet}
+          </Field>
+          <Field label="Name on the button" required error={errors.label}>
+            {#snippet children(props)}<Input {...props} type="text" bind:value={form.label} />{/snippet}
+          </Field>
+        </div>
+        <Field
+          label="Address of the provider"
+          description="Changing this address unlinks everyone who signed in through this provider. They can link again from their account."
+          required
+          error={errors.issuer}
         >
-          Delete
-        </button>
-      </div>
-    </section>
-  {/each}
-{:else}
-  <p>No providers yet.</p>
-{/if}
-
-<h2>Add or change a provider</h2>
-<p class="muted">
-  Register this site at the provider first. Its redirect address is <code>{callbackBase}</code>
-  followed by the ID below and <code>/callback</code>.
-</p>
-<form onsubmit={save}>
-  {#if errors.form}<p class="error" role="alert">{errors.form}</p>{/if}
-  <Field label="ID (letters, digits, - and _)">
-    <input type="text" required bind:value={form.id} />
-  </Field>
-  <Field label="Name on the button">
-    <input type="text" required bind:value={form.label} />
-  </Field>
-  <Field label="Address of the provider">
-    <input type="url" required placeholder="https://accounts.example.com" bind:value={form.issuer} />
-  </Field>
-  <p class="muted">
-    Changing this address unlinks everyone who signed in through this provider. They can link
-    again from their account.
-  </p>
-  <Field label="Client ID">
-    <input type="text" required autocomplete="off" bind:value={form.clientId} />
-  </Field>
-  <Field label="Client secret (leave empty to keep the saved one)">
-    <input type="password" autocomplete="off" bind:value={form.clientSecret} />
-  </Field>
-  <label class="check">
-    <input type="checkbox" bind:checked={form.enabled} />
-    Offer this on the login page
-  </label>
-  <label class="check">
-    <input type="checkbox" bind:checked={form.linkByEmail} />
-    Link existing accounts by verified email
-  </label>
-  <p class="muted">
-    Anyone the provider says owns an email address can sign in to the local account with that
-    address, so only turn this on for providers that verify email properly.
-  </p>
-  <button disabled={form.processing || !secretKeySet}>Save provider</button>
-</form>
+          {#snippet children(props)}
+            <Input {...props} type="url" placeholder="https://accounts.example.com" bind:value={form.issuer} />
+          {/snippet}
+        </Field>
+        <div class="grid items-start gap-5 sm:grid-cols-2">
+          <Field label="Client ID" required error={errors.clientId}>
+            {#snippet children(props)}
+              <Input {...props} type="text" autocomplete="off" bind:value={form.clientId} />
+            {/snippet}
+          </Field>
+          <Field
+            label="Client secret"
+            description={editing ? 'Leave empty to keep the saved one.' : undefined}
+            error={errors.clientSecret}
+          >
+            {#snippet children(props)}
+              <Input {...props} type="password" autocomplete="off" bind:value={form.clientSecret} />
+            {/snippet}
+          </Field>
+        </div>
+        <div class="grid gap-3">
+          <label class="flex items-start gap-3 text-sm">
+            <Checkbox class="mt-0.5" bind:checked={form.enabled} />
+            Offer this on the login page
+          </label>
+          <div class="grid gap-1">
+            <label class="flex items-start gap-3 text-sm">
+              <Checkbox class="mt-0.5" bind:checked={form.linkByEmail} aria-describedby="link-by-email-help" />
+              Link existing accounts by verified email
+            </label>
+            <p id="link-by-email-help" class="text-muted-foreground m-0 pl-7 text-sm">
+              Anyone the provider says owns an email address can sign in to the local account with that
+              address, so only turn this on for providers that verify email properly.
+            </p>
+          </div>
+        </div>
+        <FormActions>
+          <Button type="submit" disabled={form.processing || !secretKeySet}>Save provider</Button>
+          {#if editing}<Button variant="ghost" onclick={clear}>Cancel</Button>{/if}
+        </FormActions>
+      </form>
+    </Card.Content>
+  </Card.Root>
+</div>

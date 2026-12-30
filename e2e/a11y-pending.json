@@ -1,14 +1,1 @@
-[
-  "AdminAccountSettings",
-  "AdminLogs",
-  "AdminPeople",
-  "AdminPermissions",
-  "AdminPerson",
-  "AdminRedirects",
-  "AdminSite",
-  "AdminSso",
-  "AdminStatus",
-  "AdminWebhook",
-  "AdminWebhookSecret",
-  "AdminWebhooks"
-]
+[]

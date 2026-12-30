@@ -1,7 +1,8 @@
 import { createHmac } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
 import { expect, test, type Page } from '@playwright/test';
-import { checkAccessibility } from './support';
+import AxeBuilder from '@axe-core/playwright';
+import { checkAccessibility, WCAG_22_AA } from './support';
 
 // Opens every page with each theme, as a visitor and as the administrator,
 // and fails on server errors, script errors and the wrong theme.
@@ -964,3 +965,74 @@ test('a page whose component has no file says that it cannot be shown', async ({
   expect(problems.join('\n')).toContain('There is no page component called NoSuchPage');
   await page.close();
 });
+
+for (const theme of themes) {
+  test(`people, redirects and webhooks look right with the ${theme} theme`, async ({ playwright }, info) => {
+    expect(password, 'set ADMIN_PASSWORD').not.toBe('');
+    const dir = `screenshots/${info.project.name}/${theme}`;
+    const tag = `${theme}-${info.project.name}`;
+    // The secret of a webhook is kept out of the history with encryption, which browsers only
+    // allow on secure origins. The site is reached over plain HTTP here, so treat it as secure.
+    const { viewport, colorScheme } = info.project.use;
+    const baseURL = info.project.use.baseURL ?? process.env.BASE_URL ?? 'http://host.docker.internal:3100';
+    // The headless shell ignores the switch; the full Chromium in headless mode follows it.
+    const browser = await playwright.chromium.launch({
+      channel: 'chromium',
+      args: [`--unsafely-treat-insecure-origin-as-secure=${new URL(baseURL).origin}`],
+    });
+    const context = await browser.newContext({
+      baseURL,
+      viewport,
+      colorScheme,
+      permissions: ['clipboard-read', 'clipboard-write'],
+    });
+    const admin = await context.newPage();
+    await logIn(admin);
+    await chooseTheme(admin, theme);
+    const problems = watch(admin);
+
+    // One person's page, and asking before deleting them.
+    const person = `bob-${tag}`;
+    await change(admin, '/admin/people', { name: person, email: '', password: 'a long enough password' });
+    await admin.goto(`/admin/people?q=${person}`);
+    const href = await admin.getByRole('link', { name: person, exact: true }).first().getAttribute('href');
+    const path = new URL(href ?? '', admin.url()).pathname;
+    expect(path).toMatch(/^\/admin\/people\/\d+$/);
+    await visit(admin, problems, path, theme, `${dir}/admin-person.png`);
+    await admin.getByRole('button', { name: 'Delete account' }).click();
+    const dialog = admin.getByRole('alertdialog');
+    await expect(dialog).toBeVisible();
+    // It fades in; what it looks like and its contrast count once it is there.
+    await dialog.evaluate((element) =>
+      Promise.all(element.getAnimations({ subtree: true }).map((animation) => animation.finished)),
+    );
+    await admin.screenshot({ path: `${dir}/admin-person-delete.png` });
+    // Only the dialog: what is behind it cannot be used while it is open.
+    const inDialog = await new AxeBuilder({ page: admin }).include('[role=alertdialog]').withTags(WCAG_22_AA).analyze();
+    expect(inDialog.violations.map(({ id, help }) => `${id}: ${help}`), 'the delete dialog').toEqual([]);
+    await dialog.getByRole('button', { name: 'Delete account' }).click();
+    await expect(admin).toHaveURL(/\/admin\/people$/);
+
+    // Redirects, with one in the list.
+    await change(admin, '/admin/config/redirects', { source: `/old-${tag}`, target: '/search', status: 301 });
+    await visit(admin, problems, '/admin/config/redirects', theme, `${dir}/admin-redirects.png`);
+
+    // A webhook: the secret is shown once, then its own page. It sends nothing,
+    // and its address is a public one that needs no name lookup.
+    await admin.goto('/admin/config/add-webhook');
+    await admin.getByLabel('Name', { exact: true }).fill(`Hook ${tag}`);
+    await admin.getByLabel('Address', { exact: true }).fill('https://1.1.1.1/hooks/drust');
+    await admin.getByRole('switch', { name: 'Send requests' }).click();
+    await admin.getByRole('button', { name: 'Add webhook' }).click();
+    await expect(admin.getByRole('heading', { name: `Secret of “Hook ${tag}”` })).toBeVisible();
+    await expect(admin.getByLabel('Secret', { exact: true })).not.toHaveValue('');
+    await admin.getByRole('button', { name: 'Copy secret' }).click();
+    await expect(admin.getByRole('status').filter({ hasText: 'Copied' })).toBeVisible();
+    await admin.screenshot({ path: `${dir}/admin-webhook-secret.png`, fullPage: true });
+    await checkAccessibility(admin, `${theme} webhook secret`, test.info());
+    await admin.getByRole('link', { name: 'Go to the webhook' }).click();
+    await expect(admin).toHaveURL(/\/admin\/config\/webhooks\/\d+$/);
+    await visit(admin, problems, new URL(admin.url()).pathname, theme, `${dir}/admin-webhook.png`);
+    await browser.close();
+  });
+}
