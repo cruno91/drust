@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Link, router } from '@inertiajs/svelte';
-  import Title from '../lib/Title.svelte';
+  import * as Card from '$lib/components/ui/card';
+  import { ConfirmDialog, Fieldset, Notice, PageHeader } from '$lib/ui';
   import type { Errors } from '../lib/types';
 
   interface Props {
@@ -16,67 +17,114 @@
   }
   let { id, name, email, isSelf, owned, profile, errors }: Props = $props();
 
-  // There is no default: the choice is made every time.
-  let content = $state<'keep' | 'delete' | ''>('');
+  // There is no default: the choice is made every time. With nothing owned,
+  // there is nothing to choose.
+  let chosen = $state<'keep' | 'delete' | ''>('');
+  const content = $derived(owned === 0 ? 'keep' : chosen);
+  const ownedText = $derived(owned === 1 ? '1 piece of content' : `${owned} pieces of content`);
 
-  function remove(event: SubmitEvent) {
-    event.preventDefault();
-    if (!content) return;
-    const what = content === 'delete' ? ' and the content they own' : '';
-    if (confirm(`Delete the account of ${name}${what}? This cannot be undone.`)) {
-      router.post(`/admin/people/${id}/delete`, { content });
-    }
+  function remove() {
+    if (content) router.post(`/admin/people/${id}/delete`, { content });
   }
 </script>
 
-<Title text={name} />
+<PageHeader title={name} breadcrumbs={[{ label: 'People', href: '/admin/people' }]} />
 
-<h1>{name}</h1>
-<p><Link href="/admin/people">Back to people</Link></p>
-<p>{email ?? 'No email address'}</p>
-
-{#if profile}
-  <h2>Profile</h2>
-  {#if profile.fields.length}
-    <dl>
-      {#each profile.fields as field (field.name)}
-        <dt>{field.label}</dt>
-        <dd>
-          {#if field.values.length}
-            {#each field.values as value}<div>{value}</div>{/each}
-          {:else}
-            <span class="muted">Not filled in</span>
-          {/if}
+<div class="grid max-w-3xl gap-6">
+  <Card.Root>
+    <Card.Header>
+      <Card.Title><h2 class="m-0 text-base font-semibold">Account</h2></Card.Title>
+    </Card.Header>
+    <Card.Content>
+      <dl class="m-0 grid gap-x-6 gap-y-3 sm:grid-cols-[12rem_1fr]">
+        <dt class="text-muted-foreground">Name</dt>
+        <dd class="m-0 font-medium">{name}{isSelf ? ' (you)' : ''}</dd>
+        <dt class="text-muted-foreground">Email address</dt>
+        <dd class="m-0 break-all">
+          {#if email}{email}{:else}<span class="text-muted-foreground">No email address</span>{/if}
         </dd>
-      {/each}
-    </dl>
-  {:else}
-    <p class="muted">The site has no profile fields.</p>
-  {/if}
-{/if}
+        <dt class="text-muted-foreground">Content</dt>
+        <dd class="m-0">{owned === 0 ? 'Owns no content' : `Owns ${ownedText}`}</dd>
+      </dl>
+      <p class="text-muted-foreground mt-4 mb-0 text-sm">
+        Roles, logging in and two-factor login are changed on the <Link href="/admin/people">list of people</Link>.
+      </p>
+    </Card.Content>
+  </Card.Root>
 
-<h2>Delete the account</h2>
-{#if isSelf}
-  <p class="muted">You cannot delete your own account here.</p>
-{:else}
-  <form onsubmit={remove}>
-    {#if errors.delete}<p class="error" role="alert">{errors.delete}</p>{/if}
-    <p>
-      Their sessions, tokens and waiting emails are deleted with the account.
-      {owned === 1 ? 'They own 1 piece of content.' : `They own ${owned} pieces of content.`}
-      Media they uploaded always stays.
-    </p>
-    <fieldset class="field">
-      <legend>What happens to their content</legend>
-      <label class="check">
-        <input type="radio" name="content" value="keep" bind:group={content} />
-        Keep it, without an owner
-      </label>
-      <label class="check">
-        <input type="radio" name="content" value="delete" bind:group={content} />
-        Delete it with the account
-      </label>
-    </fieldset>
-    <button class="danger" disabled={!content}>Delete account</button>
-  </form>
-{/if}
+  {#if profile}
+    <Card.Root>
+      <Card.Header>
+        <Card.Title><h2 class="m-0 text-base font-semibold">Profile</h2></Card.Title>
+        <Card.Description>What they say about themselves on their account page.</Card.Description>
+      </Card.Header>
+      <Card.Content>
+        {#if profile.fields.length}
+          <dl class="m-0 grid gap-x-6 gap-y-3 sm:grid-cols-[12rem_1fr]">
+            {#each profile.fields as field (field.name)}
+              <dt class="text-muted-foreground">{field.label}</dt>
+              <dd class="m-0">
+                {#if field.values.length}
+                  {#each field.values as value, index (index)}<span class="block break-words">{value}</span>{/each}
+                {:else}
+                  <span class="text-muted-foreground">Not filled in</span>
+                {/if}
+              </dd>
+            {/each}
+          </dl>
+        {:else}
+          <p class="text-muted-foreground m-0">
+            The site has no profile fields. Add them in <Link href="/admin/people/settings">account settings</Link>.
+          </p>
+        {/if}
+      </Card.Content>
+    </Card.Root>
+  {/if}
+
+  <Card.Root class="border-destructive/40 border">
+    <Card.Header>
+      <Card.Title><h2 class="m-0 text-base font-semibold">Delete the account</h2></Card.Title>
+    </Card.Header>
+    <Card.Content class="grid gap-4">
+      {#if isSelf}
+        <p class="text-muted-foreground m-0">
+          You cannot delete your own account here. Close it on <Link href="/user/account">your account page</Link>.
+        </p>
+      {:else}
+        {#if errors.delete}<Notice variant="error" class="my-0">{errors.delete}</Notice>{/if}
+        <p class="m-0">
+          Their sessions, tokens and waiting emails are deleted with the account.
+          {owned === 0 ? 'They own no content.' : `They own ${ownedText}.`}
+          Media they uploaded always stays.
+        </p>
+        {#if owned > 0}
+          <Fieldset legend="What happens to their content" description="Choose before deleting.">
+            <label class="flex items-center gap-3 text-sm">
+              <input type="radio" name="content" value="keep" bind:group={chosen} />
+              Keep it, without an owner
+            </label>
+            <label class="flex items-center gap-3 text-sm">
+              <input type="radio" name="content" value="delete" bind:group={chosen} />
+              Delete it with the account
+            </label>
+          </Fieldset>
+        {/if}
+        <div>
+          <ConfirmDialog
+            triggerLabel="Delete account"
+            title="Delete the account of {name}?"
+            description={content === 'delete'
+              ? `Their ${ownedText} ${owned === 1 ? 'is' : 'are'} deleted with it. This cannot be undone.`
+              : owned > 0
+                ? `Their ${ownedText} ${owned === 1 ? 'stays' : 'stay'}, without an owner. This cannot be undone.`
+                : 'This cannot be undone.'}
+            confirmLabel="Delete account"
+            destructive
+            disabled={!content}
+            onconfirm={remove}
+          />
+        </div>
+      {/if}
+    </Card.Content>
+  </Card.Root>
+</div>

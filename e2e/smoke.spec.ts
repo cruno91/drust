@@ -496,3 +496,53 @@ test('a page whose component has no file says that it cannot be shown', async ({
   expect(problems.join('\n')).toContain('There is no page component called NoSuchPage');
   await page.close();
 });
+
+for (const theme of themes) {
+  test(`people, redirects and webhooks look right with the ${theme} theme`, async ({ browser }, info) => {
+    expect(password, 'set ADMIN_PASSWORD').not.toBe('');
+    const dir = `screenshots/${info.project.name}/${theme}`;
+    const tag = `${theme}-${info.project.name}`;
+    const admin = await (await browser.newContext()).newPage();
+    await logIn(admin);
+    await chooseTheme(admin, theme);
+    const problems = watch(admin);
+
+    // One person's page, and asking before deleting them.
+    const person = `bob-${tag}`;
+    await change(admin, '/admin/people', { name: person, email: '', password: 'a long enough password' });
+    await admin.goto(`/admin/people?q=${person}`);
+    const href = await admin.getByRole('link', { name: person, exact: true }).first().getAttribute('href');
+    const path = new URL(href ?? '', admin.url()).pathname;
+    expect(path).toMatch(/^\/admin\/people\/\d+$/);
+    await visit(admin, problems, path, theme, `${dir}/admin-person.png`);
+    await admin.getByRole('button', { name: 'Delete account' }).click();
+    const dialog = admin.getByRole('alertdialog');
+    await expect(dialog).toBeVisible();
+    await admin.screenshot({ path: `${dir}/admin-person-delete.png`, fullPage: true });
+    await checkAccessibility(admin, `${theme} delete a person`, test.info());
+    await dialog.getByRole('button', { name: 'Delete account' }).click();
+    await expect(admin).toHaveURL(/\/admin\/people$/);
+
+    // Redirects, with one in the list.
+    await change(admin, '/admin/config/redirects', { source: `/old-${tag}`, target: '/', status: 301 });
+    await visit(admin, problems, '/admin/config/redirects', theme, `${dir}/admin-redirects.png`);
+
+    // A webhook: the secret is shown once, then its own page. It sends nothing,
+    // and its address is a public one that needs no name lookup.
+    await admin.goto('/admin/config/add-webhook');
+    await admin.getByLabel('Name', { exact: true }).fill(`Hook ${tag}`);
+    await admin.getByLabel('Address', { exact: true }).fill('https://1.1.1.1/hooks/drust');
+    await admin.getByRole('switch', { name: 'Send requests' }).click();
+    await admin.getByRole('button', { name: 'Add webhook' }).click();
+    await expect(admin.getByRole('heading', { name: `Secret of “Hook ${tag}”` })).toBeVisible();
+    await expect(admin.getByLabel('Secret', { exact: true })).not.toHaveValue('');
+    await admin.getByRole('button', { name: 'Copy secret' }).click();
+    await expect(admin.getByRole('status').filter({ hasText: /Copied|Could not copy/ })).toBeVisible();
+    await admin.screenshot({ path: `${dir}/admin-webhook-secret.png`, fullPage: true });
+    await checkAccessibility(admin, `${theme} webhook secret`, test.info());
+    await admin.getByRole('link', { name: 'Go to the webhook' }).click();
+    await expect(admin).toHaveURL(/\/admin\/config\/webhooks\/\d+$/);
+    await visit(admin, problems, new URL(admin.url()).pathname, theme, `${dir}/admin-webhook.png`);
+    await admin.close();
+  });
+}
