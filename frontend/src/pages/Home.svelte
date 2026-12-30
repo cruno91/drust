@@ -1,12 +1,11 @@
 <script lang="ts">
-  import Title from '../lib/Title.svelte';
+  import { PageHeader } from '$lib/ui';
   import Teasers from '../lib/Teasers.svelte';
   import type { NodeSummary } from '../lib/types';
 
   let { nodes }: { nodes: NodeSummary[] } = $props();
 </script>
 
-<Title />
-
-<h1>Latest content</h1>
+<!-- The front page's tab shows the site's name alone. -->
+<PageHeader title="Latest content" documentTitle="" />
 <Teasers {nodes} />

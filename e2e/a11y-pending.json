@@ -28,15 +28,9 @@
   "AdminWorkflow",
   "AdminWorkflows",
   "ConfirmLink",
-  "Error",
-  "Home",
   "Login",
   "LoginCode",
-  "Node",
-  "Notice",
   "Register",
   "ResetPassword",
-  "ResetRequest",
-  "Search",
-  "View"
+  "ResetRequest"
 ]

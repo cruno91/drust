@@ -1,6 +1,9 @@
 <script lang="ts">
-  import { Link, page } from '@inertiajs/svelte';
-  import type { Snippet } from 'svelte';
+  import { Link, page, router } from '@inertiajs/svelte';
+  import MenuIcon from '@lucide/svelte/icons/menu';
+  import { onMount, type Snippet } from 'svelte';
+  import { Button } from '$lib/components/ui/button';
+  import * as Sheet from '$lib/components/ui/sheet';
   import ModeSwitch from '$lib/ui/ModeSwitch.svelte';
   import AdminBar from './AdminBar.svelte';
   import Blocks from './Blocks.svelte';
@@ -13,6 +16,11 @@
   const blocks = $derived(page.props.blocks as ShownBlock[]);
   const hasSidebar = $derived(blocks.some(({ region }) => region === 'sidebar'));
   const hasFooter = $derived(blocks.some(({ region }) => region === 'footer'));
+  const hasHeader = $derived(blocks.some(({ region }) => region === 'header'));
+  // On phones the header's blocks are in a menu that slides in. A link in it
+  // goes to another page without a reload, so close the menu then.
+  let menuOpen = $state(false);
+  onMount(() => router.on('navigate', () => (menuOpen = false)));
 </script>
 
 <AdminBar />
@@ -21,10 +29,26 @@
     <Link href="/" data-slot="site-name" class="font-display text-lg font-bold tracking-tight">
       {page.props.site.name}
     </Link>
-    <div class="site-header-blocks min-w-0 flex-1"><Blocks {blocks} region="header" /></div>
+    <div class="hidden min-w-0 flex-1 md:block"><Blocks {blocks} region="header" /></div>
+    <span class="flex-1 md:hidden"></span>
     <div class="flex items-center gap-1">
       <ModeSwitch />
       {#if !user}<Link href="/user/login" class="px-2 text-sm font-medium">Log in</Link>{/if}
+      {#if hasHeader}
+        <Sheet.Root bind:open={menuOpen}>
+          <Sheet.Trigger>
+            {#snippet child({ props })}
+              <Button {...props} variant="ghost" size="icon" class="md:hidden" aria-label="Menu">
+                <MenuIcon aria-hidden="true" />
+              </Button>
+            {/snippet}
+          </Sheet.Trigger>
+          <Sheet.Content side="right" class="w-72 gap-6 overflow-y-auto p-6 pt-14">
+            <Sheet.Title class="sr-only">Site menu</Sheet.Title>
+            <Blocks {blocks} region="header" stacked />
+          </Sheet.Content>
+        </Sheet.Root>
+      {/if}
     </div>
   </div>
 </header>
@@ -47,19 +71,3 @@
   </footer>
 {/if}
 
-<style>
-  /* The main menu sits in the header as a row of links. */
-  .site-header-blocks :global(.block > nav > ul) {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.25rem 1.25rem;
-  }
-  .site-header-blocks :global(.block h2) {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-</style>
