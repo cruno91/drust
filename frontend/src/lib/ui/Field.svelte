@@ -50,17 +50,19 @@
 </script>
 
 <div class={cn('field grid gap-1.5', className)} data-invalid={error ? true : undefined}>
-  <!-- The label holds the control, so that it names it even when the control has no id. -->
+  <!-- The label holds the control, so that it names it even when the control
+       has no id. It holds nothing else: whatever is inside a label becomes part
+       of the control's name. -->
   <label class="grid gap-1.5" {@attach linkBareControl}>
     <span class="text-sm font-medium">
       {label}{#if required}<span class="text-destructive" aria-hidden="true"> *</span>{/if}
     </span>
-    {#if description}
-      <!-- Before the control, so that it is read and seen before typing. -->
-      <span id="{id}-help" class="text-muted-foreground text-sm">{description}</span>
-    {/if}
     {@render children(control)}
   </label>
+  {#if description}
+    <!-- Read with the control, through aria-describedby. -->
+    <p id="{id}-help" class="text-muted-foreground m-0 text-sm">{description}</p>
+  {/if}
   {#if error}
     <p id="{id}-error" class="text-destructive m-0 text-sm font-medium">{error}</p>
   {/if}
