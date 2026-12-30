@@ -19,10 +19,14 @@ const adminPages = [
   '/admin/workflows',
   '/admin/workflows/editorial',
   '/admin/taxonomy',
+  '/admin/taxonomy/tags',
   '/admin/views',
+  '/admin/views/events',
+  '/admin/add-view',
   '/admin/media',
   '/admin/media/styles',
   '/admin/menus',
+  '/admin/menus/main',
   '/admin/blocks',
   '/admin/site',
   '/admin/people',
@@ -193,6 +197,49 @@ async function addEvent(page: Page): Promise<string> {
   return '/party';
 }
 
+/**
+ * Opens what the structure pages keep closed, such as the fields of a content type and the
+ * form for a new one, so that axe sees those too.
+ */
+async function openStructureForms(page: Page, problems: string[], theme: string, dir: string) {
+  const openAll = async () => {
+    for (const trigger of await page.locator('main [data-slot=collapsible-trigger][aria-expanded=false]').all()) {
+      await trigger.click();
+    }
+  };
+  await visit(page, problems, '/admin/types', theme, `${dir}/admin-types-list.png`);
+  await page.getByRole('button', { name: 'Add content type' }).click();
+  await page.getByRole('button', { name: 'Add field' }).click();
+  await expect(page.getByLabel('Label', { exact: true })).toBeFocused();
+  await page.getByLabel('Label', { exact: true }).fill('Subtitle');
+  await page.screenshot({ path: `${dir}/admin-types-add.png`, fullPage: true });
+  await checkAccessibility(page, `${theme} /admin/types (adding)`, test.info());
+
+  await visit(page, problems, '/admin/types/article', theme, `${dir}/admin-types-article-list.png`);
+  await openAll();
+  await page.screenshot({ path: `${dir}/admin-types-article-open.png`, fullPage: true });
+  await checkAccessibility(page, `${theme} /admin/types/article (fields open)`, test.info());
+  // Moving a field keeps focus on its buttons (at the bottom, on "up") and says where it went.
+  const first = page.locator('[data-field-card]').first();
+  const label = await first.getByLabel('Label', { exact: true }).inputValue();
+  await page.getByRole('button', { name: `Move ${label} down` }).click();
+  await expect(page.getByRole('button', { name: `Move ${label} up` })).toBeFocused();
+  await expect(page.locator('body > [aria-live=polite]')).toHaveText(`${label} moved to position 2 of 2.`);
+
+  for (const path of ['/admin/workflows', '/admin/taxonomy', '/admin/menus']) {
+    await visit(page, problems, path, theme, `${dir}/admin-${name(path)}-list.png`);
+    await page.getByRole('main').getByRole('button', { name: /^Add / }).first().click();
+    await page.screenshot({ path: `${dir}/admin-${name(path)}-add.png`, fullPage: true });
+    await checkAccessibility(page, `${theme} ${path} (adding)`, test.info());
+  }
+
+  await visit(page, problems, '/admin/blocks', theme, `${dir}/admin-blocks-list.png`);
+  await page.getByRole('button', { name: 'Add block' }).click();
+  await openAll();
+  await page.screenshot({ path: `${dir}/admin-blocks-open.png`, fullPage: true });
+  await checkAccessibility(page, `${theme} /admin/blocks (blocks open)`, test.info());
+}
+
 const name = (path: string) =>
   path.replace(/^\//, '').replace(/[/?=&]/g, '_') || 'home';
 
@@ -235,6 +282,7 @@ for (const theme of themes) {
     for (const path of [...adminPages, event, '/events', '/long', '/node/add/event']) {
       await visit(admin, adminProblems, path, theme, `${dir}/admin-${name(path)}.png`);
     }
+    await openStructureForms(admin, adminProblems, theme, dir);
 
     // A visitor who is not logged in, so server-side rendering is used.
     const visitor = await (await browser.newContext()).newPage();
@@ -401,23 +449,36 @@ for (const theme of themes) {
     await change(admin, '/admin/taxonomy', { id: tag, label: 'Spare' });
     await change(admin, `/admin/taxonomy/${tag}`, { name: 'One' });
 
+    // Deleting asks first, in a dialog.
+    const confirmDelete = async (trigger: string) => {
+      await admin.getByRole('button', { name: trigger }).click();
+      const dialog = admin.getByRole('alertdialog');
+      await expect(dialog).toBeVisible();
+      await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
+    };
+
     await admin.goto('/admin/types/article');
     await admin.getByRole('button', { name: 'Delete content type' }).scrollIntoViewIfNeeded();
-    admin.once('dialog', (dialog) => dialog.accept());
     await admin.getByRole('button', { name: 'Delete content type' }).click();
+    await admin.screenshot({ path: `${dir}/type-delete-dialog.png` });
+    await checkAccessibility(admin, `${theme} /admin/types/article (delete dialog)`, test.info());
+    await admin.getByRole('alertdialog').getByRole('button', { name: 'Delete', exact: true }).click();
     await expect(admin.getByRole('alert').filter({ hasText: 'in use' }).first()).toBeVisible();
     await admin.screenshot({ path: `${dir}/type-delete-refused.png`, fullPage: true });
+    await checkAccessibility(admin, `${theme} /admin/types/article (delete refused)`, test.info());
 
-    await admin.goto(`/admin/taxonomy/${tag}`);
-    admin.once('dialog', (dialog) => dialog.accept());
-    await admin.getByRole('button', { name: 'Delete vocabulary' }).click();
+    await visit(admin, problems, `/admin/taxonomy/${tag}`, theme, `${dir}/terms.png`);
+    await admin.getByRole('button', { name: 'Rename One' }).click();
+    await expect(admin.getByLabel('New name')).toBeFocused();
+    await checkAccessibility(admin, `${theme} /admin/taxonomy/${tag} (rename dialog)`, test.info());
+    await admin.keyboard.press('Escape');
+    await confirmDelete('Delete vocabulary');
     await expect(admin.getByRole('alert').filter({ hasText: '1 term' }).first()).toBeVisible();
     await admin.screenshot({ path: `${dir}/vocabulary-delete-refused.png`, fullPage: true });
+    await checkAccessibility(admin, `${theme} /admin/taxonomy/${tag} (delete refused)`, test.info());
 
-    await admin.goto(`/admin/types/${tag}`);
-    await admin.screenshot({ path: `${dir}/type-delete-button.png`, fullPage: true });
-    admin.once('dialog', (dialog) => dialog.accept());
-    await admin.getByRole('button', { name: 'Delete content type' }).click();
+    await visit(admin, problems, `/admin/types/${tag}`, theme, `${dir}/type-delete-button.png`);
+    await confirmDelete('Delete content type');
     await expect(admin).toHaveURL(/\/admin\/types$/);
     await admin.screenshot({ path: `${dir}/types-after-delete.png`, fullPage: true });
     await admin.close();

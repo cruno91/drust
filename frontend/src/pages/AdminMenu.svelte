@@ -1,8 +1,10 @@
 <script lang="ts">
-  import Title from '../lib/Title.svelte';
-  import { Link, router } from '@inertiajs/svelte';
+  import { router } from '@inertiajs/svelte';
   import { untrack } from 'svelte';
-  import Field from '../lib/Field.svelte';
+  import { Button } from '$lib/components/ui/button';
+  import * as Card from '$lib/components/ui/card';
+  import { Input } from '$lib/components/ui/input';
+  import { ConfirmDialog, Field, FormActions, Notice, PageHeader } from '$lib/ui';
   import MenuLinks from '../lib/MenuLinks.svelte';
   import type { LinkOptions, Menu } from '../lib/menus';
   import type { Errors } from '../lib/types';
@@ -30,27 +32,51 @@
       router.post('/admin/menus', { original, changed: $state.snapshot(form) } as any);
     }
   }
-
-  function remove() {
-    if (confirm(`Delete the menu “${original.label}”?`)) {
-      router.post(`/admin/menus/${original.id}/delete`);
-    }
-  }
 </script>
 
-<Title text={`${original.label}`} />
+{#snippet actions()}
+  <ConfirmDialog
+    triggerLabel="Delete menu"
+    title={`Delete the menu “${original.label}”?`}
+    confirmLabel="Delete"
+    destructive
+    onconfirm={() => router.post(`/admin/menus/${original.id}/delete`)}
+  />
+{/snippet}
 
-<p><Link href="/admin/menus">Menus</Link></p>
-<h1>{original.label}</h1>
-<form onsubmit={save}>
-  {#if errors.form}<p class="error" role="alert">{errors.form}</p>{/if}
-  <Field label="Name" error={errors.label}><input type="text" bind:value={form.label} /></Field>
-  <MenuLinks bind:links={form.links} {options} {errors} path="links" canNest />
+<PageHeader
+  title={original.label}
+  description="Links in the order they appear. A link can have links below it, which open from it."
+  breadcrumbs={[{ label: 'Menus', href: '/admin/menus' }]}
+  {actions}
+/>
+
+<form onsubmit={save} class="grid max-w-none gap-6" novalidate>
+  {#if errors.form}<Notice variant="error" class="my-0">{errors.form}</Notice>{/if}
+  <Card.Root>
+    <Card.Content>
+      <Field label="Name" error={errors.label} required class="max-w-md">
+        {#snippet children(props)}
+          <Input {...props} type="text" bind:value={form.label} />
+        {/snippet}
+      </Field>
+    </Card.Content>
+  </Card.Root>
+
+  <Card.Root>
+    <Card.Header>
+      <h2 class="m-0 text-lg font-semibold">Links</h2>
+      <Card.Description>Every link needs a label and somewhere to lead.</Card.Description>
+    </Card.Header>
+    <Card.Content class="grid gap-4">
+      <MenuLinks bind:links={form.links} {options} {errors} path="links" canNest />
+    </Card.Content>
+  </Card.Root>
+
   {#if checked && !complete}
-    <p class="error" role="alert">Choose where each link leads.</p>
+    <Notice variant="error" class="my-0">Choose where each link leads.</Notice>
   {/if}
-  <div class="row">
-    <button>Save</button>
-    <button type="button" class="danger" onclick={remove}>Delete</button>
-  </div>
+  <FormActions class="border-t-0 pt-0">
+    <Button type="submit">Save</Button>
+  </FormActions>
 </form>
