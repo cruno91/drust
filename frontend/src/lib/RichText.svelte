@@ -10,7 +10,11 @@
   import ListOrdered from '@lucide/svelte/icons/list-ordered';
   import Quote from '@lucide/svelte/icons/quote';
   import { onMount, type Component } from 'svelte';
+  import { Button } from '$lib/components/ui/button';
+  import * as Dialog from '$lib/components/ui/dialog';
+  import { Input } from '$lib/components/ui/input';
   import * as Tooltip from '$lib/components/ui/tooltip';
+  import { Field } from '$lib/ui';
   import { cn } from '$lib/utils';
   import MediaDialog from './MediaDialog.svelte';
   import type { MediaItem } from './types';
@@ -69,11 +73,58 @@
     };
   });
 
+  // The link dialog. The editor keeps its selection while it is open, so the
+  // link goes on the text that was chosen.
+  let linking = $state(false);
+  let address = $state('');
+  let hadLink = $state(false);
+  let linkError = $state<string>();
+  let addressInput = $state<HTMLInputElement | null>(null);
+  let toolbar = $state<HTMLElement>();
+
   function setLink(editor: Editor) {
-    const href = prompt('Link address', editor.getAttributes('link').href ?? 'https://');
-    if (href === null) return;
-    const chain = editor.chain().focus().extendMarkRange('link');
-    (href ? chain.setLink({ href }) : chain.unsetLink()).run();
+    hadLink = editor.isActive('link');
+    address = editor.getAttributes('link').href ?? '';
+    linkError = undefined;
+    linking = true;
+  }
+
+  function saveLink(event: SubmitEvent) {
+    event.preventDefault();
+    const editor = current?.editor;
+    if (!editor) return;
+    const href = address.trim();
+    if (!href) {
+      removeLink();
+      return;
+    }
+    // The link extension decides which addresses it takes, as it did before.
+    if (!editor.can().setLink({ href })) {
+      linkError = 'Use a web address such as https://example.com, or a path on this site such as /about.';
+      return;
+    }
+    const { empty } = editor.state.selection;
+    if (empty && !editor.isActive('link')) {
+      // Nothing was chosen: the address becomes the text of the link.
+      editor
+        .chain()
+        .insertContent({ type: 'text', text: href, marks: [{ type: 'link', attrs: { href } }] })
+        .run();
+    } else {
+      editor.chain().extendMarkRange('link').setLink({ href }).run();
+    }
+    linking = false;
+  }
+
+  function removeLink() {
+    current?.editor.chain().extendMarkRange('link').unsetLink().run();
+    linking = false;
+  }
+
+  /** Back to the toolbar's link button, where the dialog was opened. */
+  function returnFocus(event: Event) {
+    event.preventDefault();
+    toolbar?.querySelector<HTMLElement>('[data-tool="Link"]')?.focus();
   }
 
   interface Tool {
@@ -182,6 +233,7 @@
     {@const { editor } = current}
     <Tooltip.Provider delayDuration={400}>
       <div
+        bind:this={toolbar}
         role="toolbar"
         tabindex="-1"
         aria-label={`${label} formatting`}
@@ -196,6 +248,7 @@
             <Tooltip.Trigger
               type="button"
               data-slot="toolbar-button"
+              data-tool={tool.name}
               tabindex={index === focusIndex ? 0 : -1}
               aria-label={tool.name}
               aria-pressed={tool.active ? pressed : undefined}
@@ -210,9 +263,12 @@
             >
               <tool.icon class="size-4" aria-hidden="true" />
             </Tooltip.Trigger>
-            <Tooltip.Content>
-              {tool.name}{#if tool.keys}<span class="opacity-80"> ({shownKeys(tool.keys)})</span>{/if}
-            </Tooltip.Content>
+            <!-- Not over the link dialog, which takes the focus from the button. -->
+            {#if !linking}
+              <Tooltip.Content>
+                {tool.name}{#if tool.keys}<span class="opacity-80"> ({shownKeys(tool.keys)})</span>{/if}
+              </Tooltip.Content>
+            {/if}
           </Tooltip.Root>
         {/each}
       </div>
@@ -221,3 +277,51 @@
   <div bind:this={element}></div>
 </div>
 <MediaDialog bind:this={dialog} imagesOnly onpick={addImage} />
+<Dialog.Root bind:open={linking}>
+  <Dialog.Content
+    onOpenAutoFocus={(event: Event) => {
+      event.preventDefault();
+      addressInput?.focus();
+      addressInput?.select();
+    }}
+    onCloseAutoFocus={returnFocus}
+  >
+    <Dialog.Header>
+      <Dialog.Title>{hadLink ? 'Change the link' : 'Add a link'}</Dialog.Title>
+    </Dialog.Header>
+    <!-- The browser does not check the address: the editor's own rules decide, and they allow paths. -->
+    <form class="grid max-w-none gap-6" novalidate onsubmit={saveLink}>
+      <Field
+        label="Link address"
+        description="A web address such as https://example.com, or a path on this site such as /about."
+        error={linkError}
+      >
+        {#snippet children(props)}
+          <Input
+            {...props}
+            bind:ref={addressInput}
+            type="url"
+            inputmode="url"
+            autocomplete="url"
+            placeholder="https://"
+            bind:value={address}
+            oninput={() => (linkError = undefined)}
+          />
+        {/snippet}
+      </Field>
+      <Dialog.Footer class="gap-2 sm:justify-between">
+        {#if hadLink}
+          <Button type="button" variant="destructive" onclick={removeLink}>Remove link</Button>
+        {/if}
+        <div class="flex flex-col-reverse gap-2 sm:ml-auto sm:flex-row">
+          <Dialog.Close>
+            {#snippet child({ props })}
+              <Button {...props} type="button" variant="outline">Cancel</Button>
+            {/snippet}
+          </Dialog.Close>
+          <Button type="submit">Save</Button>
+        </div>
+      </Dialog.Footer>
+    </form>
+  </Dialog.Content>
+</Dialog.Root>
