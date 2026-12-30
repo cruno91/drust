@@ -230,7 +230,7 @@
 
   <Card.Root>
     {@render heading('Basics', 'What the view is called, where it is and who can see it.')}
-    <Card.Content class="grid gap-5 sm:grid-cols-2">
+    <Card.Content class="grid items-start gap-5 sm:grid-cols-2">
       <Field label="Name" error={errors.label} required>
         {#snippet children(props)}
           <Input {...props} type="text" bind:value={() => form.label, rename} />
@@ -424,7 +424,7 @@
 
   <Card.Root>
     {@render heading('Sort and pages', 'The order of the results, and how many are on a page.')}
-    <Card.Content class="grid gap-5 sm:grid-cols-2">
+    <Card.Content class="grid items-start gap-5 sm:grid-cols-2">
       <Field
         label="Sort by"
         description={type?.fields.find(({ name }) => form.sortBy === `field:${name}`)?.field_type === 'list'

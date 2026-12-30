@@ -50,7 +50,7 @@
             Remove<span class="sr-only"> {name}</span>
           </Button>
         </div>
-        <div class="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
+        <div class="grid items-start gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
           <Field label="Label" error={errors[`${path}.${index}.label`]}>
             {#snippet children(props)}
               <Input {...props} type="text" bind:value={link.label} />

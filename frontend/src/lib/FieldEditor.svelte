@@ -121,19 +121,19 @@
       data-field-card
     >
       <div class="flex flex-wrap items-center gap-x-2 gap-y-1 py-1.5 pr-2 pl-1.5">
-        <h3 class="m-0 min-w-0 flex-1 text-base font-normal">
+        <h3 class="m-0 min-w-0 flex-1 basis-60 text-base font-normal">
           <Collapsible.Trigger
-            class="hover:bg-muted group flex min-h-11 w-full min-w-0 items-center gap-3 rounded-md px-2 py-1.5 text-left"
+            class="hover:bg-muted group flex min-h-11 w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-md px-2 py-1.5 text-left"
           >
             <ChevronRight
               class="text-muted-foreground size-4 shrink-0 transition-transform group-data-[state=open]:rotate-90"
               aria-hidden="true"
             />
-            <span class="grid min-w-0 flex-1">
+            <span class="grid min-w-0 flex-1 basis-32">
               <span class="truncate font-medium">{field.label.trim() || 'New field'}</span>
               <span class="text-muted-foreground truncate font-mono text-xs">{field.name || 'no ID yet'}</span>
             </span>
-            <span class="flex flex-wrap justify-end gap-1.5">
+            <span class="flex flex-wrap gap-1.5">
               <Badge variant="secondary">{typeName(field.field_type)}</Badge>
               {#if field.required}<Badge variant="outline">Required</Badge>{/if}
               {#if field.multiple}<Badge variant="outline">Several values</Badge>{/if}
@@ -141,7 +141,7 @@
             </span>
           </Collapsible.Trigger>
         </h3>
-        <span class="flex items-center">
+        <span class="ml-auto flex items-center">
           <MoveButtons
             {name}
             {index}
@@ -154,7 +154,7 @@
         </span>
       </div>
       <Collapsible.Content>
-        <div class="grid gap-5 border-t px-4 py-5 sm:grid-cols-2">
+        <div class="grid items-start gap-5 border-t px-4 py-5 sm:grid-cols-2">
           <Field label="Label" error={errors[`fields.${index}.label`]}>
             {#snippet children(props)}
               <Input

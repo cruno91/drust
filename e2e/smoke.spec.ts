@@ -203,9 +203,8 @@ async function addEvent(page: Page): Promise<string> {
  */
 async function openStructureForms(page: Page, problems: string[], theme: string, dir: string) {
   const openAll = async () => {
-    for (const trigger of await page.locator('main [data-slot=collapsible-trigger][aria-expanded=false]').all()) {
-      await trigger.click();
-    }
+    const closed = page.locator('main [data-slot=collapsible-trigger][aria-expanded=false]');
+    while ((await closed.count()) > 0) await closed.first().click();
   };
   await visit(page, problems, '/admin/types', theme, `${dir}/admin-types-list.png`);
   await page.getByRole('button', { name: 'Add content type' }).click();

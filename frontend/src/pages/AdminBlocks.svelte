@@ -61,7 +61,18 @@
     });
   });
 
-  const nameOf = (block: PlacedBlock) => block.title.trim() || `${name(options.blockTypes, block.block_type)} block`;
+  /** What a block shows, for its summary: its title, or else its menu or view. */
+  function summary(block: PlacedBlock) {
+    if (block.title.trim()) return block.title.trim();
+    if (block.block_type === 'menu' && block.settings.menu) return name(options.menus, block.settings.menu);
+    if (block.block_type === 'view' && block.settings.view) return name(options.views, block.settings.view);
+    return 'No title';
+  }
+
+  const nameOf = (block: PlacedBlock) => {
+    const shown = summary(block);
+    return shown === 'No title' ? `${name(options.blockTypes, block.block_type)} block` : shown;
+  };
 
   /** The blocks of a region, in order, with where they are in the whole list. */
   const inRegion = (region: Region) =>
@@ -148,16 +159,16 @@
       class="bg-background rounded-lg border"
     >
       <div class="flex flex-wrap items-center gap-x-2 gap-y-1 py-1.5 pr-2 pl-1.5">
-        <h3 class="m-0 min-w-0 flex-1 text-base font-normal">
+        <h3 class="m-0 min-w-0 flex-1 basis-60 text-base font-normal">
           <Collapsible.Trigger
-            class="hover:bg-muted group flex min-h-11 w-full min-w-0 items-center gap-3 rounded-md px-2 py-1.5 text-left"
+            class="hover:bg-muted group flex min-h-11 w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-md px-2 py-1.5 text-left"
           >
             <ChevronRight
               class="text-muted-foreground size-4 shrink-0 transition-transform group-data-[state=open]:rotate-90"
               aria-hidden="true"
             />
-            <span class="min-w-0 flex-1 truncate font-medium">{block.title.trim() || 'No title'}</span>
-            <span class="flex flex-wrap justify-end gap-1.5">
+            <span class="min-w-0 flex-1 basis-32 truncate font-medium">{summary(block)}</span>
+            <span class="flex flex-wrap gap-1.5">
               <Badge variant="secondary">{name(options.blockTypes, block.block_type)}</Badge>
               {#if block.show.paths.length || block.show.content_types.length || block.show.roles.length}
                 <Badge variant="outline">On some pages</Badge>
@@ -166,7 +177,7 @@
             </span>
           </Collapsible.Trigger>
         </h3>
-        <span class="flex items-center">
+        <span class="ml-auto flex items-center">
           <MoveButtons name={blockName} index={position} {count} onmove={(by) => moveInRegion(index, by)} />
           <Button variant="ghost" size="sm" class="text-destructive" onclick={() => blocks.splice(index, 1)}>
             Remove<span class="sr-only"> {blockName}</span>
@@ -175,7 +186,7 @@
       </div>
       <Collapsible.Content>
         <div class="grid gap-5 border-t px-4 py-5">
-          <div class="grid gap-5 sm:grid-cols-2">
+          <div class="grid items-start gap-5 sm:grid-cols-2">
             <Field label="Title (optional)" description="Shown above the block.">
               {#snippet children(props)}
                 <Input {...props} type="text" bind:value={block.title} />
@@ -228,7 +239,7 @@
               <h4 id="where-{number(block)}" class="m-0 text-sm font-semibold">Where it appears</h4>
               <p class="text-muted-foreground m-0 text-sm">Leave these empty to show it everywhere.</p>
             </div>
-            <div class="grid gap-5 md:grid-cols-3">
+            <div class="grid items-start gap-5 md:grid-cols-3">
               <Field label="Paths, one per line" error={errors[`blocks.${index}.paths`]}>
                 {#snippet children(props)}
                   <Textarea

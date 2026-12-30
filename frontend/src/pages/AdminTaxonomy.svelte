@@ -88,7 +88,7 @@
       </Card.Header>
       <Card.Content>
         <form onsubmit={create} class="grid max-w-none gap-5" novalidate>
-          <div class="grid gap-5 sm:grid-cols-2">
+          <div class="grid items-start gap-5 sm:grid-cols-2">
             <Field label="Name" error={form.errors.label} required>
               {#snippet children(props)}
                 <Input {...props} type="text" bind:value={() => form.label, rename} />

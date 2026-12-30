@@ -106,7 +106,7 @@
 
   <Card.Root>
     {@render heading('Basics', 'What the content type is called, and how its content is published.')}
-    <Card.Content class="grid gap-5 sm:grid-cols-2">
+    <Card.Content class="grid items-start gap-5 sm:grid-cols-2">
       <Field label="Name" error={errors.label} required>
         {#snippet children(props)}
           <Input {...props} type="text" bind:value={() => form.label, rename} />
@@ -152,7 +152,7 @@
 
   <Card.Root>
     {@render heading('Paths and search engines', 'The addresses of its content, and what search engines and sharing show.')}
-    <Card.Content class="grid gap-5 sm:grid-cols-2">
+    <Card.Content class="grid items-start gap-5 sm:grid-cols-2">
       <Field
         label="Path pattern (optional)"
         description="Editors do not type paths when this is set. You can use [title], [type], [year], [month], [day] and [field:field_id]."

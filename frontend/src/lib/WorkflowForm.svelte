@@ -96,7 +96,7 @@
       <h2 class="m-0 text-lg font-semibold">Basics</h2>
       <Card.Description>What the workflow is called, and where new content starts.</Card.Description>
     </Card.Header>
-    <Card.Content class="grid gap-5 sm:grid-cols-2">
+    <Card.Content class="grid items-start gap-5 sm:grid-cols-2">
       <Field label="Name" error={errors.label} required>
         {#snippet children(props)}
           <Input {...props} type="text" bind:value={() => form.label, (label) => named(form, label, !workflow)} />
@@ -146,7 +146,7 @@
                 Remove<span class="sr-only"> {name}</span>
               </Button>
             </div>
-            <div class="grid gap-4 sm:grid-cols-2">
+            <div class="grid items-start gap-4 sm:grid-cols-2">
               <Field label="Name" error={errors[`states.${index}.label`]}>
                 {#snippet children(props)}
                   <Input {...props} type="text" bind:value={() => state.label, (label) => named(state, label)} />
@@ -220,7 +220,7 @@
                 Remove<span class="sr-only"> {name}</span>
               </Button>
             </div>
-            <div class="grid gap-4 sm:grid-cols-2">
+            <div class="grid items-start gap-4 sm:grid-cols-2">
               <Field label="Button text" error={errors[`transitions.${index}.label`]}>
                 {#snippet children(props)}
                   <Input
