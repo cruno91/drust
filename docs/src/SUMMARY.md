@@ -17,6 +17,7 @@
 - [Paths, redirects and SEO](urls.md)
 - [Search](search.md)
 - [Themes](themes.md)
+- [Accessibility](accessibility.md)
 - [Moving a site's setup](config-export.md)
 
 # Integrations
