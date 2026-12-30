@@ -378,29 +378,6 @@
       grid-template-columns: 1fr;
     }
   }
-  .upload {
-    @apply grid max-w-[42rem] gap-3 rounded-xl border p-4;
-  }
-  .preview {
-    max-width: 100%;
-    height: auto;
-  }
-  .document {
-    @apply text-muted-foreground grid place-items-center;
-  }
-  .media-grid {
-    @apply my-4 grid list-none gap-4 p-0;
-    grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
-  }
-  .media-grid button {
-    @apply border-border hover:bg-accent grid w-full justify-stretch gap-1.5 bg-transparent p-1.5 text-left text-sm;
-    color: inherit;
-  }
-  .media-grid :is(img, .document) {
-    @apply bg-muted w-full object-contain;
-    aspect-ratio: 4 / 3;
-  }
-
   /* A table whose rows become small blocks on a phone, each cell with its
      heading. */
   @media (max-width: 32rem) {
@@ -619,20 +596,6 @@
   }
   .editor img.ProseMirror-selectednode {
     outline: 2px solid var(--ring);
-  }
-
-  /* Choosing an image's focal point. */
-  .focal {
-    @apply relative inline-block max-w-full border-0 bg-transparent p-0;
-    cursor: crosshair;
-  }
-  .focal img {
-    @apply block h-auto max-w-full;
-  }
-  .focal .marker {
-    @apply pointer-events-none absolute size-6 rounded-full border-2 border-white;
-    translate: -50% -50%;
-    box-shadow: 0 0 0 2px #000;
   }
 
   /* Blocks, on public pages. Blocks.svelte lays them out for each region;
