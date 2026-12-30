@@ -1,9 +1,6 @@
 [
   "AdminAccountSettings",
-  "AdminImageStyles",
   "AdminLogs",
-  "AdminMedia",
-  "AdminMediaItem",
   "AdminPeople",
   "AdminPermissions",
   "AdminPerson",
