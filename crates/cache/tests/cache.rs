@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use drust_cache::{Cache, Snapshot, invalidate};
+use drust_cache::{Cache, Snapshot, invalidate, invalidate_all};
 use drust_core::CacheMetadata;
 use sqlx::PgPool;
 
@@ -74,4 +74,22 @@ async fn lifetimes_are_respected(db: PgPool) {
     std::thread::sleep(Duration::from_millis(5));
     assert_eq!(cache.get("never").await.unwrap(), None);
     assert_eq!(cache.get("brief").await.unwrap(), None);
+}
+
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
+async fn invalidating_everything_reaches_every_entry(db: PgPool) {
+    let cache = filled(&db).await;
+    let snapshot = Snapshot::take(&db).await.unwrap();
+    cache.set("untagged".into(), "3", &CacheMetadata::default(), snapshot);
+    invalidate_all(&mut db.acquire().await.unwrap())
+        .await
+        .unwrap();
+    for key in ["one", "two", "untagged"] {
+        assert_eq!(cache.get(key).await.unwrap(), None, "{key}");
+    }
+
+    // Values built afterwards are kept.
+    let snapshot = Snapshot::take(&db).await.unwrap();
+    cache.set("one".into(), "new", &tagged("node:1"), snapshot);
+    assert_eq!(cache.get("one").await.unwrap(), Some("new"));
 }

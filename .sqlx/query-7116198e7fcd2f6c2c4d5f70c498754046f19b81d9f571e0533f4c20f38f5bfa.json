@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE installed_modules SET state = 'installed', installed_at = now() WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7116198e7fcd2f6c2c4d5f70c498754046f19b81d9f571e0533f4c20f38f5bfa"
+}

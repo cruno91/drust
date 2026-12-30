@@ -5,7 +5,7 @@ use drust_core::{ContentSubscriber, FieldType};
 use drust_layout::BlockType;
 use drust_system::{JobHandler, ScheduledTask, StatusCheck};
 
-use crate::{AdminLink, Route, SiteDefinition};
+use crate::{AdminLink, Migration, Route, SiteDefinition, Update, UpdateFn};
 
 /// A feature of the site. Everything it adds is optional.
 pub trait Module: Send + Sync {
@@ -57,5 +57,23 @@ pub trait Module: Send + Sync {
     /// subscriber is tried again on its own when it fails.
     fn content_subscribers(&self) -> Vec<Arc<dyn ContentSubscriber>> {
         vec![]
+    }
+
+    /// SQL for the module's own tables, which start with its ID. `drust
+    /// upgrade` runs each file once, in ID order.
+    fn schema(&self) -> Vec<Migration> {
+        vec![]
+    }
+
+    /// Rust code that `drust upgrade` runs once on sites that already have
+    /// the module, after its SQL.
+    fn updates(&self) -> Vec<Update> {
+        vec![]
+    }
+
+    /// Code that runs once, when a site first has the module, after its SQL.
+    /// Its updates are then recorded as done, since they were for older sites.
+    fn install(&self) -> Option<Arc<dyn UpdateFn>> {
+        None
     }
 }

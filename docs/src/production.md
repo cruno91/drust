@@ -27,7 +27,7 @@ site run --rm drust setup admin     # asks for a password
 
 > **Never commit `deploy/.env`.** It holds your database password and `SECRET_KEY`.
 
-For the few seconds migrations take on start, Caddy answers 502. This stops by itself. (The
+For the few seconds the upgrade takes on start, Caddy answers 502. This stops by itself. (The
 program has no health check, because the image has no shell.)
 
 ## Settings that matter in production

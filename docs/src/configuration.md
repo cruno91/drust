@@ -15,6 +15,8 @@ A setting that is set to an empty value counts as not set.
 | `SECRET_KEY` | 32 random bytes in base64 (make one with `openssl rand -base64 32`). It encrypts secrets the site has to read again: authenticator app codes, SSO client secrets and webhook signing secrets. Without it, two-factor login, single sign-on and webhooks stay off, and the status page warns. **Never change or lose it**, and keep it with your backups. |
 | `BEHIND_PROXY` | Set it only when *every* request comes through a reverse proxy that sets `X-Forwarded-For` (Caddy does). It makes login limits count the visitor's address instead of the proxy's. If the program can also be reached directly, don't set it, because anyone could then fake their address. |
 | `INSECURE_COOKIES` | Lets you log in over plain HTTP. For development only: never set it in production. |
+| `AUTO_UPGRADE` | `off` makes the server refuse to start while the database needs an upgrade, instead of upgrading it. For setups that run `drust upgrade` as a step of their own, such as several servers. See [Upgrading](backups.md#upgrading). |
+| `CONFIG_DIR` | The folder of exported setup files that `drust upgrade` imports. `--config` overrides it. |
 | `SSR_URL` | Address of the page renderer for server-side rendering, such as `http://127.0.0.1:13714`. |
 
 ## Email

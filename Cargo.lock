@@ -968,6 +968,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "drust-upgrade"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "drust-cache",
+ "drust-core",
+ "drust-db",
+ "drust-extend",
+ "drust-system",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "drust-views"
 version = "0.1.0"
 dependencies = [
@@ -1005,6 +1024,7 @@ dependencies = [
  "drust-media",
  "drust-system",
  "drust-transfer",
+ "drust-upgrade",
  "drust-views",
  "drust-webhooks",
  "image",

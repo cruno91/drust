@@ -9,10 +9,12 @@ use std::{
 
 use anyhow::{Context, bail};
 use drust_auth::User;
+use drust_extend::UpdateError;
 use drust_layout::Layout;
 use drust_mail::Mailer;
 use drust_media::MediaLibrary;
 use drust_transfer::{Snapshot, read_folder, write_folder};
+use drust_upgrade::{ConfigCheck, ConfigStage, Options, Upgrade};
 use drust_views::Views;
 use drust_web::{App, Assets, Renderer, setup};
 use object_store::{
@@ -26,7 +28,7 @@ use tracing_subscriber::{EnvFilter, Layer, layer::SubscriberExt, util::Subscribe
 async fn main() -> anyhow::Result<()> {
     dotenvy::dotenv().ok();
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
-    // The log layer is installed before the database is connected; entries wait
+    // The log layer is installed before the database is ready; entries wait
     // in its queue until the writer starts.
     let (log_layer, log_writer) = drust_system::log_layer();
     tracing_subscriber::registry()
@@ -34,32 +36,215 @@ async fn main() -> anyhow::Result<()> {
         .with(log_layer.with_filter(tracing_subscriber::filter::LevelFilter::INFO))
         .init();
 
+    let args: Vec<_> = env::args().skip(1).collect();
+    let command = Command::parse(&args.iter().map(String::as_str).collect::<Vec<_>>())?;
     let url = setting("DATABASE_URL").context("DATABASE_URL is not set")?;
     let db = drust_db::connect(&url).await?;
 
+    // The upgrade comes first, so that the log has its table when it starts.
+    let prepared = prepare(&db, &command).await;
     let (stop, stopped) = tokio::sync::watch::channel(false);
     let log = tokio::spawn(log_writer.run(db.clone(), stopped));
-    let result = run(&db).await;
+    let result = match prepared {
+        Ok(()) => run(&db, command).await,
+        Err(error) => Err(error),
+    };
     // Whatever happened, write what is still waiting in the log.
     stop.send_replace(true);
     drop(log.await);
     result
 }
 
-async fn run(db: &sqlx::PgPool) -> anyhow::Result<()> {
-    let args: Vec<_> = env::args().skip(1).collect();
-    match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        [] => serve(db.clone()).await,
-        ["setup", name] => {
+const USAGE: &str = "usage: drust [setup NAME | upgrade [--dry-run] [--config FOLDER] [--forget MODULE]... \
+    | updates | cache-clear | reset-two-factor NAME | export FOLDER | import FOLDER [--dry-run | --yes]]";
+
+enum Command {
+    Serve,
+    Setup(String),
+    Upgrade(UpgradeArgs),
+    Updates,
+    CacheClear,
+    ResetTwoFactor(String),
+    Export(PathBuf),
+    Import(PathBuf, Mode),
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct UpgradeArgs {
+    dry_run: bool,
+    config: Option<PathBuf>,
+    forget: Vec<String>,
+}
+
+impl Command {
+    fn parse(args: &[&str]) -> anyhow::Result<Self> {
+        Ok(match args {
+            [] => Self::Serve,
+            ["setup", name] => Self::Setup((*name).to_owned()),
+            ["upgrade", rest @ ..] => Self::Upgrade(UpgradeArgs::parse(rest)?),
+            ["updates"] => Self::Updates,
+            ["cache-clear"] => Self::CacheClear,
+            ["reset-two-factor", name] => Self::ResetTwoFactor((*name).to_owned()),
+            ["export", folder] => Self::Export(folder.into()),
+            ["import", folder] => Self::Import(folder.into(), Mode::Ask),
+            ["import", folder, "--dry-run"] => Self::Import(folder.into(), Mode::DryRun),
+            ["import", folder, "--yes"] => Self::Import(folder.into(), Mode::Yes),
+            _ => bail!(USAGE),
+        })
+    }
+}
+
+impl UpgradeArgs {
+    fn parse(mut rest: &[&str]) -> anyhow::Result<Self> {
+        let mut args = Self::default();
+        loop {
+            rest = match rest {
+                [] => break,
+                ["--dry-run", more @ ..] => {
+                    args.dry_run = true;
+                    more
+                }
+                ["--config", folder, more @ ..] if args.config.is_none() => {
+                    args.config = Some(folder.into());
+                    more
+                }
+                ["--forget", module, more @ ..] => {
+                    args.forget.push((*module).to_owned());
+                    more
+                }
+                _ => bail!(USAGE),
+            };
+        }
+        if args.config.is_none() {
+            args.config = setting("CONFIG_DIR").map(PathBuf::from);
+        }
+        Ok(args)
+    }
+}
+
+/// The modules of this site, as the server has them.
+fn site_modules(
+    db: &sqlx::PgPool,
+    files: Arc<dyn ObjectStore>,
+) -> anyhow::Result<drust_extend::Modules> {
+    Ok(drust_web::modules_with(db, files, added_modules())?)
+}
+
+fn upgrade_of(db: &sqlx::PgPool, files: Arc<dyn ObjectStore>) -> anyhow::Result<Upgrade> {
+    Ok(Upgrade::new(
+        db.clone(),
+        site_modules(db, files)?,
+        env!("CARGO_PKG_VERSION"),
+    ))
+}
+
+/// Brings the database up to date, or refuses to go on while it is not.
+async fn prepare(db: &sqlx::PgPool, command: &Command) -> anyhow::Result<()> {
+    // Commands that only read the plan, or that do the upgrade, need no files.
+    let memory = || -> Arc<dyn ObjectStore> { Arc::new(InMemory::new()) };
+    match command {
+        Command::Upgrade(args) => upgrade(db, args).await,
+        Command::Updates => {
+            print!("{}", upgrade_of(db, memory())?.plan(&[]).await?);
+            Ok(())
+        }
+        // A new site starts with setup, so it always upgrades.
+        Command::Setup(_) => upgrade_on_start(db).await,
+        Command::Serve if setting("AUTO_UPGRADE").is_none_or(|value| value != "off") => {
+            upgrade_on_start(db).await
+        }
+        _ => {
+            let plan = upgrade_of(db, memory())?.plan(&[]).await?;
+            if !plan.problems.is_empty() || !plan.is_empty() {
+                bail!(
+                    "the database is not up to date with this program, so run drust upgrade first:\n{plan}"
+                );
+            }
+            Ok(())
+        }
+    }
+}
+
+/// What `serve` and `setup` do first: everything but the setup import.
+async fn upgrade_on_start(db: &sqlx::PgPool) -> anyhow::Result<()> {
+    let report = upgrade_of(db, file_storage()?)?
+        .run(Options::default())
+        .await?;
+    for step in &report.steps {
+        tracing::info!("upgrade: {} ({} ms)", step.step, step.millis);
+    }
+    Ok(())
+}
+
+async fn upgrade(db: &sqlx::PgPool, args: &UpgradeArgs) -> anyhow::Result<()> {
+    let upgrade = upgrade_of(db, file_storage()?)?;
+    let plan = upgrade.plan(&args.forget).await?;
+    print!("{plan}");
+    if !plan.problems.is_empty() {
+        bail!("nothing was upgraded");
+    }
+    let config = match &args.config {
+        Some(folder) => Some(SetupFiles::read(db, folder)?),
+        None => None,
+    };
+    if args.dry_run {
+        if let Some(config) = &config {
+            if plan.changes_schema() {
+                println!(
+                    "The setup will be compared with the files after the database is updated."
+                );
+            } else {
+                print_config(&config.compare().await?);
+            }
+        }
+        return Ok(());
+    }
+    let report = upgrade
+        .run(Options {
+            config: config.as_ref().map(|config| config as &dyn ConfigStage),
+            forget: args.forget.clone(),
+            always_clear_caches: true,
+        })
+        .await?;
+    if let Some(check) = &report.config {
+        print_config(check);
+    }
+    for step in &report.steps {
+        println!("Done: {} ({} ms)", step.step, step.millis);
+    }
+    println!("Upgraded.");
+    Ok(())
+}
+
+fn print_config(check: &ConfigCheck) {
+    if check.changes {
+        print!("{}", check.summary);
+    } else {
+        println!("The setup is already the same as the files.");
+    }
+}
+
+async fn run(db: &sqlx::PgPool, command: Command) -> anyhow::Result<()> {
+    match command {
+        Command::Serve => serve(db.clone()).await,
+        // Done by `prepare`.
+        Command::Upgrade(_) | Command::Updates => Ok(()),
+        Command::Setup(name) => {
             eprintln!("Password for {name}:");
             let mut password = String::new();
             stdin().read_line(&mut password)?;
-            setup(db, name, password.trim_end_matches(['\r', '\n'])).await?;
+            setup(db, &name, password.trim_end_matches(['\r', '\n'])).await?;
             eprintln!("Created {name}.");
             Ok(())
         }
-        ["reset-two-factor", name] => {
-            let id = User::find_id(db, name)
+        Command::CacheClear => {
+            drust_cache::invalidate_all(&mut *db.acquire().await?).await?;
+            tracing::info!(target: "audit", user = "command line", "every cache emptied");
+            eprintln!("Every cache was emptied.");
+            Ok(())
+        }
+        Command::ResetTwoFactor(name) => {
+            let id = User::find_id(db, &name)
                 .await?
                 .context("no one has this name")?;
             User::remove_two_factor(db, id).await?;
@@ -67,15 +252,8 @@ async fn run(db: &sqlx::PgPool) -> anyhow::Result<()> {
             eprintln!("Two-factor login was removed for {name}.");
             Ok(())
         }
-        ["export", folder] => export(db, Path::new(folder)).await,
-        ["import", folder] => import(db, Path::new(folder), Mode::Ask).await,
-        ["import", folder, "--dry-run"] => import(db, Path::new(folder), Mode::DryRun).await,
-        ["import", folder, "--yes"] => import(db, Path::new(folder), Mode::Yes).await,
-        _ => {
-            bail!(
-                "usage: drust [setup NAME | reset-two-factor NAME | export FOLDER | import FOLDER [--dry-run | --yes]]"
-            )
-        }
+        Command::Export(folder) => export(db, &folder).await,
+        Command::Import(folder, mode) => import(db, &folder, mode).await,
     }
 }
 
@@ -107,32 +285,98 @@ enum Mode {
     Yes,
 }
 
-async fn import(db: &sqlx::PgPool, folder: &Path, mode: Mode) -> anyhow::Result<()> {
-    let items = read_folder(folder)?;
-    // Two-factor login cannot be turned on for roles on a site without it.
-    let key_set = drust_core::SecretKey::from_env()?.is_some();
-    // Importing does not touch uploads.
-    let files = Arc::new(InMemory::new());
-    let modules = drust_web::modules_with(db, files.clone(), added_modules())?;
-    // Without the built frontend, any theme is accepted.
-    let dist = PathBuf::from(env::var("FRONTEND_DIST").unwrap_or("frontend/dist".into()));
-    let themes = Assets::load(&dist)
-        .map(|assets| assets.theme_ids())
-        .unwrap_or_default();
-    let content = Arc::new(modules.content(db.clone())?);
-    let views = Views::new(db.clone(), content.clone());
-    let media = MediaLibrary::new(db.clone(), files);
-    let layout = Layout::with_block_types(
-        db.clone(),
-        content.clone(),
-        views,
-        media,
-        modules.block_types()?,
-    )
-    .with_themes(themes);
+/// Setup files, and everything importing them needs.
+struct SetupFiles {
+    db: sqlx::PgPool,
+    items: drust_transfer::Items,
+    content: Arc<drust_entity::Content>,
+    layout: Layout,
+    modules: drust_extend::Modules,
+    key_set: bool,
+}
 
-    let (report, _) =
-        drust_transfer::import(db, &content, &layout, &modules, &items, None, key_set).await?;
+impl SetupFiles {
+    fn read(db: &sqlx::PgPool, folder: &Path) -> anyhow::Result<Self> {
+        let items = read_folder(folder)?;
+        // Two-factor login cannot be turned on for roles on a site without it.
+        let key_set = drust_core::SecretKey::from_env()?.is_some();
+        // Importing does not touch uploads.
+        let files = Arc::new(InMemory::new());
+        let modules = site_modules(db, files.clone())?;
+        // Without the built frontend, any theme is accepted.
+        let dist = PathBuf::from(env::var("FRONTEND_DIST").unwrap_or("frontend/dist".into()));
+        let themes = Assets::load(&dist)
+            .map(|assets| assets.theme_ids())
+            .unwrap_or_default();
+        let content = Arc::new(modules.content(db.clone())?);
+        let views = Views::new(db.clone(), content.clone());
+        let media = MediaLibrary::new(db.clone(), files);
+        let layout = Layout::with_block_types(
+            db.clone(),
+            content.clone(),
+            views,
+            media,
+            modules.block_types()?,
+        )
+        .with_themes(themes);
+        Ok(Self {
+            db: db.clone(),
+            items,
+            content,
+            layout,
+            modules,
+            key_set,
+        })
+    }
+
+    async fn import(
+        &self,
+        confirmed: Option<&drust_transfer::Report>,
+    ) -> drust_transfer::Result<(drust_transfer::Report, bool)> {
+        drust_transfer::import(
+            &self.db,
+            &self.content,
+            &self.layout,
+            &self.modules,
+            &self.items,
+            confirmed,
+            self.key_set,
+        )
+        .await
+    }
+}
+
+#[async_trait::async_trait]
+impl ConfigStage for SetupFiles {
+    async fn compare(&self) -> Result<ConfigCheck, UpdateError> {
+        let (report, _) = self.import(None).await.map_err(import_failed)?;
+        Ok(ConfigCheck {
+            summary: report.to_string(),
+            problems: report.problems.clone(),
+            changes: report.has_changes(),
+        })
+    }
+
+    async fn apply(&self) -> Result<(), UpdateError> {
+        let (report, _) = self.import(None).await.map_err(import_failed)?;
+        let (_, saved) = self.import(Some(&report)).await.map_err(import_failed)?;
+        if !saved {
+            return Err(UpdateError::Failed(
+                "the site changed while the setup was imported".into(),
+            ));
+        }
+        tracing::info!(target: "audit", user = "command line", "configuration imported");
+        Ok(())
+    }
+}
+
+fn import_failed(error: drust_transfer::Error) -> UpdateError {
+    UpdateError::Failed(drust_system::describe(&error))
+}
+
+async fn import(db: &sqlx::PgPool, folder: &Path, mode: Mode) -> anyhow::Result<()> {
+    let files = SetupFiles::read(db, folder)?;
+    let (report, _) = files.import(None).await?;
     print!("{report}");
     if !report.problems.is_empty() {
         bail!("nothing was imported");
@@ -152,9 +396,7 @@ async fn import(db: &sqlx::PgPool, folder: &Path, mode: Mode) -> anyhow::Result<
             bail!("nothing was imported");
         }
     }
-    let confirmed = Some(&report);
-    let (_, saved) =
-        drust_transfer::import(db, &content, &layout, &modules, &items, confirmed, key_set).await?;
+    let (_, saved) = files.import(Some(&report)).await?;
     if !saved {
         bail!("the site changed in the meantime, so nothing was imported; try again");
     }
@@ -315,6 +557,37 @@ mod tests {
         assert!(storage_with("https://example.com/x", builder()).is_err());
         assert!(storage_with("s3:///folder", builder()).is_err());
         assert!(storage_with("s3://bucket", builder().with_region("eu-west-1")).is_ok());
+    }
+
+    #[test]
+    fn upgrade_options_can_come_in_any_order() {
+        let args = UpgradeArgs::parse(&[
+            "--forget",
+            "a",
+            "--config",
+            "cfg",
+            "--dry-run",
+            "--forget",
+            "b",
+        ])
+        .unwrap();
+        assert_eq!(
+            args,
+            UpgradeArgs {
+                dry_run: true,
+                config: Some("cfg".into()),
+                forget: vec!["a".into(), "b".into()],
+            }
+        );
+        assert!(UpgradeArgs::parse(&["--config", "a", "--config", "b"]).is_err());
+        assert!(UpgradeArgs::parse(&["--config"]).is_err());
+        assert!(UpgradeArgs::parse(&["--yes"]).is_err());
+        assert!(Command::parse(&["upgrades"]).is_err());
+        assert!(matches!(Command::parse(&[]), Ok(Command::Serve)));
+        assert!(matches!(
+            Command::parse(&["cache-clear"]),
+            Ok(Command::CacheClear)
+        ));
     }
 
     #[test]

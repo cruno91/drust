@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE upgrades SET finished_at = now(), outcome = $2, steps = $3 WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6a50c62dbfd282965f9034b8bb50c27a4080efa89f9cc5a55f3c0d4085406dc0"
+}

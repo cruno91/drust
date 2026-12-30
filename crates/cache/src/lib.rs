@@ -65,7 +65,12 @@ impl<V: Clone + Send + Sync + 'static> Cache<V> {
         }
         let entry = Entry {
             value,
-            tags: metadata.tags.iter().cloned().collect(),
+            tags: metadata
+                .tags
+                .iter()
+                .cloned()
+                .chain([EVERYTHING.to_owned()])
+                .collect(),
             expires: metadata.max_age.map(|age| Instant::now() + age),
             snapshot,
         };
@@ -85,6 +90,15 @@ impl<V: Clone + Send + Sync + 'static> Cache<V> {
         .fetch_one(&self.db)
         .await
     }
+}
+
+/// The tag that every entry has, so that [`invalidate_all`] reaches them all.
+pub const EVERYTHING: &str = "*";
+
+/// Invalidates every cached value, on every server. For upgrades and
+/// `drust cache-clear`, when code that built the values has changed.
+pub async fn invalidate_all(db: &mut PgConnection) -> sqlx::Result<()> {
+    invalidate(db, &[EVERYTHING.to_owned()]).await
 }
 
 /// Invalidates everything cached with any of these tags. Call it in the
