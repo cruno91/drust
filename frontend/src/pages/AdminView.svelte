@@ -565,6 +565,8 @@
           headings={preview.headings}
           rows={preview.rows}
           grouped={!!result.group_by}
+          caption="Preview of the results"
+          level={3}
         />
       {/if}
     </Card.Content>

@@ -46,7 +46,7 @@
 
 <PageHeader
   title={original.label}
-  description="Links in the order they appear. A link can have links below it, which open from it."
+  description="Links in the order they appear. A link can have links below it."
   breadcrumbs={[{ label: 'Menus', href: '/admin/menus' }]}
   {actions}
 />

@@ -595,6 +595,13 @@ for (const theme of themes) {
     await change(admin, '/admin/taxonomy', { id: tag, label: 'Spare' });
     await change(admin, `/admin/taxonomy/${tag}`, { name: 'One' });
 
+    // Dialogs fade in and out; axe measures contrast only once they are still.
+    const settled = (role: 'dialog' | 'alertdialog') =>
+      admin.getByRole(role).evaluate((element) =>
+        Promise.all(element.getAnimations({ subtree: true }).map((animation) => animation.finished)),
+      );
+    const closed = () => expect(admin.locator('[role=dialog], [role=alertdialog]')).toHaveCount(0);
+
     // Deleting asks first, in a dialog.
     const confirmDelete = async (trigger: string) => {
       await admin.getByRole('button', { name: trigger }).click();
@@ -606,22 +613,30 @@ for (const theme of themes) {
     await admin.goto('/admin/types/article');
     await admin.getByRole('button', { name: 'Delete content type' }).scrollIntoViewIfNeeded();
     await admin.getByRole('button', { name: 'Delete content type' }).click();
+    await settled('alertdialog');
     await admin.screenshot({ path: `${dir}/type-delete-dialog.png` });
     await checkAccessibility(admin, `${theme} /admin/types/article (delete dialog)`, test.info());
     await admin.getByRole('alertdialog').getByRole('button', { name: 'Delete', exact: true }).click();
     await expect(admin.getByRole('alert').filter({ hasText: 'in use' }).first()).toBeVisible();
+    await closed();
     await admin.screenshot({ path: `${dir}/type-delete-refused.png`, fullPage: true });
     await checkAccessibility(admin, `${theme} /admin/types/article (delete refused)`, test.info());
+    // The refusal is a 422, which the browser logs; it is expected here.
+    problems.length = 0;
 
     await visit(admin, problems, `/admin/taxonomy/${tag}`, theme, `${dir}/terms.png`);
     await admin.getByRole('button', { name: 'Rename One' }).click();
     await expect(admin.getByLabel('New name')).toBeFocused();
+    await settled('dialog');
     await checkAccessibility(admin, `${theme} /admin/taxonomy/${tag} (rename dialog)`, test.info());
     await admin.keyboard.press('Escape');
+    await closed();
     await confirmDelete('Delete vocabulary');
     await expect(admin.getByRole('alert').filter({ hasText: '1 term' }).first()).toBeVisible();
+    await closed();
     await admin.screenshot({ path: `${dir}/vocabulary-delete-refused.png`, fullPage: true });
     await checkAccessibility(admin, `${theme} /admin/taxonomy/${tag} (delete refused)`, test.info());
+    problems.length = 0;
 
     await visit(admin, problems, `/admin/types/${tag}`, theme, `${dir}/type-delete-button.png`);
     await confirmDelete('Delete content type');
