@@ -1,6 +1,4 @@
 [
-  "Account",
-  "AccountTwoFactor",
   "AdminAccountSettings",
   "AdminBlocks",
   "AdminImageStyles",
@@ -26,11 +24,5 @@
   "AdminWebhookSecret",
   "AdminWebhooks",
   "AdminWorkflow",
-  "AdminWorkflows",
-  "ConfirmLink",
-  "Login",
-  "LoginCode",
-  "Register",
-  "ResetPassword",
-  "ResetRequest"
+  "AdminWorkflows"
 ]
