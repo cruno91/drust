@@ -4,6 +4,7 @@
   import Moment from './Moment.svelte';
   import type { FieldValue } from './types';
 
+  /** The values of one field, the way its formatter shows them. */
   let {
     formatter,
     values,
@@ -16,32 +17,35 @@
 </script>
 
 {#if formatter === 'ContentLinks'}
-  <ul class="plain">
+  <ul class="m-0 grid list-none gap-1.5 p-0">
     {#each nodes as node (node.url)}
       <li><Link href={node.url}>{node.title}</Link></li>
     {/each}
   </ul>
 {:else}
-  {#each values as item}
+  {#each values as item, index (index)}
     {#if item.type === 'link'}
-      <p><a href={item.value.url}>{item.value.title || item.value.url}</a></p>
+      <p class="m-0"><a href={item.value.url}>{item.value.title || item.value.url}</a></p>
     {:else if formatter === 'Paragraphs'}
-      {#each String(item.value).split(/\n\s*\n/) as paragraph}
-        <p class="paragraph">{paragraph}</p>
-      {/each}
+      <div class="prose">
+        {#each String(item.value).split(/\n\s*\n/) as paragraph, number (number)}
+          <p class="whitespace-pre-line">{paragraph}</p>
+        {/each}
+      </div>
     {:else if formatter === 'Html'}
       <!-- The server only sends HTML that it has cleaned. -->
+      <!-- eslint-disable-next-line svelte/no-at-html-tags -->
       <div class="prose">{@html item.value}</div>
     {:else if formatter === 'YesNo'}
-      <p>{item.value ? 'Yes' : 'No'}</p>
+      <p class="m-0">{item.value ? 'Yes' : 'No'}</p>
     {:else if formatter === 'Date' && item.type === 'date'}
-      <p><time datetime={item.value}>{formatDay(item.value)}</time></p>
+      <p class="m-0"><time datetime={item.value}>{formatDay(item.value)}</time></p>
     {:else if formatter === 'DateTime' && item.type === 'date_time'}
-      <p><Moment value={item.value} /></p>
+      <p class="m-0"><Moment value={item.value} /></p>
     {:else if formatter === 'Email'}
-      <p><a href={`mailto:${item.value}`}>{item.value}</a></p>
+      <p class="m-0"><a href={`mailto:${item.value}`}>{item.value}</a></p>
     {:else}
-      <p>{item.value}</p>
+      <p class="m-0">{item.value}</p>
     {/if}
   {/each}
 {/if}

@@ -1,10 +1,11 @@
 <script lang="ts">
-  import Title from '../lib/Title.svelte';
   import { Link } from '@inertiajs/svelte';
-  import Teasers from '../lib/Teasers.svelte';
-  import Rows from '../lib/Rows.svelte';
-  import type { NodeSummary } from '../lib/types';
+  import { buttonVariants } from '$lib/components/ui/button';
+  import { PageHeader, Pager } from '$lib/ui';
   import ExposedForm from '../lib/ExposedForm.svelte';
+  import Rows from '../lib/Rows.svelte';
+  import Teasers from '../lib/Teasers.svelte';
+  import type { NodeSummary } from '../lib/types';
   import type { Control, Display, Row } from '../lib/views';
 
   interface Props {
@@ -20,6 +21,12 @@
     controls: Control[];
   }
   let { label, nodes, page, pages, path, display, headings, rows, grouped, controls }: Props = $props();
+
+  const filtered = $derived(controls.some(({ value, value_to }) => value !== '' || value_to !== ''));
+  const emptyTitle = $derived(filtered ? 'Nothing matches these filters.' : 'Nothing has been published yet.');
+  const emptyDescription = $derived(
+    filtered ? 'Try other words or fewer filters, or reset them to see everything.' : undefined,
+  );
 
   /** The address of another page, keeping what visitors chose. */
   function pageUrl(number: number) {
@@ -37,19 +44,25 @@
   }
 </script>
 
-<Title text={`${label}`} />
+<PageHeader title={label} />
 
-<h1>{label}</h1>
 {#if controls.length}<ExposedForm {controls} {path} />{/if}
+
+{#snippet reset()}
+  <Link href={path} data-slot="button" class={buttonVariants({ variant: 'outline' })}>Reset the filters</Link>
+{/snippet}
+
 {#if display.type === 'teasers'}
-  <Teasers {nodes} />
+  <Teasers {nodes} {emptyTitle} {emptyDescription} emptyActions={filtered ? reset : undefined} />
 {:else}
-  <Rows display={display.type} {headings} {rows} {grouped} />
+  <Rows
+    display={display.type}
+    {headings}
+    {rows}
+    {grouped}
+    caption={label}
+    {emptyTitle}
+    {emptyDescription}
+  />
 {/if}
-{#if pages > 1}
-  <nav class="pager" aria-label="Pages">
-    {#if page > 1}<Link href={pageUrl(page - 1)}>Previous</Link>{/if}
-    <span>Page {page} of {pages}</span>
-    {#if page < pages}<Link href={pageUrl(page + 1)}>Next</Link>{/if}
-  </nav>
-{/if}
+<Pager {page} {pages} href={pageUrl} />
