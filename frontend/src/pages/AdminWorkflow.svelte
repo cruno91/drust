@@ -1,7 +1,7 @@
 <script lang="ts">
-  import Title from '../lib/Title.svelte';
-  import { Link, router } from '@inertiajs/svelte';
+  import { router } from '@inertiajs/svelte';
   import { untrack } from 'svelte';
+  import { PageHeader } from '$lib/ui';
   import WorkflowForm from '../lib/WorkflowForm.svelte';
   import type { Errors, Workflow } from '../lib/types';
 
@@ -16,8 +16,9 @@
   }
 </script>
 
-<Title text={`Edit ${workflow.label}`} />
-
-<p><Link href="/admin/workflows">Workflows</Link></p>
-<h1>Edit {workflow.label.toLowerCase()}</h1>
+<PageHeader
+  title={`Edit ${workflow.label.toLowerCase()}`}
+  documentTitle={`Edit ${workflow.label}`}
+  breadcrumbs={[{ label: 'Workflows', href: '/admin/workflows' }]}
+/>
 <WorkflowForm workflow={original} {errors} onsave={save} />
