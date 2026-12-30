@@ -234,6 +234,27 @@ async fn admin_links_are_in_order_and_only_for_those_who_may_use_them(db: PgPool
         let links = modules.admin_links(&roles.permissions_for(&account));
         links.into_iter().map(|link| link.label).collect()
     };
+    // The links come in groups, in a fixed order, and a link that names no
+    // group is under "Other", last.
+    let administrator = Account::user(UserId(1), [admin.clone()]);
+    let groups: Vec<String> = modules
+        .admin_links(&roles.permissions_for(&administrator))
+        .into_iter()
+        .map(|link| link.group)
+        .collect();
+    let mut seen: Vec<&str> = groups.iter().map(String::as_str).collect();
+    seen.dedup();
+    assert_eq!(
+        seen,
+        [
+            "Content",
+            "Structure",
+            "People",
+            "Configuration",
+            "Reports",
+            "Other"
+        ]
+    );
     // Links without a weight come after those of the built-in modules.
     let all = labels(admin);
     assert_eq!(all[..2], ["Content", "Media"]);

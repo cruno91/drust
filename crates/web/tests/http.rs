@@ -2824,32 +2824,43 @@ async fn administration_links_come_from_the_modules_and_respect_permissions(db: 
     let admin = visitor.log_in("admin").await;
     assert_eq!(visitor.get("/").await.props()["user"], Value::Null);
 
-    let all = link_labels(&admin.get("/").await.props());
+    let props = admin.get("/").await.props();
+    let all = link_labels(&props);
+    // In groups, in the sidebar's order, and by weight within a group.
     assert_eq!(
         all,
         [
             "Content",
             "Media",
-            "Image styles",
             "Content types",
             "Workflows",
-            "Redirects",
             "Taxonomy",
             "Views",
             "Menus",
             "Blocks",
-            "Settings",
             "People",
             "Permissions",
+            "Image styles",
+            "Redirects",
+            "Settings",
+            "Webhooks",
             "Status",
             "Log",
-            "Webhooks"
         ]
     );
-    let props = admin.get("/").await.props();
+    let groups: Vec<&str> = props["user"]["adminLinks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|link| link["group"].as_str().unwrap())
+        .collect();
+    assert_eq!(groups[..2], ["Content", "Content"]);
+    assert_eq!(groups[8], "People");
+    assert_eq!(groups[13], "Configuration");
+    assert_eq!(groups[15], "Reports");
     assert_eq!(
-        props["user"]["adminLinks"][6],
-        json!({ "label": "Taxonomy", "url": "/admin/taxonomy" })
+        props["user"]["adminLinks"][4],
+        json!({ "label": "Taxonomy", "url": "/admin/taxonomy", "group": "Structure" })
     );
 
     admin
@@ -3750,6 +3761,62 @@ async fn restoring_explains_when_the_workflow_has_no_way_back(db: PgPool) {
         reply.body
     );
     assert!(reply.body.contains("cannot be restored"), "{}", reply.body);
+}
+
+/// The page as someone with this `Cookie` header gets it.
+async fn html_with_cookie(client: &Client, url: &str, cookie: &str) -> Reply {
+    // A logged-in client sends its session too.
+    let cookie = match &client.cookie {
+        Some(session) => format!("{session}; {cookie}"),
+        None => cookie.to_owned(),
+    };
+    let client = Client {
+        router: client.router.clone(),
+        cookie: Some(cookie),
+    };
+    client
+        .send(Request::get(url).body(Body::empty()).unwrap())
+        .await
+}
+
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
+async fn the_chosen_mode_is_on_the_html_and_never_shared_through_the_cache(db: PgPool) {
+    let visitor = Client::site(&db).await;
+    let dark = html_with_cookie(&visitor, "/", "mode=dark").await;
+    assert!(
+        dark.body
+            .contains(r#"<html data-mode="dark" lang="en" data-theme="default">"#),
+        "{}",
+        dark.body
+    );
+    // The same page again, which the cache now holds, for people who chose
+    // otherwise or not at all.
+    let light = html_with_cookie(&visitor, "/", "other=1; mode=light").await;
+    assert!(light.body.contains(r#"<html data-mode="light" lang="en""#));
+    for plain in [
+        html(&visitor, "/").await,
+        html_with_cookie(&visitor, "/", "mode=purple").await,
+    ] {
+        assert_eq!(plain.status, StatusCode::OK);
+        assert!(!plain.body.contains("data-mode"), "{}", plain.body);
+    }
+    // Page data for the browser has no HTML to change.
+    let request = Request::get("/")
+        .header("cookie", "mode=dark")
+        .header("x-inertia", "true")
+        .header(
+            "x-inertia-version",
+            visitor.get("/").await.props()["version"]
+                .as_str()
+                .unwrap_or(""),
+        );
+    let data = visitor.send(request.body(Body::empty()).unwrap()).await;
+    assert!(!data.body.contains("data-mode"));
+
+    // Administration pages too.
+    let admin = visitor.log_in("admin").await;
+    let page = html_with_cookie(&admin, "/admin/site", "mode=dark").await;
+    assert!(page.body.contains(r#"data-mode="dark""#));
 }
 
 #[sqlx::test(migrator = "drust_db::MIGRATOR")]
