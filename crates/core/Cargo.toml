@@ -1,5 +1,5 @@
 [package]
-name = "rustpal-core"
+name = "drust-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

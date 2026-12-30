@@ -3,16 +3,16 @@
 
 use std::sync::Arc;
 
-use rustpal_auth::{ADMINISTER_PERMISSIONS, ADMINISTER_USERS, Permission};
-use rustpal_core::FieldType;
-use rustpal_entity::{
+use drust_auth::{ADMINISTER_PERMISSIONS, ADMINISTER_USERS, Permission};
+use drust_core::FieldType;
+use drust_entity::{
     ADMINISTER_CONTENT_TYPES, ADMINISTER_REDIRECTS, ADMINISTER_WORKFLOWS, can_manage_terms,
     workflow_permissions,
 };
-use rustpal_layout::{ADMINISTER_BLOCKS, ADMINISTER_MENUS, ADMINISTER_SITE, BlockType};
-use rustpal_media::{ADMINISTER_IMAGE_STYLES, can_browse};
-use rustpal_system::{LogFilter, ScheduledTask, StatusCheck, VIEW_SITE_REPORTS};
-use rustpal_views::ADMINISTER_VIEWS;
+use drust_layout::{ADMINISTER_BLOCKS, ADMINISTER_MENUS, ADMINISTER_SITE, BlockType};
+use drust_media::{ADMINISTER_IMAGE_STYLES, can_browse};
+use drust_system::{LogFilter, ScheduledTask, StatusCheck, VIEW_SITE_REPORTS};
+use drust_views::ADMINISTER_VIEWS;
 use sqlx::PgPool;
 
 use crate::{
@@ -76,7 +76,7 @@ impl Module for Auth {
         "People and permissions"
     }
     fn permissions(&self, _: &SiteDefinition) -> Vec<Permission> {
-        rustpal_auth::permissions()
+        drust_auth::permissions()
     }
     fn admin_links(&self) -> Vec<AdminLink> {
         vec![
@@ -98,7 +98,7 @@ impl Module for Auth {
 
 /// Whether the account can do anything with content besides reading what is
 /// published. For everyone else the list of content would be empty.
-fn works_with_content(permissions: &rustpal_auth::AccountPermissions) -> bool {
+fn works_with_content(permissions: &drust_auth::AccountPermissions) -> bool {
     permissions.has_any(|permission| {
         let id = permission.as_str();
         let of_a_type = ["create ", "edit ", "delete "]
@@ -124,12 +124,12 @@ impl Module for Entity {
         "Content"
     }
     fn permissions(&self, site: &SiteDefinition) -> Vec<Permission> {
-        let mut permissions = rustpal_entity::permissions(&site.types, &site.vocabularies);
+        let mut permissions = drust_entity::permissions(&site.types, &site.vocabularies);
         permissions.extend(workflow_permissions(&site.workflows));
         permissions
     }
     fn field_types(&self) -> Vec<Arc<dyn FieldType>> {
-        rustpal_entity::built_in_field_types()
+        drust_entity::built_in_field_types()
     }
     fn admin_links(&self) -> Vec<AdminLink> {
         vec![
@@ -177,7 +177,7 @@ impl Module for Views {
         "Views"
     }
     fn permissions(&self, _: &SiteDefinition) -> Vec<Permission> {
-        rustpal_views::permissions()
+        drust_views::permissions()
     }
     fn admin_links(&self) -> Vec<AdminLink> {
         vec![link(
@@ -199,7 +199,7 @@ impl Module for Media {
         "Media"
     }
     fn permissions(&self, _: &SiteDefinition) -> Vec<Permission> {
-        rustpal_media::permissions()
+        drust_media::permissions()
     }
     fn admin_links(&self) -> Vec<AdminLink> {
         vec![
@@ -224,10 +224,10 @@ impl Module for Layout {
         "Menus, blocks and settings"
     }
     fn permissions(&self, _: &SiteDefinition) -> Vec<Permission> {
-        rustpal_layout::permissions()
+        drust_layout::permissions()
     }
     fn block_types(&self) -> Vec<Arc<dyn BlockType>> {
-        rustpal_layout::built_in_block_types()
+        drust_layout::built_in_block_types()
     }
     fn admin_links(&self) -> Vec<AdminLink> {
         vec![
@@ -263,7 +263,7 @@ impl Module for System {
         "Reports and background work"
     }
     fn permissions(&self, _: &SiteDefinition) -> Vec<Permission> {
-        rustpal_system::permissions()
+        drust_system::permissions()
     }
     fn admin_links(&self) -> Vec<AdminLink> {
         vec![
@@ -289,10 +289,10 @@ impl Module for System {
         )]
     }
     fn status_checks(&self) -> Vec<Arc<dyn StatusCheck>> {
-        rustpal_system::built_in_checks(&self.0)
+        drust_system::built_in_checks(&self.0)
     }
     fn scheduled_tasks(&self) -> Vec<Arc<dyn ScheduledTask>> {
-        rustpal_system::built_in_tasks(&self.0)
+        drust_system::built_in_tasks(&self.0)
     }
 }
 
@@ -319,7 +319,7 @@ async fn logs(request: Request) -> Result<Reply, RouteError> {
         search: search.clone(),
         page,
     };
-    let (entries, more) = rustpal_system::log_entries(&request.db, &filter).await?;
+    let (entries, more) = drust_system::log_entries(&request.db, &filter).await?;
     Ok(Reply::page(
         "AdminLogs",
         serde_json::json!({

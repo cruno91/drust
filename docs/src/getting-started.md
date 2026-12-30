@@ -41,10 +41,10 @@ it up along with the database. To keep uploads in S3 instead, see [File storage]
 
 | Command | What it does |
 |---|---|
-| `rustpal` | Starts the site |
-| `rustpal setup NAME` | Creates an administrator account (asks for a password) |
-| `rustpal reset-two-factor NAME` | Removes someone's second login step so they can set it up again |
-| `rustpal export FOLDER` | Writes the site's setup to files (see [Moving a site's setup](config-export.md)) |
-| `rustpal import FOLDER [--dry-run \| --yes]` | Makes the site match the files |
+| `drust` | Starts the site |
+| `drust setup NAME` | Creates an administrator account (asks for a password) |
+| `drust reset-two-factor NAME` | Removes someone's second login step so they can set it up again |
+| `drust export FOLDER` | Writes the site's setup to files (see [Moving a site's setup](config-export.md)) |
+| `drust import FOLDER [--dry-run \| --yes]` | Makes the site match the files |
 
 While developing, run these through Cargo, for example `cargo run -- export config/`.

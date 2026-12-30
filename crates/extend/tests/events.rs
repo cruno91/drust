@@ -3,10 +3,10 @@
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use rustpal_core::{ContentEvent, ContentSubscriber, Plugin, SubscriberError};
-use rustpal_entity::{ContentType, Node, State};
-use rustpal_extend::{Module, Modules};
-use rustpal_system::System;
+use drust_core::{ContentEvent, ContentSubscriber, Plugin, SubscriberError};
+use drust_entity::{ContentType, Node, State};
+use drust_extend::{Module, Modules};
+use drust_system::System;
 use sqlx::PgPool;
 
 struct Recorder {
@@ -96,7 +96,7 @@ async fn publish(db: &PgPool, modules: &Modules, kind: &str) {
     content.save(node, None).await.unwrap();
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_module_receives_the_event_of_a_saved_page(db: PgPool) {
     let seen = Arc::default();
     let module = Listening(vec![recorder("all", None, false, &seen)]);
@@ -108,7 +108,7 @@ async fn a_module_receives_the_event_of_a_saved_page(db: PgPool) {
     assert_eq!(seen[0].content_type, "page");
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_subscriber_gets_only_the_events_it_wants(db: PgPool) {
     let seen = Arc::default();
     let module = Listening(vec![recorder("articles", Some("article"), false, &seen)]);
@@ -118,7 +118,7 @@ async fn a_subscriber_gets_only_the_events_it_wants(db: PgPool) {
     assert!(seen.lock().unwrap().is_empty());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn one_failing_subscriber_does_not_stop_another(db: PgPool) {
     let seen = Arc::default();
     let module = Listening(vec![
@@ -139,7 +139,7 @@ async fn one_failing_subscriber_does_not_stop_another(db: PgPool) {
     assert_eq!(waiting, Some(1));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn two_subscribers_with_the_same_id_are_refused(db: PgPool) {
     let seen = Arc::default();
     let module = Listening(vec![

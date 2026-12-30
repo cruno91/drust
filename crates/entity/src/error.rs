@@ -16,7 +16,7 @@ pub enum Error {
     #[error("Someone else has changed this content since you opened it.")]
     Conflict,
     #[error(transparent)]
-    Core(#[from] rustpal_core::Error),
+    Core(#[from] drust_core::Error),
     #[error("database query failed")]
     Database(#[from] sqlx::Error),
 }

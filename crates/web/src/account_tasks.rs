@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use async_trait::async_trait;
-use rustpal_system::{Result, ScheduledTask};
+use drust_system::{Result, ScheduledTask};
 use sqlx::PgPool;
 
 /// How long someone has to confirm their address before the account goes.

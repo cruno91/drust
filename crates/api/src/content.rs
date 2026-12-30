@@ -6,13 +6,13 @@ use axum::{
     http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
-use rustpal_core::{EntityId, FieldValue};
-use rustpal_entity::{
+use drust_core::{EntityId, FieldValue};
+use drust_entity::{
     ACCESS_CONTENT, ContentType, Head, LANGCODE, Node, Operation, State as ContentState, Workflow,
     image_of, referenced_ids,
 };
-use rustpal_media::Media;
-use rustpal_views::Selection;
+use drust_media::Media;
+use drust_views::Selection;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;

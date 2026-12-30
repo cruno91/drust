@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
-use rustpal_cache::invalidate;
-use rustpal_entity::{Error, Result, SearchLanguage, config, enqueue_reindex};
+use drust_cache::invalidate;
+use drust_entity::{Error, Result, SearchLanguage, config, enqueue_reindex};
 use serde::{Deserialize, Serialize};
 
 use crate::{Known, Layout, LinkTarget};

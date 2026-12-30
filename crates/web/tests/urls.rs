@@ -8,9 +8,9 @@ use axum::{
     extract::connect_info::MockConnectInfo,
     http::{Method, Request, StatusCode, header},
 };
+use drust_mail::Mailer;
+use drust_web::{App, Assets, setup};
 use object_store::memory::InMemory;
-use rustpal_mail::Mailer;
-use rustpal_web::{App, Assets, setup};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
@@ -168,7 +168,7 @@ async fn move_node(admin: &Client, from: &str, to: &str) {
     assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn an_old_path_sends_visitors_to_the_new_one_for_good(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -188,7 +188,7 @@ async fn an_old_path_sends_visitors_to_the_new_one_for_good(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn redirects_are_managed_by_people_with_the_permission(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -228,7 +228,7 @@ async fn redirects_are_managed_by_people_with_the_permission(db: PgPool) {
     assert_eq!(visitor.html("/old").await.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_redirect_cannot_take_the_path_of_a_page_of_the_site(db: PgPool) {
     let admin = Client::site(&db).await.log_in("admin").await;
     for source in [
@@ -245,7 +245,7 @@ async fn a_redirect_cannot_take_the_path_of_a_page_of_the_site(db: PgPool) {
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn redirects_to_other_sites_must_be_https_and_are_made_on_purpose(db: PgPool) {
     let admin = Client::site(&db).await.log_in("admin").await;
     for target in [
@@ -266,7 +266,7 @@ async fn redirects_to_other_sites_must_be_https_and_are_made_on_purpose(db: PgPo
     assert_eq!(reply.location.as_deref(), Some("https://example.com/a"));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_redirect_that_makes_a_loop_or_a_chain_is_refused(db: PgPool) {
     let admin = Client::site(&db).await.log_in("admin").await;
     let add = |source: &str, target: &str| {
@@ -297,7 +297,7 @@ fn urls(xml: &str) -> Vec<String> {
         .collect()
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_sitemap_lists_what_visitors_may_see_with_the_address_of_the_site(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -318,7 +318,7 @@ async fn the_sitemap_lists_what_visitors_may_see_with_the_address_of_the_site(db
     assert_eq!(admin.html("/sitemap.xml").await.body, reply.body);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_sitemap_changes_when_content_does(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -329,7 +329,7 @@ async fn the_sitemap_changes_when_content_does(db: PgPool) {
     assert_eq!(urls(&visitor.html("/sitemap.xml").await.body).len(), 1);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_large_sitemap_is_split_into_files(db: PgPool) {
     let visitor = Client::with(&db, app(&db).with_sitemap_size(2)).await;
     let admin = visitor.log_in("admin").await;
@@ -364,7 +364,7 @@ async fn a_large_sitemap_is_split_into_files(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn types_that_are_switched_off_are_not_in_the_sitemap(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -382,7 +382,7 @@ async fn types_that_are_switched_off_are_not_in_the_sitemap(db: PgPool) {
     assert!(urls(&visitor.html("/sitemap.xml").await.body).is_empty());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn robots_txt_names_the_sitemap_of_the_site(db: PgPool) {
     let visitor = Client::site(&db).await;
     let reply = visitor.html("/robots.txt").await;
@@ -396,7 +396,7 @@ async fn robots_txt_names_the_sitemap_of_the_site(db: PgPool) {
     assert!(reply.body.contains("Disallow: /admin/"));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn pages_have_their_tags_in_the_head_without_scripts(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -420,7 +420,7 @@ async fn pages_have_their_tags_in_the_head_without_scripts(db: PgPool) {
     assert!(!head.contains("<script>alert"), "{head}");
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn pages_of_a_type_use_the_description_and_overrides_of_the_editors(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -465,7 +465,7 @@ async fn pages_of_a_type_use_the_description_and_overrides_of_the_editors(db: Pg
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn paths_are_made_from_the_pattern_of_the_type_and_regenerated_on_request(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -543,10 +543,10 @@ async fn paths_are_made_from_the_pattern_of_the_type_and_regenerated_on_request(
     assert_eq!(queued, 1);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_job_gives_old_content_its_new_path_and_leaves_a_redirect(db: PgPool) {
     let app = app(&db);
-    let mut system = rustpal_system::System::new(db.clone());
+    let mut system = drust_system::System::new(db.clone());
     for handler in app.modules().job_handlers() {
         system.register_job(handler).unwrap();
     }
@@ -574,7 +574,7 @@ async fn the_job_gives_old_content_its_new_path_and_leaves_a_redirect(db: PgPool
     assert_eq!(reply.location.as_deref(), Some("/news/old-one"));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_rendered_page_has_one_title_and_the_tags_of_the_server(db: PgPool) {
     let render = || async {
         axum::Json(json!({
@@ -586,7 +586,7 @@ async fn a_rendered_page_has_one_title_and_the_tags_of_the_server(db: PgPool) {
     let url = format!("http://{}", listener.local_addr().unwrap());
     let stub = Router::new().route("/render", axum::routing::post(render));
     tokio::spawn(async move { axum::serve(listener, stub).await });
-    let renderer = rustpal_web::Renderer::new(&url).unwrap();
+    let renderer = drust_web::Renderer::new(&url).unwrap();
     let visitor = Client::with(&db, app(&db).with_renderer(renderer)).await;
     let admin = visitor.log_in("admin").await;
     admin
@@ -600,7 +600,7 @@ async fn a_rendered_page_has_one_title_and_the_tags_of_the_server(db: PgPool) {
     assert!(page.contains("rel=\"canonical\""));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn old_paths_of_content_that_visitors_may_not_see_answer_as_if_unknown(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -629,7 +629,7 @@ async fn old_paths_of_content_that_visitors_may_not_see_answer_as_if_unknown(db:
     assert_eq!(reply.location.as_deref(), Some("/secret-acquisition"));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_sitemap_file_number_that_is_too_large_is_not_found(db: PgPool) {
     let visitor = Client::site(&db).await;
     for number in ["99999999999999999", "9223372036854775807"] {
@@ -638,7 +638,7 @@ async fn a_sitemap_file_number_that_is_too_large_is_not_found(db: PgPool) {
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_redirect_target_with_a_control_character_is_refused(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -654,10 +654,10 @@ async fn a_redirect_target_with_a_control_character_is_refused(db: PgPool) {
     assert_eq!(reply.location.as_deref(), Some("/t?x=1"));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_batch_that_runs_twice_does_not_start_a_second_chain(db: PgPool) {
     let app = app(&db);
-    let mut system = rustpal_system::System::new(db.clone());
+    let mut system = drust_system::System::new(db.clone());
     for handler in app.modules().job_handlers() {
         system.register_job(handler).unwrap();
     }
@@ -670,9 +670,9 @@ async fn a_batch_that_runs_twice_does_not_start_a_second_chain(db: PgPool) {
     admin
         .post(url, json!({ "original": original, "changed": changed }))
         .await;
-    let content = rustpal_entity::Content::new(db.clone()).unwrap();
-    for number in 0..=rustpal_entity::REGENERATE_BATCH {
-        let mut node = rustpal_entity::Node::new("article", None);
+    let content = drust_entity::Content::new(db.clone()).unwrap();
+    for number in 0..=drust_entity::REGENERATE_BATCH {
+        let mut node = drust_entity::Node::new("article", None);
         node.title = format!("News {number}");
         content.save(node, None).await.unwrap();
     }

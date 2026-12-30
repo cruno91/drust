@@ -2,7 +2,7 @@
 //! in other crates.
 //!
 //! A module is a Rust type that implements [`Module`] and is compiled into the
-//! `rustpal` program. The program collects its modules into [`Modules`] once,
+//! `drust` program. The program collects its modules into [`Modules`] once,
 //! and everything that used to have a hard-coded list (permissions, field
 //! types, block types, links in the administration bar, status checks and
 //! scheduled tasks) asks `Modules` instead.

@@ -1,11 +1,11 @@
 use std::collections::BTreeMap;
 
-use rustpal_auth::{AccountPermissions, PermissionId, PermissionRegistry};
-use rustpal_core::{
+use drust_auth::{AccountPermissions, PermissionId, PermissionRegistry};
+use drust_core::{
     Access, CacheMetadata, EntityId, FieldType, FieldValue, PluginRegistry, ReservedPaths,
     is_date as is_date_text, is_date_time,
 };
-use rustpal_entity::{ACCESS_CONTENT, ContentType, FieldDefinition, Term, id_error, path_error};
+use drust_entity::{ACCESS_CONTENT, ContentType, FieldDefinition, Term, id_error, path_error};
 use serde::{Deserialize, Serialize};
 
 use crate::exposed::{ExposedFilter, ExposedKind};

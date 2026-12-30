@@ -8,17 +8,17 @@ use std::{
 };
 
 use anyhow::{Context, bail};
+use drust_auth::User;
+use drust_layout::Layout;
+use drust_mail::Mailer;
+use drust_media::MediaLibrary;
+use drust_transfer::{Snapshot, read_folder, write_folder};
+use drust_views::Views;
+use drust_web::{App, Assets, Renderer, setup};
 use object_store::{
     ObjectStore, ObjectStoreExt, aws::AmazonS3Builder, local::LocalFileSystem, memory::InMemory,
     prefix::PrefixStore,
 };
-use rustpal_auth::User;
-use rustpal_layout::Layout;
-use rustpal_mail::Mailer;
-use rustpal_media::MediaLibrary;
-use rustpal_transfer::{Snapshot, read_folder, write_folder};
-use rustpal_views::Views;
-use rustpal_web::{App, Assets, Renderer, setup};
 use tokio::net::TcpListener;
 use tracing_subscriber::{EnvFilter, Layer, layer::SubscriberExt, util::SubscriberInitExt};
 
@@ -28,14 +28,14 @@ async fn main() -> anyhow::Result<()> {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
     // The log layer is installed before the database is connected; entries wait
     // in its queue until the writer starts.
-    let (log_layer, log_writer) = rustpal_system::log_layer();
+    let (log_layer, log_writer) = drust_system::log_layer();
     tracing_subscriber::registry()
         .with(tracing_subscriber::fmt::layer().with_filter(filter))
         .with(log_layer.with_filter(tracing_subscriber::filter::LevelFilter::INFO))
         .init();
 
     let url = setting("DATABASE_URL").context("DATABASE_URL is not set")?;
-    let db = rustpal_db::connect(&url).await?;
+    let db = drust_db::connect(&url).await?;
 
     let (stop, stopped) = tokio::sync::watch::channel(false);
     let log = tokio::spawn(log_writer.run(db.clone(), stopped));
@@ -73,7 +73,7 @@ async fn run(db: &sqlx::PgPool) -> anyhow::Result<()> {
         ["import", folder, "--yes"] => import(db, Path::new(folder), Mode::Yes).await,
         _ => {
             bail!(
-                "usage: rustpal [setup NAME | reset-two-factor NAME | export FOLDER | import FOLDER [--dry-run | --yes]]"
+                "usage: drust [setup NAME | reset-two-factor NAME | export FOLDER | import FOLDER [--dry-run | --yes]]"
             )
         }
     }
@@ -93,9 +93,9 @@ async fn export(db: &sqlx::PgPool, folder: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The modules this site adds to the ones that come with Rustpal. Add yours
+/// The modules this site adds to the ones that come with drust. Add yours
 /// here; see "Adding a module" in the README.
-fn added_modules() -> Vec<Arc<dyn rustpal_extend::Module>> {
+fn added_modules() -> Vec<Arc<dyn drust_extend::Module>> {
     vec![]
 }
 
@@ -110,10 +110,10 @@ enum Mode {
 async fn import(db: &sqlx::PgPool, folder: &Path, mode: Mode) -> anyhow::Result<()> {
     let items = read_folder(folder)?;
     // Two-factor login cannot be turned on for roles on a site without it.
-    let key_set = rustpal_core::SecretKey::from_env()?.is_some();
+    let key_set = drust_core::SecretKey::from_env()?.is_some();
     // Importing does not touch uploads.
     let files = Arc::new(InMemory::new());
-    let modules = rustpal_web::modules_with(db, files.clone(), added_modules())?;
+    let modules = drust_web::modules_with(db, files.clone(), added_modules())?;
     // Without the built frontend, any theme is accepted.
     let dist = PathBuf::from(env::var("FRONTEND_DIST").unwrap_or("frontend/dist".into()));
     let themes = Assets::load(&dist)
@@ -132,7 +132,7 @@ async fn import(db: &sqlx::PgPool, folder: &Path, mode: Mode) -> anyhow::Result<
     .with_themes(themes);
 
     let (report, _) =
-        rustpal_transfer::import(db, &content, &layout, &modules, &items, None, key_set).await?;
+        drust_transfer::import(db, &content, &layout, &modules, &items, None, key_set).await?;
     print!("{report}");
     if !report.problems.is_empty() {
         bail!("nothing was imported");
@@ -154,8 +154,7 @@ async fn import(db: &sqlx::PgPool, folder: &Path, mode: Mode) -> anyhow::Result<
     }
     let confirmed = Some(&report);
     let (_, saved) =
-        rustpal_transfer::import(db, &content, &layout, &modules, &items, confirmed, key_set)
-            .await?;
+        drust_transfer::import(db, &content, &layout, &modules, &items, confirmed, key_set).await?;
     if !saved {
         bail!("the site changed in the meantime, so nothing was imported; try again");
     }
@@ -241,7 +240,7 @@ async fn serve(db: sqlx::PgPool) -> anyhow::Result<()> {
     let assets = Assets::load(&dist)?;
     let files = file_storage()?;
     check_storage(&files, setting("STORAGE_URL").is_some()).await?;
-    let modules = rustpal_web::modules_with(&db, files.clone(), added_modules())?;
+    let modules = drust_web::modules_with(&db, files.clone(), added_modules())?;
     let mut app = App::with_modules(db.clone(), files, assets, secure_cookies, modules)?;
     if let Some(url) = setting("SSR_URL") {
         app = app.with_renderer(Renderer::new(&url)?);
@@ -255,13 +254,13 @@ async fn serve(db: sqlx::PgPool) -> anyhow::Result<()> {
             "WEBHOOKS_ALLOW_PRIVATE is on, so webhooks may use http and addresses inside your network; turn it off outside development"
         );
     }
-    if !matches!(rustpal_core::SecretKey::from_env(), Ok(Some(_))) {
+    if !matches!(drust_core::SecretKey::from_env(), Ok(Some(_))) {
         tracing::warn!("SECRET_KEY is not set or not valid, so webhooks are off");
     }
     if setting("SMTP_URL").is_none() {
         tracing::warn!("SMTP_URL is not set, so email is written to the log instead of sent");
     }
-    if let Some(key) = rustpal_core::SecretKey::from_env()? {
+    if let Some(key) = drust_core::SecretKey::from_env()? {
         app = app.with_secret_key(key);
     }
     app = app.with_mail(Mailer::from_env()?, &site_url);
@@ -280,7 +279,7 @@ async fn serve(db: sqlx::PgPool) -> anyhow::Result<()> {
     tracing::info!("listening on http://{address}");
 
     let (stop_work, work_stopped) = tokio::sync::watch::channel(false);
-    let mut system = rustpal_system::System::new(db.clone());
+    let mut system = drust_system::System::new(db.clone());
     for task in modules.scheduled_tasks() {
         system.add_task(task);
     }
@@ -293,7 +292,7 @@ async fn serve(db: sqlx::PgPool) -> anyhow::Result<()> {
     }
     // Needs the field types of every module, so it is not one of theirs.
     let content = Arc::new(modules.content(db.clone())?);
-    for handler in rustpal_web::reindex_jobs(content, db.clone()) {
+    for handler in drust_web::reindex_jobs(content, db.clone()) {
         system.register_job(handler)?;
     }
     let work = tokio::spawn(system.run(work_stopped));
@@ -365,7 +364,7 @@ mod tests {
                 .with_access_key_id("minioadmin")
                 .with_secret_access_key("minioadmin")
         };
-        let files = storage_with("s3://rustpal-test/site-a", builder()).unwrap();
+        let files = storage_with("s3://drust-test/site-a", builder()).unwrap();
         let location = Location::from("photo.png");
         files
             .put(&location, PutPayload::from_static(b"bytes"))
@@ -376,7 +375,7 @@ mod tests {
             "bytes"
         );
         // The folder is part of the key, so the same bucket can hold other sites.
-        let bucket = storage_with("s3://rustpal-test", builder()).unwrap();
+        let bucket = storage_with("s3://drust-test", builder()).unwrap();
         let stored = bucket
             .head(&Location::from("site-a/photo.png"))
             .await

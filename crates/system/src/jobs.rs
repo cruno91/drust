@@ -1,7 +1,7 @@
 use std::{sync::Arc, time::Duration};
 
 use async_trait::async_trait;
-use rustpal_core::{Plugin, PluginRegistry};
+use drust_core::{Plugin, PluginRegistry};
 use serde::Serialize;
 use sqlx::{PgConnection, PgPool};
 

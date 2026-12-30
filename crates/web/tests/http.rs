@@ -15,10 +15,10 @@ use axum::{
     extract::connect_info::MockConnectInfo,
     http::{Method, Request, StatusCode, header},
 };
+use drust_auth::{NewUser, User};
+use drust_mail::{Mailer, Outbox};
+use drust_web::{App, Assets, Renderer, setup};
 use object_store::memory::InMemory;
-use rustpal_auth::{NewUser, User};
-use rustpal_mail::{Mailer, Outbox};
-use rustpal_web::{App, Assets, Renderer, setup};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
@@ -84,7 +84,7 @@ impl Client {
         .with_mail(mailer, SITE_URL);
         // Email is sent by background jobs, which the real server runs every
         // couple of seconds. Tests cannot wait that long.
-        let mut system = rustpal_system::System::new(db.clone());
+        let mut system = drust_system::System::new(db.clone());
         for handler in app.modules().job_handlers() {
             system.register_job(handler).unwrap();
         }
@@ -195,7 +195,7 @@ fn article(title: &str, revision: Option<i64>) -> Value {
     })
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn an_article_can_be_written_read_edited_and_deleted(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -232,7 +232,7 @@ async fn an_article_can_be_written_read_edited_and_deleted(db: PgPool) {
     assert_eq!(visitor.get("/").await.props()["nodes"], json!([]));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn content_cannot_break_out_of_the_page_data(db: PgPool) {
     let visitor = Client::site(&db).await;
     visitor
@@ -247,7 +247,7 @@ async fn content_cannot_break_out_of_the_page_data(db: PgPool) {
     assert!(!page.body.contains("Hi </script>"));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn pages_are_closed_without_permission(db: PgPool) {
     let visitor = Client::site(&db).await;
     User::create(&db, "member", PASSWORD, &[]).await.unwrap();
@@ -297,7 +297,7 @@ async fn pages_are_closed_without_permission(db: PgPool) {
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn roles_open_pages_for_the_people_who_have_them(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -337,7 +337,7 @@ async fn roles_open_pages_for_the_people_who_have_them(db: PgPool) {
     assert_eq!(ada.get("/").await.props()["user"], Value::Null);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn managing_users_does_not_allow_handing_out_roles(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -349,7 +349,7 @@ async fn managing_users_does_not_allow_handing_out_roles(db: PgPool) {
         .await;
     let grant = json!({ "role": "support", "permission": "administer users", "granted": true });
     admin.post("/admin/permissions", grant).await;
-    let support = rustpal_auth::RoleId::new("support").unwrap();
+    let support = drust_auth::RoleId::new("support").unwrap();
     User::create(&db, "helper", PASSWORD, &[support])
         .await
         .unwrap();
@@ -367,7 +367,7 @@ async fn managing_users_does_not_allow_handing_out_roles(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn closing_the_site_to_visitors_applies_to_cached_pages(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -377,7 +377,7 @@ async fn closing_the_site_to_visitors_applies_to_cached_pages(db: PgPool) {
     assert_eq!(visitor.get("/").await.status, StatusCode::FORBIDDEN);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn other_websites_cannot_make_changes(db: PgPool) {
     let admin = Client::site(&db).await.log_in("admin").await;
     for (name, value, status) in [
@@ -395,7 +395,7 @@ async fn other_websites_cannot_make_changes(db: PgPool) {
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn an_outdated_frontend_is_reloaded(db: PgPool) {
     let visitor = Client::site(&db).await;
     let request = Request::get("/?a=b")
@@ -411,7 +411,7 @@ async fn html(client: &Client, url: &str) -> Reply {
         .await
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn anonymous_pages_are_rendered_once(db: PgPool) {
     let renders = Arc::new(AtomicUsize::new(0));
     let counter = renders.clone();
@@ -437,7 +437,7 @@ async fn anonymous_pages_are_rendered_once(db: PgPool) {
     assert_eq!(renders.load(Ordering::SeqCst), 1);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn pages_work_while_the_renderer_is_down(db: PgPool) {
     let mut visitor = Client::site(&db).await;
     let app = App::new(db, Arc::new(InMemory::new()), Assets::default(), true).unwrap();
@@ -448,7 +448,7 @@ async fn pages_work_while_the_renderer_is_down(db: PgPool) {
     assert!(page.body.contains("data-page"));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn only_a_trusted_proxy_can_say_where_visitors_are(db: PgPool) {
     let mut visitor = Client::site(&db).await;
     let guess = |from: &str| {
@@ -475,7 +475,7 @@ async fn only_a_trusted_proxy_can_say_where_visitors_are(db: PgPool) {
     assert!(message(visitor.send(guess("203.0.113.9")).await).contains("incorrect"));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn changing_a_content_type_updates_cached_pages(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -509,7 +509,7 @@ async fn changing_a_content_type_updates_cached_pages(db: PgPool) {
     assert!(outdated.props()["errors"]["form"].is_string());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn earlier_versions_can_be_seen_and_restored(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -551,7 +551,7 @@ async fn earlier_versions_can_be_seen_and_restored(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn formatted_text_is_cleaned(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -563,7 +563,7 @@ async fn formatted_text_is_cleaned(db: PgPool) {
     assert_eq!(field["values"][0]["value"], "<p>Hi</p>");
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn terms_link_content_together(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -599,7 +599,7 @@ async fn terms_link_content_together(db: PgPool) {
     assert_eq!(visitor.get(url).await.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn terms_are_managed_per_vocabulary(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -639,7 +639,7 @@ async fn terms_are_managed_per_vocabulary(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn views_list_content_at_their_path(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -721,7 +721,7 @@ async fn views_list_content_at_their_path(db: PgPool) {
     assert_eq!(admin.get("/news").await.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn every_missing_page_says_the_same(db: PgPool) {
     let visitor = Client::site(&db).await;
     for url in ["/missing", "/node/999", "/taxonomy/999"] {
@@ -746,7 +746,7 @@ async fn upload(client: &Client, name: &str, alt: &str, bytes: &[u8]) -> Reply {
     client.send(request.body(Body::from(body)).unwrap()).await
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn files_are_public_but_the_library_is_not(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -788,7 +788,7 @@ async fn files_are_public_but_the_library_is_not(db: PgPool) {
     assert_eq!(gone.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn refused_uploads_say_why(db: PgPool) {
     let admin = Client::site(&db).await.log_in("admin").await;
     let large = vec![0; 26 * 1024 * 1024];
@@ -802,7 +802,7 @@ async fn refused_uploads_say_why(db: PgPool) {
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn content_can_use_media(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -859,7 +859,7 @@ fn png(width: u32, height: u32) -> Vec<u8> {
     bytes.into_inner()
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn styled_images_are_made_for_current_links_only(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -930,7 +930,7 @@ async fn styled_images_are_made_for_current_links_only(db: PgPool) {
     assert_eq!(html(&visitor, &url).await.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn only_those_who_may_manage_image_styles(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -989,7 +989,7 @@ async fn only_those_who_may_manage_image_styles(db: PgPool) {
     assert_eq!(props["styles"].as_array().unwrap().len(), 4);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_style_in_use_cannot_be_deleted(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -1036,7 +1036,7 @@ async fn a_style_in_use_cannot_be_deleted(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn media_fields_show_images_in_their_style(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -1084,7 +1084,7 @@ async fn media_fields_show_images_in_their_style(db: PgPool) {
     assert_eq!(html(&visitor, &link).await.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn images_in_text_follow_the_library(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -1131,7 +1131,7 @@ async fn images_in_text_follow_the_library(db: PgPool) {
     assert_eq!(body(visitor.get("/hello").await.props()), "<p>Look:</p>");
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn menus_are_changed_by_those_who_may(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -1173,7 +1173,7 @@ async fn menus_are_changed_by_those_who_may(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn blocks_surround_public_pages(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -1243,7 +1243,7 @@ async fn blocks_surround_public_pages(db: PgPool) {
     assert_eq!(titles(visitor.get("/missing").await.props()), ["All"]);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_front_page_can_be_chosen(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -1251,7 +1251,7 @@ async fn the_front_page_can_be_chosen(db: PgPool) {
         .post("/node/add/article", article("Welcome", None))
         .await;
     let node = admin.get("/hello").await.props()["node"].take();
-    assert_eq!(visitor.get("/").await.props()["site"]["name"], "Rustpal");
+    assert_eq!(visitor.get("/").await.props()["site"]["name"], "drust");
 
     let original = admin.get("/admin/site").await.props()["settings"].take();
     let front_page = json!({ "kind": "node", "value": node["id"] });
@@ -1319,13 +1319,13 @@ async fn moderated_site(db: &PgPool) -> (Client, Client, Client) {
         let grant = json!({ "role": "writer", "permission": permission, "granted": true });
         admin.post("/admin/permissions", grant).await;
     }
-    let writer = rustpal_auth::RoleId::new("writer").unwrap();
+    let writer = drust_auth::RoleId::new("writer").unwrap();
     User::create(db, "ada", PASSWORD, &[writer]).await.unwrap();
     let ada = visitor.log_in("ada").await;
     (visitor, admin, ada)
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn writers_cannot_change_what_is_live(db: PgPool) {
     let (visitor, admin, ada) = moderated_site(&db).await;
     let post = "/node/add/article";
@@ -1388,7 +1388,7 @@ async fn writers_cannot_change_what_is_live(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn reviewers_can_publish_or_send_back_without_editing(db: PgPool) {
     let (visitor, admin, ada) = moderated_site(&db).await;
     let mut node = article("Draft", None);
@@ -1408,7 +1408,7 @@ async fn reviewers_can_publish_or_send_back_without_editing(db: PgPool) {
         let grant = json!({ "role": "reviewer", "permission": permission, "granted": true });
         admin.post("/admin/permissions", grant).await;
     }
-    let role = rustpal_auth::RoleId::new("reviewer").unwrap();
+    let role = drust_auth::RoleId::new("reviewer").unwrap();
     User::create(&db, "grace", PASSWORD, &[role]).await.unwrap();
     let grace = visitor.log_in("grace").await;
 
@@ -1449,7 +1449,7 @@ async fn reviewers_can_publish_or_send_back_without_editing(db: PgPool) {
     assert_eq!(visitor.get(&url).await.status, StatusCode::OK);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_live_page_can_be_archived_while_a_draft_waits(db: PgPool) {
     let (visitor, admin, ada) = moderated_site(&db).await;
     admin.post("/node/add/article", article("Live", None)).await;
@@ -1478,7 +1478,7 @@ async fn a_live_page_can_be_archived_while_a_draft_waits(db: PgPool) {
     assert_eq!(page["moderation"]["state"], "archived");
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_old_path_of_archived_content_is_only_followed_by_those_who_may_see_it(db: PgPool) {
     let (visitor, admin, ada) = moderated_site(&db).await;
     admin.post("/node/add/article", article("Live", None)).await;
@@ -1502,7 +1502,7 @@ async fn the_old_path_of_archived_content_is_only_followed_by_those_who_may_see_
     assert_eq!(reply.location.as_deref(), Some("/hello-again"));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_role_that_may_only_archive_can_archive_but_not_edit(db: PgPool) {
     let (visitor, admin, _ada) = moderated_site(&db).await;
     admin.post("/node/add/article", article("Live", None)).await;
@@ -1527,7 +1527,7 @@ async fn a_role_that_may_only_archive_can_archive_but_not_edit(db: PgPool) {
         "granted": true
     });
     admin.post("/admin/permissions", grant).await;
-    let role = rustpal_auth::RoleId::new("archivist").unwrap();
+    let role = drust_auth::RoleId::new("archivist").unwrap();
     User::create(&db, "ola", PASSWORD, &[role]).await.unwrap();
     let ola = visitor.log_in("ola").await;
 
@@ -1586,7 +1586,7 @@ async fn a_role_that_may_only_archive_can_archive_but_not_edit(db: PgPool) {
     assert_eq!(page["moderation"]["state"], "archived");
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn notes_and_the_review_list_are_for_the_team(db: PgPool) {
     let (visitor, admin, ada) = moderated_site(&db).await;
     admin.post("/node/add/article", article("Live", None)).await;
@@ -1628,7 +1628,7 @@ async fn notes_and_the_review_list_are_for_the_team(db: PgPool) {
     assert!(!member.get("/hello").await.body.contains("Dates are right"));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_api_ignores_login_cookies(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -1643,7 +1643,7 @@ async fn the_api_ignores_login_cookies(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn tokens_open_the_api_for_their_owner(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -1733,7 +1733,7 @@ async fn confirm_and_choose(visitor: &Client, outbox: &Outbox, to: &str, passwor
     visitor.post(&choose, json!({ "password": password })).await
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_forgotten_password_is_reset_by_email(db: PgPool) {
     let (visitor, outbox) = Client::site_with_mail(&db).await;
     person(&db, "ada", "ada@example.com").await;
@@ -1768,7 +1768,7 @@ async fn a_forgotten_password_is_reset_by_email(db: PgPool) {
     assert_eq!(reply.status, StatusCode::SEE_OTHER);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_reset_email_leaves_no_link_in_the_job_queue(db: PgPool) {
     let (visitor, outbox) = Client::site_with_mail(&db).await;
     person(&db, "ada", "ada@example.com").await;
@@ -1794,7 +1794,7 @@ async fn a_reset_email_leaves_no_link_in_the_job_queue(db: PgPool) {
     assert_eq!(rows, 0);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_reset_link_works_once_and_expires(db: PgPool) {
     let (visitor, outbox) = Client::site_with_mail(&db).await;
     person(&db, "ada", "ada@example.com").await;
@@ -1834,7 +1834,7 @@ async fn a_reset_link_works_once_and_expires(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_reset_request_does_not_reveal_which_addresses_have_accounts(db: PgPool) {
     let (visitor, outbox) = Client::site_with_mail(&db).await;
     person(&db, "ada", "ada@example.com").await;
@@ -1867,7 +1867,7 @@ async fn a_reset_request_does_not_reveal_which_addresses_have_accounts(db: PgPoo
     assert_eq!(outbox.settle().await.len(), 1);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn reset_requests_are_limited(db: PgPool) {
     let (visitor, outbox) = Client::site_with_mail(&db).await;
     person(&db, "ada", "ada@example.com").await;
@@ -1885,7 +1885,7 @@ async fn reset_requests_are_limited(db: PgPool) {
     assert_eq!(outbox.wait_for(5).await.len(), 5);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn registration_does_not_exist_while_it_is_closed(db: PgPool) {
     let (visitor, outbox) = Client::site_with_mail(&db).await;
     assert_eq!(
@@ -1902,7 +1902,7 @@ async fn registration_does_not_exist_while_it_is_closed(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn registering_needs_a_confirmed_email_address(db: PgPool) {
     let (visitor, outbox) = Client::site_with_mail(&db).await;
     set_registration(&db, "visitors").await;
@@ -1960,7 +1960,7 @@ async fn registering_needs_a_confirmed_email_address(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn registration_can_wait_for_an_administrators_approval(db: PgPool) {
     let (visitor, outbox) = Client::site_with_mail(&db).await;
     set_registration(&db, "visitors_with_approval").await;
@@ -2020,7 +2020,7 @@ async fn registration_can_wait_for_an_administrators_approval(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn an_address_that_has_an_account_is_not_revealed_by_registering(db: PgPool) {
     let (visitor, outbox) = Client::site_with_mail(&db).await;
     set_registration(&db, "visitors").await;
@@ -2047,7 +2047,7 @@ async fn an_address_that_has_an_account_is_not_revealed_by_registering(db: PgPoo
     assert!(!notice.text.contains("/user/verify/"));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn changing_the_password_needs_the_current_one_and_ends_other_sessions(db: PgPool) {
     let (visitor, outbox) = Client::site_with_mail(&db).await;
     person(&db, "ada", "ada@example.com").await;
@@ -2080,7 +2080,7 @@ async fn changing_the_password_needs_the_current_one_and_ends_other_sessions(db:
     assert_eq!(outbox.wait_for(1).await[0].to, "ada@example.com");
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn people_log_in_with_their_email_address(db: PgPool) {
     let visitor = Client::site(&db).await;
     person(&db, "ada", "ada@example.com").await;
@@ -2093,7 +2093,7 @@ async fn people_log_in_with_their_email_address(db: PgPool) {
     assert_eq!(reply.status, StatusCode::SEE_OTHER);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn an_email_address_cannot_be_used_twice(db: PgPool) {
     let visitor = Client::site(&db).await;
     person(&db, "ada", "ada@example.com").await;
@@ -2116,7 +2116,7 @@ async fn an_email_address_cannot_be_used_twice(db: PgPool) {
     assert_eq!(reply.status, StatusCode::SEE_OTHER);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn profile_fields_are_edited_on_the_account_page(db: PgPool) {
     let visitor = Client::site(&db).await;
     person(&db, "ada", "ada@example.com").await;
@@ -2155,7 +2155,7 @@ async fn profile_fields_are_edited_on_the_account_page(db: PgPool) {
     assert_eq!(account["profile"]["values"], fields);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn every_kind_of_profile_field_is_set_up_validated_and_shown(db: PgPool) {
     let visitor = Client::site(&db).await;
     person(&db, "ada", "ada@example.com").await;
@@ -2318,7 +2318,7 @@ async fn every_kind_of_profile_field_is_set_up_validated_and_shown(db: PgPool) {
     assert_eq!(again.status, StatusCode::SEE_OTHER);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn links_in_email_use_the_site_address_and_not_the_host_header(db: PgPool) {
     let (visitor, outbox) = Client::site_with_mail(&db).await;
     person(&db, "ada", "ada@example.com").await;
@@ -2338,7 +2338,7 @@ async fn links_in_email_use_the_site_address_and_not_the_host_header(db: PgPool)
     assert!(!text.contains("evil.example"));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn only_user_administrators_manage_accounts(db: PgPool) {
     let visitor = Client::site(&db).await;
     person(&db, "ada", "ada@example.com").await;
@@ -2397,7 +2397,7 @@ async fn email_of(db: &PgPool, name: &str) -> Option<String> {
         .unwrap()
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn an_email_address_changes_only_after_the_new_one_is_confirmed(db: PgPool) {
     let (visitor, outbox) = Client::site_with_mail(&db).await;
     person(&db, "ada", "ada@example.com").await;
@@ -2440,7 +2440,7 @@ async fn an_email_address_changes_only_after_the_new_one_is_confirmed(db: PgPool
     assert_eq!(messages[1].to, "ada@example.com");
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn asking_for_a_taken_address_looks_the_same_as_a_free_one(db: PgPool) {
     let (visitor, outbox) = Client::site_with_mail(&db).await;
     person(&db, "ada", "ada@example.com").await;
@@ -2462,7 +2462,7 @@ async fn asking_for_a_taken_address_looks_the_same_as_a_free_one(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn an_address_taken_in_the_meantime_is_not_used(db: PgPool) {
     let (visitor, outbox) = Client::site_with_mail(&db).await;
     person(&db, "bob", "bob@example.com").await;
@@ -2478,7 +2478,7 @@ async fn an_address_taken_in_the_meantime_is_not_used(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_first_to_register_an_address_cannot_use_the_account_of_its_owner(db: PgPool) {
     let (visitor, outbox) = Client::site_with_mail(&db).await;
     set_registration(&db, "visitors").await;
@@ -2524,7 +2524,7 @@ async fn the_first_to_register_an_address_cannot_use_the_account_of_its_owner(db
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn registering_looks_the_same_for_new_taken_and_unconfirmed_addresses(db: PgPool) {
     let (visitor, outbox) = Client::site_with_mail(&db).await;
     set_registration(&db, "visitors").await;
@@ -2545,7 +2545,7 @@ async fn registering_looks_the_same_for_new_taken_and_unconfirmed_addresses(db: 
     assert_eq!(outbox.settle().await.len(), 3);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_password_reset_deletes_access_tokens(db: PgPool) {
     let (visitor, outbox) = Client::site_with_mail(&db).await;
     person(&db, "ada", "ada@example.com").await;
@@ -2611,7 +2611,7 @@ async fn article_with_new_fields(admin: &Client) {
     assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn content_with_every_new_field_type_is_made_through_the_form(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -2691,7 +2691,7 @@ async fn content_with_every_new_field_type_is_made_through_the_form(db: PgPool) 
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn references_to_unpublished_content_are_not_shown_to_visitors(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -2726,7 +2726,7 @@ async fn references_to_unpublished_content_are_not_shown_to_visitors(db: PgPool)
     assert_eq!(related(page)[0]["title"], "Secret");
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_content_picker_can_be_limited_to_content_types(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -2756,14 +2756,14 @@ async fn the_content_picker_can_be_limited_to_content_types(db: PgPool) {
     assert!(titles(found).is_empty());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn reports_need_the_permission_to_view_them(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
     admin
         .post("/admin/roles", json!({ "id": "staff", "label": "Staff" }))
         .await;
-    let staff = rustpal_auth::RoleId::new("staff").unwrap();
+    let staff = drust_auth::RoleId::new("staff").unwrap();
     User::create(&db, "worker", PASSWORD, &[staff])
         .await
         .unwrap();
@@ -2818,7 +2818,7 @@ fn link_labels(props: &Value) -> Vec<String> {
         .collect()
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn administration_links_come_from_the_modules_and_respect_permissions(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -2855,7 +2855,7 @@ async fn administration_links_come_from_the_modules_and_respect_permissions(db: 
     admin
         .post("/admin/roles", json!({ "id": "editor", "label": "Editor" }))
         .await;
-    let role = rustpal_auth::RoleId::new("editor").unwrap();
+    let role = drust_auth::RoleId::new("editor").unwrap();
     User::create(&db, "ed", PASSWORD, &[role]).await.unwrap();
     let ed = visitor.log_in("ed").await;
     // Nothing to do with content, so no empty list of it to open.
@@ -2875,7 +2875,7 @@ async fn administration_links_come_from_the_modules_and_respect_permissions(db: 
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_status_page_lists_checks_and_failed_jobs_can_be_retried_or_deleted(db: PgPool) {
     let admin = Client::site(&db).await.log_in("admin").await;
     for _ in 0..2 {
@@ -2925,7 +2925,7 @@ async fn the_status_page_lists_checks_and_failed_jobs_can_be_retried_or_deleted(
     assert_eq!(missing.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_log_page_filters_and_searches(db: PgPool) {
     let admin = Client::site(&db).await.log_in("admin").await;
     sqlx::query!(
@@ -2953,7 +2953,7 @@ async fn the_log_page_filters_and_searches(db: PgPool) {
 async fn logged_while(
     db: &PgPool,
     action: impl std::future::Future<Output = ()>,
-) -> Vec<rustpal_system::LogEntry> {
+) -> Vec<drust_system::LogEntry> {
     use tracing_subscriber::layer::SubscriberExt;
     // Tracing remembers for each place that logs whether anyone listens. Another
     // test's thread, which has no listener of its own, could make it remember
@@ -2965,7 +2965,7 @@ async fn logged_while(
             tracing_subscriber::registry(),
         ));
     });
-    let (layer, writer) = rustpal_system::log_layer();
+    let (layer, writer) = drust_system::log_layer();
     let (stop, stopped) = tokio::sync::watch::channel(false);
     let _guard = tracing::subscriber::set_default(tracing_subscriber::registry().with(layer));
     action.await;
@@ -2973,19 +2973,19 @@ async fn logged_while(
     let writer = tokio::spawn(writer.run(db.clone(), stopped));
     stop.send_replace(true);
     writer.await.unwrap();
-    let filter = rustpal_system::LogFilter {
+    let filter = drust_system::LogFilter {
         page: 1,
         ..Default::default()
     };
     // Other tests running at the same time may log warnings too.
-    let entries = rustpal_system::log_entries(db, &filter).await.unwrap().0;
+    let entries = drust_system::log_entries(db, &filter).await.unwrap().0;
     entries
         .into_iter()
         .filter(|entry| entry.target == "audit")
         .collect()
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn creating_a_role_and_logging_in_are_audited(db: PgPool) {
     let visitor = Client::site(&db).await;
     let entries = logged_while(&db, async {
@@ -3028,7 +3028,7 @@ async fn creating_a_role_and_logging_in_are_audited(db: PgPool) {
     assert!(entries.iter().all(|entry| entry.target == "audit"));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_very_long_login_name_is_stored_cut_short(db: PgPool) {
     let visitor = Client::site(&db).await;
     let name = "x".repeat(100_000);
@@ -3043,7 +3043,7 @@ async fn a_very_long_login_name_is_stored_cut_short(db: PgPool) {
     assert_eq!(stored.len(), 100);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn restoring_a_version_brings_back_references_the_editor_cannot_view(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -3088,7 +3088,7 @@ async fn restoring_a_version_brings_back_references_the_editor_cannot_view(db: P
         let grant = json!({ "role": "writer", "permission": permission, "granted": true });
         admin.post("/admin/permissions", grant).await;
     }
-    let writer = rustpal_auth::RoleId::new("writer").unwrap();
+    let writer = drust_auth::RoleId::new("writer").unwrap();
     User::create(&db, "ada", PASSWORD, &[writer]).await.unwrap();
     let ada = visitor.log_in("ada").await;
     let seen = ada.get("/secret").await;
@@ -3136,7 +3136,7 @@ async fn use_legal_workflow(admin: &Client) {
         .await;
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn workflows_are_managed_by_those_who_may(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -3204,7 +3204,7 @@ async fn workflows_are_managed_by_those_who_may(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_state_that_content_is_in_cannot_be_removed(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -3238,7 +3238,7 @@ async fn a_state_that_content_is_in_cannot_be_removed(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn people_use_the_transitions_they_have_permission_for(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -3259,7 +3259,7 @@ async fn people_use_the_transitions_they_have_permission_for(db: PgPool) {
             StatusCode::SEE_OTHER
         );
     }
-    let writer = rustpal_auth::RoleId::new("writer").unwrap();
+    let writer = drust_auth::RoleId::new("writer").unwrap();
     User::create(&db, "ada", PASSWORD, &[writer]).await.unwrap();
     let ada = visitor.log_in("ada").await;
 
@@ -3308,7 +3308,7 @@ async fn people_use_the_transitions_they_have_permission_for(db: PgPool) {
     assert!(states.iter().any(|state| state["label"] == "Legal review"));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn workflow_changes_are_audited(db: PgPool) {
     let visitor = Client::site(&db).await;
     let entries = logged_while(&db, async {
@@ -3342,7 +3342,7 @@ async fn workflow_changes_are_audited(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn views_show_tables_with_content_that_visitors_may_see(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -3425,7 +3425,7 @@ async fn views_show_tables_with_content_that_visitors_may_see(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_reset_cancels_an_email_change_that_an_attacker_started(db: PgPool) {
     let (visitor, outbox) = Client::site_with_mail(&db).await;
     person(&db, "ada", "ada@example.com").await;
@@ -3450,7 +3450,7 @@ async fn a_reset_cancels_an_email_change_that_an_attacker_started(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn old_unconfirmed_accounts_and_links_are_deleted_by_a_scheduled_task(db: PgPool) {
     set_registration(&db, "visitors").await;
     person(&db, "ada", "ada@example.com").await;
@@ -3484,8 +3484,8 @@ async fn old_unconfirmed_accounts_and_links_are_deleted_by_a_scheduled_task(db: 
     .await
     .unwrap();
 
-    let mut system = rustpal_system::System::new(db.clone());
-    let modules = rustpal_web::modules(&db, Arc::new(InMemory::new())).unwrap();
+    let mut system = drust_system::System::new(db.clone());
+    let modules = drust_web::modules(&db, Arc::new(InMemory::new())).unwrap();
     for task in modules.scheduled_tasks() {
         system.add_task(task);
     }
@@ -3503,7 +3503,7 @@ async fn old_unconfirmed_accounts_and_links_are_deleted_by_a_scheduled_task(db: 
     assert_eq!(links, 1);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn confirming_a_new_address_is_audited_with_the_account_name(db: PgPool) {
     let (visitor, outbox) = Client::site_with_mail(&db).await;
     person(&db, "ada", "ada@example.com").await;
@@ -3527,7 +3527,7 @@ async fn confirming_a_new_address_is_audited_with_the_account_name(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn roles_cannot_be_given_to_an_unconfirmed_account(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -3564,7 +3564,7 @@ async fn roles_cannot_be_given_to_an_unconfirmed_account(db: PgPool) {
     assert_eq!(roles, 0);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn moving_content_around_needs_the_right_to_edit_it(db: PgPool) {
     let (visitor, admin, _) = moderated_site(&db).await;
     admin.post("/node/add/article", article("Live", None)).await;
@@ -3585,7 +3585,7 @@ async fn moving_content_around_needs_the_right_to_edit_it(db: PgPool) {
         let grant = json!({ "role": "pager", "permission": permission, "granted": true });
         admin.post("/admin/permissions", grant).await;
     }
-    let role = rustpal_auth::RoleId::new("pager").unwrap();
+    let role = drust_auth::RoleId::new("pager").unwrap();
     User::create(&db, "pat", PASSWORD, &[role]).await.unwrap();
     let pat = visitor.log_in("pat").await;
 
@@ -3618,11 +3618,11 @@ async fn person_with(db: &PgPool, admin: &Client, role: &str, permissions: &[&st
         );
     }
     let name = role;
-    let role = rustpal_auth::RoleId::new(role).unwrap();
+    let role = drust_auth::RoleId::new(role).unwrap();
     User::create(db, name, PASSWORD, &[role]).await.unwrap();
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn reviewers_can_send_content_back_but_not_edit_it(db: PgPool) {
     let (visitor, admin, ada) = moderated_site(&db).await;
     let mut node = article("Draft", None);
@@ -3668,7 +3668,7 @@ async fn reviewers_can_send_content_back_but_not_edit_it(db: PgPool) {
     assert_eq!(page["node"]["fields"], fields);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_restore_that_is_not_valid_shows_the_version_being_restored(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -3711,7 +3711,7 @@ async fn a_restore_that_is_not_valid_shows_the_version_being_restored(db: PgPool
     assert!(props["errors"]["fields.body"].is_string(), "{props}");
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn restoring_explains_when_the_workflow_has_no_way_back(db: PgPool) {
     let (visitor, admin, _) = moderated_site(&db).await;
     admin
@@ -3752,7 +3752,7 @@ async fn restoring_explains_when_the_workflow_has_no_way_back(db: PgPool) {
     assert!(reply.body.contains("cannot be restored"), "{}", reply.body);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_chosen_themes_reach_the_page_data_and_the_html(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -3794,7 +3794,7 @@ async fn the_chosen_themes_reach_the_page_data_and_the_html(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn theme_ids_that_could_not_be_folder_names_are_refused(db: PgPool) {
     let admin = Client::site(&db).await.log_in("admin").await;
     let original = admin.get("/admin/site").await.props()["settings"].take();
@@ -3862,11 +3862,11 @@ mod weather {
     use std::{sync::Arc, time::Duration};
 
     use async_trait::async_trait;
-    use rustpal_auth::{Permission, PermissionId};
-    use rustpal_core::{CacheMetadata, FieldType, FieldValue, Plugin};
-    use rustpal_extend::{AdminLink, Module, SiteDefinition};
-    use rustpal_layout::{BlockContent, BlockType, Known, Layout, Viewer};
-    use rustpal_system::{CheckResult, ScheduledTask, Severity, StatusCheck};
+    use drust_auth::{Permission, PermissionId};
+    use drust_core::{CacheMetadata, FieldType, FieldValue, Plugin};
+    use drust_extend::{AdminLink, Module, SiteDefinition};
+    use drust_layout::{BlockContent, BlockType, Known, Layout, Viewer};
+    use drust_system::{CheckResult, ScheduledTask, Severity, StatusCheck};
     use serde_json::{Value, json};
 
     pub const VIEW: PermissionId = PermissionId::new("view the weather");
@@ -3887,7 +3887,7 @@ mod weather {
     }
 
     impl FieldType for Temperature {
-        fn validate(&self, _: &FieldValue) -> rustpal_core::Result<()> {
+        fn validate(&self, _: &FieldValue) -> drust_core::Result<()> {
             Ok(())
         }
         fn widget(&self) -> &str {
@@ -3909,7 +3909,7 @@ mod weather {
 
     #[async_trait]
     impl BlockType for Forecast {
-        fn check(&self, _: &Known, settings: Value) -> rustpal_entity::Result<Value> {
+        fn check(&self, _: &Known, settings: Value) -> drust_entity::Result<Value> {
             Ok(settings)
         }
         async fn build(
@@ -3917,7 +3917,7 @@ mod weather {
             _: &Layout,
             _: &Value,
             _: Viewer<'_>,
-        ) -> rustpal_entity::Result<BlockContent> {
+        ) -> drust_entity::Result<BlockContent> {
             Ok(BlockContent {
                 component: "Text",
                 props: Some(json!({ "html": "<p>Sunny</p>" })),
@@ -3941,7 +3941,7 @@ mod weather {
         fn every(&self) -> Duration {
             Duration::from_secs(60)
         }
-        async fn run(&self) -> rustpal_system::Result<()> {
+        async fn run(&self) -> drust_system::Result<()> {
             Ok(())
         }
     }
@@ -3979,12 +3979,12 @@ mod weather {
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn what_a_module_adds_appears_on_the_site(db: PgPool) {
     setup(&db, "admin", PASSWORD).await.unwrap();
     let files = Arc::new(InMemory::new());
-    let added: Vec<Arc<dyn rustpal_extend::Module>> = vec![Arc::new(weather::Weather)];
-    let modules = rustpal_web::modules_with(&db, files.clone(), added).unwrap();
+    let added: Vec<Arc<dyn drust_extend::Module>> = vec![Arc::new(weather::Weather)];
+    let modules = drust_web::modules_with(&db, files.clone(), added).unwrap();
     let app = App::with_modules(db.clone(), files, Assets::default(), true, modules).unwrap();
     let visitor = Client {
         router: router(app),
@@ -4014,7 +4014,7 @@ async fn what_a_module_adds_appears_on_the_site(db: PgPool) {
     admin
         .post("/admin/roles", json!({ "id": "viewer", "label": "Viewer" }))
         .await;
-    let role = rustpal_auth::RoleId::new("viewer").unwrap();
+    let role = drust_auth::RoleId::new("viewer").unwrap();
     User::create(&db, "vi", PASSWORD, &[role]).await.unwrap();
     let vi = visitor.log_in("vi").await;
     assert!(link_labels(&vi.get("/").await.props()).is_empty());
@@ -4036,7 +4036,7 @@ fn check_message(status: &Value, title: &str) -> (String, String) {
     )
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_status_page_shows_the_cookie_setting_in_use(db: PgPool) {
     setup(&db, "admin", PASSWORD).await.unwrap();
     for (secure, severity) in [(false, "warning"), (true, "fine")] {
@@ -4062,10 +4062,10 @@ async fn the_status_page_shows_the_cookie_setting_in_use(db: PgPool) {
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_module_cannot_reuse_the_id_of_another(db: PgPool) {
     struct Imposter(&'static str);
-    impl rustpal_extend::Module for Imposter {
+    impl drust_extend::Module for Imposter {
         fn id(&self) -> &str {
             self.0
         }
@@ -4074,8 +4074,8 @@ async fn a_module_cannot_reuse_the_id_of_another(db: PgPool) {
         }
     }
     for id in ["web", "entity"] {
-        let added: Vec<Arc<dyn rustpal_extend::Module>> = vec![Arc::new(Imposter(id))];
-        let error = rustpal_web::modules_with(&db, Arc::new(InMemory::new()), added)
+        let added: Vec<Arc<dyn drust_extend::Module>> = vec![Arc::new(Imposter(id))];
+        let error = drust_web::modules_with(&db, Arc::new(InMemory::new()), added)
             .err()
             .unwrap();
         assert!(error.to_string().contains(id), "{error}");
@@ -4083,8 +4083,8 @@ async fn a_module_cannot_reuse_the_id_of_another(db: PgPool) {
 }
 
 mod webhook_pages {
-    use rustpal_core::SecretKey;
-    use rustpal_webhooks::{Key, Webhooks};
+    use drust_core::SecretKey;
+    use drust_webhooks::{Key, Webhooks};
 
     use super::*;
 
@@ -4098,9 +4098,9 @@ mod webhook_pages {
             Key::Ready(SecretKey::parse(key).unwrap())
         });
         let hooks = Webhooks::new(db.clone(), key, true);
-        let modules = rustpal_web::modules_with(db, files.clone(), vec![])
+        let modules = drust_web::modules_with(db, files.clone(), vec![])
             .unwrap()
-            .with(rustpal_extend::webhooks_with(hooks));
+            .with(drust_extend::webhooks_with(hooks));
         let app = App::with_modules(db.clone(), files, Assets::default(), true, modules).unwrap();
         Client {
             router: router(app),
@@ -4118,14 +4118,14 @@ mod webhook_pages {
         })
     }
 
-    #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+    #[sqlx::test(migrator = "drust_db::MIGRATOR")]
     async fn only_people_with_the_permission_see_the_pages(db: PgPool) {
         let visitor = site(&db, Some(KEY)).await;
         let admin = visitor.log_in("admin").await;
         admin
             .post("/admin/roles", json!({ "id": "editor", "label": "Editor" }))
             .await;
-        let role = rustpal_auth::RoleId::new("editor").unwrap();
+        let role = drust_auth::RoleId::new("editor").unwrap();
         User::create(&db, "ed", PASSWORD, &[role]).await.unwrap();
         let ed = visitor.log_in("ed").await;
 
@@ -4160,7 +4160,7 @@ mod webhook_pages {
         assert!(link_labels(&admin.get("/").await.props()).contains(&"Webhooks".to_owned()));
     }
 
-    #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+    #[sqlx::test(migrator = "drust_db::MIGRATOR")]
     async fn the_secret_is_shown_once_when_the_webhook_is_made(db: PgPool) {
         let admin = site(&db, Some(KEY)).await.log_in("admin").await;
         let made = admin.post("/admin/config/add-webhook", hook()).await;
@@ -4196,7 +4196,7 @@ mod webhook_pages {
         assert!(!String::from_utf8_lossy(&stored).contains("whsec_"));
     }
 
-    #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+    #[sqlx::test(migrator = "drust_db::MIGRATOR")]
     async fn a_mistake_is_shown_next_to_its_field_and_nothing_is_saved(db: PgPool) {
         let admin = site(&db, Some(KEY)).await.log_in("admin").await;
         let mut wrong = hook();
@@ -4213,7 +4213,7 @@ mod webhook_pages {
         assert_eq!(count, Some(0));
     }
 
-    #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+    #[sqlx::test(migrator = "drust_db::MIGRATOR")]
     async fn without_secret_key_the_pages_and_the_status_page_say_that_webhooks_are_off(
         db: PgPool,
     ) {
@@ -4228,7 +4228,7 @@ mod webhook_pages {
         assert!(message.contains("SECRET_KEY"), "{message}");
     }
 
-    #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+    #[sqlx::test(migrator = "drust_db::MIGRATOR")]
     async fn editing_or_testing_a_webhook_without_secret_key_says_so_and_is_not_an_error(
         db: PgPool,
     ) {
@@ -4252,7 +4252,7 @@ mod webhook_pages {
         }
     }
 
-    #[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+    #[sqlx::test(migrator = "drust_db::MIGRATOR")]
     async fn a_test_request_is_queued_and_a_webhook_can_be_deleted(db: PgPool) {
         let admin = site(&db, Some(KEY)).await.log_in("admin").await;
         admin.post("/admin/config/add-webhook", hook()).await;
@@ -4292,7 +4292,7 @@ fn items(list: &Value) -> Value {
     Value::Array(items.collect())
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn bulk_publishing_skips_what_the_visitor_may_not_publish_and_says_so(db: PgPool) {
     let (visitor, admin, ada) = moderated_site(&db).await;
     admin
@@ -4330,7 +4330,7 @@ async fn bulk_publishing_skips_what_the_visitor_may_not_publish_and_says_so(db: 
     assert_eq!(visitor.get("/two").await.status, StatusCode::OK);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_bulk_action_on_content_that_changed_in_the_meantime_reports_it(db: PgPool) {
     let (visitor, admin, _ada) = moderated_site(&db).await;
     admin
@@ -4355,7 +4355,7 @@ async fn a_bulk_action_on_content_that_changed_in_the_meantime_reports_it(db: Pg
     assert_eq!(visitor.get("/one").await.status, StatusCode::FORBIDDEN);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn bulk_actions_take_at_most_a_hundred_items_and_only_from_people_logged_in(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -4384,7 +4384,7 @@ async fn bulk_actions_take_at_most_a_hundred_items_and_only_from_people_logged_i
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn bulk_delete_checks_each_item_as_a_single_delete_would(db: PgPool) {
     let (visitor, admin, ada) = moderated_site(&db).await;
     admin
@@ -4415,7 +4415,7 @@ async fn bulk_delete_checks_each_item_as_a_single_delete_would(db: PgPool) {
     let _ = visitor;
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_content_list_filters_by_title_and_type_and_counts_what_it_shows(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -4455,7 +4455,7 @@ async fn the_content_list_filters_by_title_and_type_and_counts_what_it_shows(db:
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_content_type_is_deleted_by_those_who_may_and_only_when_unused(db: PgPool) {
     let (_visitor, admin, ada) = moderated_site(&db).await;
     admin.post("/node/add/article", article("Live", None)).await;
@@ -4486,7 +4486,7 @@ async fn a_content_type_is_deleted_by_those_who_may_and_only_when_unused(db: PgP
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_vocabulary_is_deleted_only_by_those_who_administer_taxonomy_and_when_unused(db: PgPool) {
     let (_visitor, admin, ada) = moderated_site(&db).await;
     admin
@@ -4515,7 +4515,7 @@ async fn a_vocabulary_is_deleted_only_by_those_who_administer_taxonomy_and_when_
     assert_eq!(reply.status, StatusCode::SEE_OTHER);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_history_is_paged(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -4547,7 +4547,7 @@ async fn the_history_is_paged(db: PgPool) {
     assert_eq!(second["revisions"].as_array().unwrap().len(), 5);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_role_with_a_transition_out_of_a_state_can_see_content_in_it_and_nothing_more(
     db: PgPool,
 ) {
@@ -4565,7 +4565,7 @@ async fn a_role_with_a_transition_out_of_a_state_can_see_content_in_it_and_nothi
         .await;
     let grant = json!({ "role": "keeper", "permission": "use editorial transition restore", "granted": true });
     admin.post("/admin/permissions", grant).await;
-    let role = rustpal_auth::RoleId::new("keeper").unwrap();
+    let role = drust_auth::RoleId::new("keeper").unwrap();
     User::create(&db, "kim", PASSWORD, &[role]).await.unwrap();
     let kim = visitor.log_in("kim").await;
 
@@ -4590,7 +4590,7 @@ async fn a_role_with_a_transition_out_of_a_state_can_see_content_in_it_and_nothi
     assert_eq!(list["nodes"][0]["canEdit"], false);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn an_anonymous_role_with_a_transition_permission_still_sees_nothing_in_that_state(
     db: PgPool,
 ) {
@@ -4607,7 +4607,7 @@ async fn an_anonymous_role_with_a_transition_permission_still_sees_nothing_in_th
     assert_eq!(visitor.get("/hello").await.status, StatusCode::FORBIDDEN);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_bulk_report_names_only_content_the_visitor_may_view(db: PgPool) {
     let (visitor, admin, _ada) = moderated_site(&db).await;
     admin
@@ -4641,7 +4641,7 @@ async fn the_bulk_report_names_only_content_the_visitor_may_view(db: PgPool) {
     assert_eq!(admin.get("/admin/content").await.props()["total"], 1);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn text_with_the_nul_character_is_refused_instead_of_failing(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -4680,7 +4680,7 @@ async fn text_with_the_nul_character_is_refused_instead_of_failing(db: PgPool) {
     assert_eq!(backslash.status, StatusCode::SEE_OTHER);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_nul_character_is_refused_whichever_way_it_comes_in(db: PgPool) {
     let visitor = Client::site(&db).await;
     let json_as = |kind: &str, url: &str, body: &str| {
@@ -4731,7 +4731,7 @@ async fn the_nul_character_is_refused_whichever_way_it_comes_in(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn an_old_failed_job_can_still_be_tried_again(db: PgPool) {
     let admin = Client::site(&db).await.log_in("admin").await;
     let mut first = 0;
@@ -4752,7 +4752,7 @@ async fn an_old_failed_job_can_still_be_tried_again(db: PgPool) {
     assert_eq!(retried.status, StatusCode::SEE_OTHER);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_failed_email_shows_who_and_what_and_cannot_be_retried(db: PgPool) {
     let admin = Client::site(&db).await.log_in("admin").await;
     let payload = json!({
@@ -4793,7 +4793,7 @@ async fn a_failed_email_shows_who_and_what_and_cannot_be_retried(db: PgPool) {
     assert_eq!(delete.status, StatusCode::SEE_OTHER);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn mistakes_are_explained_in_plain_sentences(db: PgPool) {
     let admin = Client::site(&db).await.log_in("admin").await;
     let errors = |reply: &Reply| reply.props()["errors"].clone();
@@ -4848,7 +4848,7 @@ async fn mistakes_are_explained_in_plain_sentences(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_status_page_says_where_email_goes(db: PgPool) {
     let admin = Client::site(&db).await.log_in("admin").await;
     let status = admin.get("/admin/reports/status").await.props();
@@ -4884,10 +4884,10 @@ async fn the_status_page_says_where_email_goes(db: PgPool) {
     assert!(!status.body.contains("secret"));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn only_themes_that_the_frontend_has_can_be_chosen(db: PgPool) {
     setup(&db, "admin", PASSWORD).await.unwrap();
-    let dist = std::env::temp_dir().join(format!("rustpal-themes-{}", std::process::id()));
+    let dist = std::env::temp_dir().join(format!("drust-themes-{}", std::process::id()));
     std::fs::create_dir_all(dist.join(".vite")).unwrap();
     std::fs::create_dir_all(dist.join("assets")).unwrap();
     let manifest = r#"{"src/main.ts":{"file":"","css":["assets/main.css"]}}"#;
@@ -4924,7 +4924,7 @@ async fn only_themes_that_the_frontend_has_can_be_chosen(db: PgPool) {
     assert_eq!(reply.status, StatusCode::SEE_OTHER);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_focal_point_is_shown_as_it_was_entered(db: PgPool) {
     let admin = Client::site(&db).await.log_in("admin").await;
     let reply = upload(&admin, "fjord.png", "A fjord", &png(100, 50)).await;
@@ -4958,7 +4958,7 @@ async fn count_rows(db: &PgPool, table: &'static str) -> i64 {
     .unwrap()
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn an_administrator_chooses_what_happens_to_content_when_deleting_an_account(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -5017,7 +5017,7 @@ async fn an_administrator_chooses_what_happens_to_content_when_deleting_an_accou
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn administrators_cannot_delete_themselves_or_accounts_that_do_not_exist(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -5036,7 +5036,7 @@ async fn administrators_cannot_delete_themselves_or_accounts_that_do_not_exist(d
     assert_eq!(count_rows(&db, "users").await, 1);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_last_administrator_cannot_be_deleted_by_another_manager(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -5054,7 +5054,7 @@ async fn the_last_administrator_cannot_be_deleted_by_another_manager(db: PgPool)
     assert_eq!(count_rows(&db, "users").await, 2);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn people_close_their_own_account_only_with_the_permission_and_their_password(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -5091,7 +5091,7 @@ async fn people_close_their_own_account_only_with_the_permission_and_their_passw
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_people_list_is_searched_and_paged(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -5114,7 +5114,7 @@ async fn the_people_list_is_searched_and_paged(db: PgPool) {
     assert_eq!(none["users"].as_array().unwrap().len(), 0);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn profile_fields_are_shown_read_only_to_those_with_the_permission(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -5158,7 +5158,7 @@ async fn profile_fields_are_shown_read_only_to_those_with_the_permission(db: PgP
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_saved_profile_field_cannot_change_its_type_in_the_settings_form(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -5185,7 +5185,7 @@ async fn a_saved_profile_field_cannot_change_its_type_in_the_settings_form(db: P
     assert!(reply.props()["errors"]["fields.0.field_type"].is_string());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn people_waiting_for_approval_are_listed_on_every_page_and_search(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -5208,7 +5208,7 @@ async fn people_waiting_for_approval_are_listed_on_every_page_and_search(db: PgP
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_refused_change_keeps_the_search_and_page_of_the_list(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -5235,7 +5235,7 @@ async fn a_refused_change_keeps_the_search_and_page_of_the_list(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn removing_an_answered_profile_field_is_confirmed_and_deletes_the_answers(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -5302,7 +5302,7 @@ fn searchable(title: &str, state: &str, body: &str) -> Value {
     })
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_search_page_shows_only_published_content_with_marked_words(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -5345,7 +5345,7 @@ async fn the_search_page_shows_only_published_content_with_marked_words(db: PgPo
     assert_eq!(props["q"], "<script>");
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_search_page_needs_the_permission_to_view_content(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -5364,7 +5364,7 @@ async fn the_search_page_needs_the_permission_to_view_content(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn search_pages_are_kept_apart_by_what_was_searched_for(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -5378,7 +5378,7 @@ async fn search_pages_are_kept_apart_by_what_was_searched_for(db: PgPool) {
     assert_eq!(found(&visitor.get("/search?q=cats").await), ["Cats"]);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn views_with_exposed_filters_keep_the_values_in_the_address(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -5432,7 +5432,7 @@ async fn views_with_exposed_filters_keep_the_values_in_the_address(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_view_with_a_value_filter_is_cached_for_each_choice(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -5464,7 +5464,7 @@ async fn a_view_with_a_value_filter_is_cached_for_each_choice(db: PgPool) {
     assert_eq!(count(visitor.get("/sizes").await), 2);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_search_path_cannot_be_taken_by_content_or_a_view(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -5485,7 +5485,7 @@ async fn the_search_path_cannot_be_taken_by_content_or_a_view(db: PgPool) {
     assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn words_that_say_nothing_get_a_message_and_not_an_empty_page(db: PgPool) {
     let visitor = Client::site(&db).await;
     let props = visitor.get("/search?q=%26%7C!").await.props();
@@ -5494,7 +5494,7 @@ async fn words_that_say_nothing_get_a_message_and_not_an_empty_page(db: PgPool) 
     assert_eq!(props["nothing_to_search"], false);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn values_that_a_page_does_not_read_do_not_make_copies_in_the_cache(db: PgPool) {
     let visitor = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -5558,7 +5558,7 @@ async fn preview_link(editor: &Client, id: &str, days: i64) -> String {
     link.strip_prefix("http://localhost").unwrap().to_owned()
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_preview_link_shows_the_draft_to_anyone_and_is_kept_out_of_search(db: PgPool) {
     let (visitor, _, ada, id) = live_with_draft(&db).await;
     let url = preview_link(&ada, &id, 7).await;
@@ -5583,7 +5583,7 @@ async fn a_preview_link_shows_the_draft_to_anyone_and_is_kept_out_of_search(db: 
     assert_eq!(visitor.get("/hello").await.props()["node"]["title"], "Live");
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn only_a_hash_of_the_preview_token_is_stored(db: PgPool) {
     let (_, _, ada, id) = live_with_draft(&db).await;
     let url = preview_link(&ada, &id, 7).await;
@@ -5603,7 +5603,7 @@ async fn only_a_hash_of_the_preview_token_is_stored(db: PgPool) {
     assert_eq!(stored, 1);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn revoked_expired_and_unknown_preview_links_look_the_same(db: PgPool) {
     let (visitor, _, ada, id) = live_with_draft(&db).await;
     let revoked = preview_link(&ada, &id, 7).await;
@@ -5632,7 +5632,7 @@ async fn revoked_expired_and_unknown_preview_links_look_the_same(db: PgPool) {
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn people_who_cannot_edit_cannot_make_preview_links_or_schedules(db: PgPool) {
     let (visitor, _, _, id) = live_with_draft(&db).await;
     User::create(&db, "member", PASSWORD, &[]).await.unwrap();
@@ -5654,7 +5654,7 @@ async fn people_who_cannot_edit_cannot_make_preview_links_or_schedules(db: PgPoo
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_preview_of_unsaved_changes_saves_nothing(db: PgPool) {
     let (_, admin, _, id) = live_with_draft(&db).await;
     let before: i64 = sqlx::query_scalar("SELECT count(*) FROM revision")
@@ -5683,7 +5683,7 @@ async fn a_preview_of_unsaved_changes_saves_nothing(db: PgPool) {
     assert_eq!(before, after);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn an_unsaved_preview_needs_the_right_to_edit(db: PgPool) {
     let (visitor, _, _, id) = live_with_draft(&db).await;
     let data = article("Nope", None).to_string();
@@ -5696,7 +5696,7 @@ async fn an_unsaved_preview_needs_the_right_to_edit(db: PgPool) {
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn two_versions_can_be_compared_on_the_history_page(db: PgPool) {
     let (visitor, admin, _, id) = live_with_draft(&db).await;
     let history = admin.get(&format!("/node/{id}/history")).await.props();
@@ -5735,7 +5735,7 @@ async fn two_versions_can_be_compared_on_the_history_page(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_scheduled_change_is_made_by_the_task_and_shown_on_the_page(db: PgPool) {
     setup(&db, "admin", PASSWORD).await.unwrap();
     let app = App::new(
@@ -5787,7 +5787,7 @@ async fn a_scheduled_change_is_made_by_the_task_and_shown_on_the_page(db: PgPool
         .execute(&db)
         .await
         .unwrap();
-    let mut system = rustpal_system::System::new(db.clone());
+    let mut system = drust_system::System::new(db.clone());
     for task in app.modules().scheduled_tasks() {
         system.add_task(task);
     }
@@ -5799,7 +5799,7 @@ async fn a_scheduled_change_is_made_by_the_task_and_shown_on_the_page(db: PgPool
     assert!(list["nodes"][0]["scheduled"].is_null());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_waiting_schedule_can_be_cancelled(db: PgPool) {
     let (_, admin, _, id) = live_with_draft(&db).await;
     let form = admin.get(&format!("/node/{id}/edit")).await.props();
@@ -5829,7 +5829,7 @@ async fn a_waiting_schedule_can_be_cancelled(db: PgPool) {
     assert_eq!(listed["schedules"], json!([]));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_history_of_an_anonymous_visitor_does_not_count_versions_a_transition_would_show(
     db: PgPool,
 ) {
@@ -5896,7 +5896,7 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Captured {
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_preview_request_logs_no_token_at_any_level(db: PgPool) {
     let (visitor, _, ada, id) = live_with_draft(&db).await;
     let url = preview_link(&ada, &id, 7).await;
@@ -5923,7 +5923,7 @@ async fn a_preview_request_logs_no_token_at_any_level(db: PgPool) {
     assert!(!log.contains("not-a-real-token"), "{log}");
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn open_preview_sends_the_editor_to_the_frontend_with_a_link_for_an_hour(db: PgPool) {
     let (visitor, _, ada, id) = live_with_draft(&db).await;
     // Without an address for the type there is nothing to open.

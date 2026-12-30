@@ -1,12 +1,12 @@
 [package]
-name = "rustpal-web"
+name = "drust-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "rustpal"
+name = "drust"
 path = "src/main.rs"
 
 [dependencies]
@@ -16,19 +16,19 @@ axum.workspace = true
 dotenvy.workspace = true
 object_store.workspace = true
 reqwest.workspace = true
-rustpal-api.workspace = true
-rustpal-auth.workspace = true
-rustpal-cache.workspace = true
-rustpal-core.workspace = true
-rustpal-db.workspace = true
-rustpal-entity.workspace = true
-rustpal-extend.workspace = true
-rustpal-layout.workspace = true
-rustpal-mail.workspace = true
-rustpal-media.workspace = true
-rustpal-system.workspace = true
-rustpal-transfer.workspace = true
-rustpal-views.workspace = true
+drust-api.workspace = true
+drust-auth.workspace = true
+drust-cache.workspace = true
+drust-core.workspace = true
+drust-db.workspace = true
+drust-entity.workspace = true
+drust-extend.workspace = true
+drust-layout.workspace = true
+drust-mail.workspace = true
+drust-media.workspace = true
+drust-system.workspace = true
+drust-transfer.workspace = true
+drust-views.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 time.workspace = true
@@ -43,7 +43,7 @@ tracing-subscriber.workspace = true
 image.workspace = true
 openidconnect.workspace = true
 tokio = { workspace = true, features = ["net", "rt-multi-thread"] }
-rustpal-webhooks.workspace = true
+drust-webhooks.workspace = true
 tower.workspace = true
 url.workspace = true
 

@@ -1,9 +1,9 @@
 #![allow(clippy::unwrap_used)]
 
-use rustpal_auth::{
+use drust_auth::{
     Account, Error, Permission, PermissionId, PermissionRegistry, Role, RoleId, Roles,
 };
-use rustpal_cache::{Cache, Snapshot};
+use drust_cache::{Cache, Snapshot};
 use sqlx::PgPool;
 
 const EDIT: PermissionId = PermissionId::new("edit any article content");
@@ -25,7 +25,7 @@ async fn load(db: &PgPool) -> Roles {
     Roles::load(&mut db.acquire().await.unwrap()).await.unwrap()
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn roles_survive_a_reload(db: PgPool) {
     let editor = RoleId::new("editor").unwrap();
     let admin = RoleId::new("administrator").unwrap();
@@ -54,7 +54,7 @@ async fn roles_survive_a_reload(db: PgPool) {
     assert!(load(&db).await.get(&editor).is_none());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_failed_update_saves_nothing(db: PgPool) {
     let editor = RoleId::new("editor").unwrap();
     let result = Roles::update(&db, |roles| {
@@ -66,7 +66,7 @@ async fn a_failed_update_saves_nothing(db: PgPool) {
     assert!(load(&db).await.get(&editor).is_none());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn concurrent_updates_are_all_kept(db: PgPool) {
     let add = |id: &'static str| {
         let db = db.clone();
@@ -80,7 +80,7 @@ async fn concurrent_updates_are_all_kept(db: PgPool) {
     assert_eq!(load(&db).await.iter().count(), 5);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn changing_roles_invalidates_cached_access(db: PgPool) {
     let access = load(&db)
         .await

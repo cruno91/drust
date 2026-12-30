@@ -2,10 +2,10 @@
 
 use std::sync::Arc;
 
-use rustpal_auth::PermissionRegistry;
-use rustpal_core::{EntityId, FieldValue};
-use rustpal_entity::{Content, ContentType, Error, FieldDefinition, Node, State, Vocabulary};
-use rustpal_views::{Bound, Filter, Sort, SortBy, View, Views};
+use drust_auth::PermissionRegistry;
+use drust_core::{EntityId, FieldValue};
+use drust_entity::{Content, ContentType, Error, FieldDefinition, Node, State, Vocabulary};
+use drust_views::{Bound, Filter, Sort, SortBy, View, Views};
 use sqlx::PgPool;
 
 fn event() -> ContentType {
@@ -100,7 +100,7 @@ fn view(filters: Vec<Filter>) -> View {
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn filters_narrow_the_list(db: PgPool) {
     let site = Site::new(&db).await;
     let rust = site.content.add_term(&tags(), "Rust").await.unwrap();
@@ -198,7 +198,7 @@ async fn filters_narrow_the_list(db: PgPool) {
     assert_eq!(site.titles(&view(both)).await, ["Big conference"]);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn values_cannot_change_the_query(db: PgPool) {
     let site = Site::new(&db).await;
     site.add("Event", &[]).await;
@@ -219,7 +219,7 @@ async fn values_cannot_change_the_query(db: PgPool) {
     assert_eq!(site.titles(&view).await, ["Event"]);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn numbers_sort_as_numbers_and_missing_values_come_last(db: PgPool) {
     let site = Site::new(&db).await;
     for (title, seats) in [("Hundred", Some(100)), ("None", None), ("Nine", Some(9))] {
@@ -236,7 +236,7 @@ async fn numbers_sort_as_numbers_and_missing_values_come_last(db: PgPool) {
     assert_eq!(site.titles(&view).await, ["Hundred", "Nine", "None"]);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn pages_count_only_published_content(db: PgPool) {
     let site = Site::new(&db).await;
     for title in ["a", "b", "c"] {
@@ -262,7 +262,7 @@ async fn pages_count_only_published_content(db: PgPool) {
     assert_eq!(site.views.run(&view, 1).await.unwrap().pages, 1);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn views_are_stored_at_a_path_of_their_own(db: PgPool) {
     let site = Site::new(&db).await;
     let none = PermissionRegistry::default();
@@ -303,7 +303,7 @@ async fn views_are_stored_at_a_path_of_their_own(db: PgPool) {
     ));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn mistakes_are_reported_by_field(db: PgPool) {
     let site = Site::new(&db).await;
     let mut wrong = view(vec![
@@ -352,7 +352,7 @@ async fn mistakes_are_reported_by_field(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn terms_follow_changes_to_content_and_its_type(db: PgPool) {
     let site = Site::new(&db).await;
     let id = site.content.add_term(&tags(), "Rust").await.unwrap();

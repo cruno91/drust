@@ -1,16 +1,16 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use rustpal_auth::{PermissionId, PermissionRegistry, Role, RoleId, Roles};
-use rustpal_core::EntityId;
-use rustpal_entity::{
+use drust_auth::{PermissionId, PermissionRegistry, Role, RoleId, Roles};
+use drust_core::EntityId;
+use drust_entity::{
     AccountSettings, Content, ContentType, Error as EntityError, LANGCODE, NODE_LIST_TAG,
     TypeContext, Vocabulary, WORKFLOW_PREFIX, Workflow, check_used_states, config,
     index_references, insert_term, set_published,
 };
-use rustpal_extend::{Modules, SiteDefinition};
-use rustpal_layout::{Block, Known as KnownLayout, Layout, Menu, Site};
-use rustpal_media::{IMAGE_STYLE_PREFIX, ImageStyle};
-use rustpal_views::{Known as KnownContent, View};
+use drust_extend::{Modules, SiteDefinition};
+use drust_layout::{Block, Known as KnownLayout, Layout, Menu, Site};
+use drust_media::{IMAGE_STYLE_PREFIX, ImageStyle};
+use drust_views::{Known as KnownContent, View};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
@@ -198,8 +198,8 @@ pub async fn import(
         ));
     } else if format > FORMAT {
         report.problems.push(format!(
-            "{EXPORT}.json has a format this version of Rustpal does not know. \
-             Update Rustpal, or export the files again."
+            "{EXPORT}.json has a format this version of drust does not know. \
+             Update drust, or export the files again."
         ));
     }
     if report.problems.is_empty() && report.has_changes() {
@@ -602,10 +602,10 @@ async fn apply(
     let mut forgotten = Vec::new();
     if let Some(accounts) = &accounts {
         let old = content.account_settings().await?;
-        forgotten = rustpal_entity::removed_fields(&old, accounts);
-        let answers = rustpal_entity::answers_to(db, &forgotten).await?;
+        forgotten = drust_entity::removed_fields(&old, accounts);
+        let answers = drust_entity::answers_to(db, &forgotten).await?;
         // Answers that an older removal left behind, under an ID that is new.
-        forgotten.extend(rustpal_entity::added_fields(&old, accounts));
+        forgotten.extend(drust_entity::added_fields(&old, accounts));
         for field in old
             .fields
             .iter()
@@ -674,7 +674,7 @@ async fn apply(
         config::delete(db, &change.name).await?;
     }
     roles.store(db).await?;
-    rustpal_entity::delete_answers(db, &forgotten).await?;
+    drust_entity::delete_answers(db, &forgotten).await?;
     for content_type in &types {
         if written.contains(&format!("content_type.{}", content_type.id)) {
             index_references(db, content_type, None).await?;
@@ -706,11 +706,11 @@ async fn apply(
     }
 
     // Types, vocabularies and the search language decide what is searchable.
-    rustpal_entity::enqueue_reindex(db).await?;
+    drust_entity::enqueue_reindex(db).await?;
     let names = current.keys().chain(items.keys());
     let mut tags: Vec<_> = names.map(|name| name.replacen('.', ":", 1)).collect();
     tags.push(NODE_LIST_TAG.to_owned());
-    rustpal_cache::invalidate(db, &tags).await?;
+    drust_cache::invalidate(db, &tags).await?;
     Ok(())
 }
 

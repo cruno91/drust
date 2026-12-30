@@ -1,15 +1,15 @@
 # Writing a module
 
 A module is a Rust type that implements `Module` from the `extend` crate. It's compiled into the
-`rustpal` program, so modules can't be installed while the site is running. Every method has a
+`drust` program, so modules can't be installed while the site is running. Every method has a
 default, so a module only writes what it adds.
 
 ## A minimal module
 
 ```rust
 use std::sync::Arc;
-use rustpal_auth::{Permission, PermissionId};
-use rustpal_extend::{AdminLink, Module, SiteDefinition};
+use drust_auth::{Permission, PermissionId};
+use drust_extend::{AdminLink, Module, SiteDefinition};
 
 const VIEW_WEATHER: PermissionId = PermissionId::new("view the weather");
 
@@ -35,7 +35,7 @@ impl Module for Weather {
 ```
 
 To turn it on, add it to `added_modules` in `crates/web/src/main.rs`. A site can also pass modules to
-`rustpal_web::modules_with` and `App::with_modules` itself, as the tests do.
+`drust_web::modules_with` and `App::with_modules` itself, as the tests do.
 
 ## What a module can add
 
@@ -86,7 +86,7 @@ depend on the data, such as who owns an item.
 | `Reply::page` | A page for this visitor only |
 | `Reply::invalid` | Showing a form again with errors (status 422) |
 | `Reply::redirect` | Status 303, only to a path on this site. `//host` and addresses with a scheme are refused, and non-ASCII characters are written as `%XX` |
-| `Reply::cached` | The same page for every visitor without an account. Give it the cache tags of the data it shows, and call `rustpal_cache::invalidate` when that data changes |
+| `Reply::cached` | The same page for every visitor without an account. Give it the cache tags of the data it shows, and call `drust_cache::invalidate` when that data changes |
 
 ### What you get for free
 

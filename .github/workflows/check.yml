@@ -23,17 +23,17 @@ jobs:
       postgres:
         image: postgres:18
         env:
-          POSTGRES_USER: rustpal
-          POSTGRES_PASSWORD: rustpal
+          POSTGRES_USER: drust
+          POSTGRES_PASSWORD: drust
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U rustpal"
+          --health-cmd "pg_isready -U drust"
           --health-interval 2s
           --health-timeout 5s
           --health-retries 30
     env:
-      DATABASE_URL: postgres://rustpal:rustpal@localhost:5432/rustpal
+      DATABASE_URL: postgres://drust:drust@localhost:5432/drust
       # The browser's container has to reach the site from outside.
       E2E_BIND: 0.0.0.0
     steps:

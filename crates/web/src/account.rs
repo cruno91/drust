@@ -6,11 +6,11 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Redirect, Response},
 };
-use rustpal_auth::{
+use drust_auth::{
     ApiToken, CANCEL_OWN_ACCOUNT, EmailChange as AuthEmailChange, Error as AuthError, TOKEN_DAYS,
     User, UserId,
 };
-use rustpal_entity::{Fields, referenced_ids};
+use drust_entity::{Fields, referenced_ids};
 use serde::Deserialize;
 use serde_json::{Value, json};
 

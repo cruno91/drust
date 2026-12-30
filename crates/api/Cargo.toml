@@ -1,5 +1,5 @@
 [package]
-name = "rustpal-api"
+name = "drust-api"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,12 +8,12 @@ publish.workspace = true
 [dependencies]
 axum.workspace = true
 moka.workspace = true
-rustpal-auth.workspace = true
-rustpal-core.workspace = true
-rustpal-entity.workspace = true
-rustpal-layout.workspace = true
-rustpal-media.workspace = true
-rustpal-views.workspace = true
+drust-auth.workspace = true
+drust-core.workspace = true
+drust-entity.workspace = true
+drust-layout.workspace = true
+drust-media.workspace = true
+drust-views.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -27,7 +27,7 @@ url.workspace = true
 image.workspace = true
 jsonschema.workspace = true
 object_store.workspace = true
-rustpal-db.workspace = true
+drust-db.workspace = true
 tokio.workspace = true
 tower.workspace = true
 

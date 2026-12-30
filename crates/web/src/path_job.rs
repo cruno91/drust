@@ -4,9 +4,9 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use rustpal_core::Plugin;
-use rustpal_entity::Content;
-use rustpal_system::{JobError, JobHandler, describe, enqueue};
+use drust_core::Plugin;
+use drust_entity::Content;
+use drust_system::{JobError, JobHandler, describe, enqueue};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 

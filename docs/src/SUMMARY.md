@@ -33,7 +33,7 @@
 
 # Development
 
-- [Working on Rustpal](development.md)
+- [Working on drust](development.md)
 - [Testing](testing.md)
 - [Writing a module](modules.md)
 - [Architecture](architecture.md)

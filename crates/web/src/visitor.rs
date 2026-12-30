@@ -5,11 +5,11 @@ use axum::{
     http::{HeaderName, StatusCode, header},
     response::{Html, IntoResponse, Response},
 };
-use rustpal_auth::{Account, AccountPermissions, PermissionId, User};
-use rustpal_core::{CacheMetadata, Renderable};
-use rustpal_entity::Head;
-use rustpal_extend::Modules;
-use rustpal_layout::{BuiltBlock, Site};
+use drust_auth::{Account, AccountPermissions, PermissionId, User};
+use drust_core::{CacheMetadata, Renderable};
+use drust_entity::Head;
+use drust_extend::Modules;
+use drust_layout::{BuiltBlock, Site};
 use serde_json::{Value, json};
 
 use crate::{Assets, Error, Result, renderer::Rendered};

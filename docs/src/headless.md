@@ -1,6 +1,6 @@
 # Headless frontends
 
-Rustpal can serve its own pages, or act as the backend for a separate frontend (Next.js, Astro,
+drust can serve its own pages, or act as the backend for a separate frontend (Next.js, Astro,
 SvelteKit, a mobile app and so on) through the [REST API](api.md). This page covers what a headless
 setup needs beyond reading content.
 

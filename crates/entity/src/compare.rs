@@ -1,6 +1,6 @@
 //! What differs between two versions of a node.
 
-use rustpal_core::FieldValue;
+use drust_core::FieldValue;
 use serde::Serialize;
 use similar::{ChangeTag, TextDiff};
 

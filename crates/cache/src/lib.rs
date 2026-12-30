@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use rustpal_core::CacheMetadata;
+use drust_core::CacheMetadata;
 use sqlx::{PgConnection, PgPool};
 
 /// A point in time in the database.

@@ -1,6 +1,6 @@
-use rustpal_auth::{Account, AccountPermissions, Permission, PermissionId};
-use rustpal_core::Access;
-use rustpal_entity::can_write_content;
+use drust_auth::{Account, AccountPermissions, Permission, PermissionId};
+use drust_core::Access;
+use drust_entity::can_write_content;
 
 use crate::Media;
 

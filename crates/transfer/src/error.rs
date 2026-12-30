@@ -9,11 +9,11 @@ pub enum Error {
     #[error("{0} is not valid JSON")]
     Json(PathBuf, #[source] serde_json::Error),
     #[error(transparent)]
-    Entity(#[from] rustpal_entity::Error),
+    Entity(#[from] drust_entity::Error),
     #[error(transparent)]
-    Auth(#[from] rustpal_auth::Error),
+    Auth(#[from] drust_auth::Error),
     #[error(transparent)]
-    Module(#[from] rustpal_extend::Error),
+    Module(#[from] drust_extend::Error),
     #[error("database query failed")]
     Database(#[from] sqlx::Error),
 }

@@ -285,7 +285,7 @@ for (const theme of themes) {
         id: 'work',
         label: 'Work account',
         issuer: 'https://id.example.com',
-        clientId: 'rustpal',
+        clientId: 'drust',
         clientSecret: 'secret',
         enabled: true,
       },

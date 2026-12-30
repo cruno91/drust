@@ -6,8 +6,8 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use rustpal_core::{EntityId, FieldValue, LinkValue, MetaValue};
-use rustpal_entity::{ContentType, FieldDefinition, Node, Operation, State as ContentState};
+use drust_core::{EntityId, FieldValue, LinkValue, MetaValue};
+use drust_entity::{ContentType, FieldDefinition, Node, Operation, State as ContentState};
 use serde_json::{Map, Value};
 
 use crate::{
@@ -130,7 +130,7 @@ async fn save(api: &Api, caller: &Caller, node: Node) -> Result<EntityId> {
         .save_as(node, &caller.account, &caller.permissions, "")
         .await;
     match saved {
-        Err(rustpal_entity::Error::Denied) => {
+        Err(drust_entity::Error::Denied) => {
             let options = allowed_states(api, caller, &before).await?;
             let detail = if options.is_empty() {
                 "You may not change the state of this content.".to_owned()

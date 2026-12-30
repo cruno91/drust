@@ -3,8 +3,8 @@
 use std::{sync::Arc, time::Duration};
 
 use async_trait::async_trait;
-use rustpal_core::{ContentEvent, ContentSubscriber, Plugin, SubscriberError};
-use rustpal_system::{CheckResult, ScheduledTask, Severity, StatusCheck};
+use drust_core::{ContentEvent, ContentSubscriber, Plugin, SubscriberError};
+use drust_system::{CheckResult, ScheduledTask, Severity, StatusCheck};
 
 use crate::{Key, Webhooks};
 
@@ -33,8 +33,7 @@ impl ContentSubscriber for Subscriber {
     }
 
     async fn handle(&self, event: &ContentEvent) -> Result<(), SubscriberError> {
-        let failed =
-            |error: &dyn std::error::Error| SubscriberError(rustpal_system::describe(error));
+        let failed = |error: &dyn std::error::Error| SubscriberError(drust_system::describe(error));
         let ids = sqlx::query_scalar!(
             "SELECT id FROM webhook
             WHERE active AND $1 = ANY(events)
@@ -69,7 +68,7 @@ impl ScheduledTask for Prune {
     fn every(&self) -> Duration {
         Duration::from_secs(60 * 60)
     }
-    async fn run(&self) -> rustpal_system::Result<()> {
+    async fn run(&self) -> drust_system::Result<()> {
         sqlx::query!(
             "DELETE FROM webhook_delivery WHERE id IN (
                 SELECT id FROM (
@@ -161,7 +160,7 @@ impl WebhookStatus {
                 Severity::Problem,
                 format!(
                     "Webhooks could not be checked: {}",
-                    rustpal_system::describe(&error)
+                    drust_system::describe(&error)
                 ),
             )],
         }

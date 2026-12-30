@@ -1,6 +1,6 @@
-# Rustpal
+# drust
 
-Rustpal is a content management system written in Rust, with a Svelte frontend. It borrows the
+drust is a content management system written in Rust, with a Svelte frontend. It borrows the
 ideas that make Drupal good at structured content (content types with fields, taxonomy, views,
 roles and permissions, modules and cache tags) and builds them as strongly typed Rust instead of
 translating PHP line by line.
@@ -30,6 +30,6 @@ translating PHP line by line.
 - Setting up a real site? Read [Deploying](production.md) and [Configuration](configuration.md).
 - Building a frontend or an integration? See the [REST API](api.md) and
   [Headless frontends](headless.md).
-- Want to extend Rustpal? Read [Writing a module](modules.md) and [Architecture](architecture.md).
+- Want to extend drust? Read [Writing a module](modules.md) and [Architecture](architecture.md).
 
-Rustpal is licensed under GPL-2.0-or-later.
+drust is licensed under the [MIT License](https://github.com/cruno91/drust/blob/main/LICENSE).

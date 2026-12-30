@@ -1,4 +1,4 @@
-//! Types and traits shared by every Rustpal crate.
+//! Types and traits shared by every drust crate.
 
 mod access;
 mod cache;

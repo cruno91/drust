@@ -1,5 +1,5 @@
 use axum::{Json, extract::State};
-use rustpal_entity::{ACCESS_CONTENT, ContentType, FieldDefinition, Vocabulary, Workflow};
+use drust_entity::{ACCESS_CONTENT, ContentType, FieldDefinition, Vocabulary, Workflow};
 use serde_json::{Map, Value, json};
 
 use crate::{Api, BASE_PATH, caller::Caller, content::MAX_LIMIT, problem::Result};
@@ -748,7 +748,7 @@ fn build(types: &[ContentType], vocabularies: &[Vocabulary], workflows: &[Workfl
     }
     json!({
         "openapi": "3.1.0",
-        "info": { "title": "Rustpal", "version": "1" },
+        "info": { "title": "drust", "version": "1" },
         "servers": [{ "url": BASE_PATH }],
         // A token is only needed for what is not public.
         "security": [{}, { "token": [] }],

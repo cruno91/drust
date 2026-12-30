@@ -7,9 +7,9 @@ use axum::{
     http::{StatusCode, header},
     response::{IntoResponse, Redirect, Response},
 };
-use rustpal_core::EntityId;
-use rustpal_entity::{Error as EntityError, Operation};
-use rustpal_media::{
+use drust_core::EntityId;
+use drust_entity::{Error as EntityError, Operation};
+use drust_media::{
     ADMINISTER_IMAGE_STYLES, CREATE_MEDIA, Error as MediaError, ImageStyle, Media, MediaFile,
     OpenFile, PAGE_SIZE, Upload,
 };
@@ -89,7 +89,7 @@ pub(crate) fn props_in(media: &Media, style: Option<&ImageStyle>) -> Value {
 }
 
 fn require_library(visitor: &Visitor) -> Result<()> {
-    if rustpal_media::can_browse(&visitor.permissions) {
+    if drust_media::can_browse(&visitor.permissions) {
         Ok(())
     } else {
         Err(Error::Denied)
@@ -375,7 +375,7 @@ async fn styles_props(app: &App) -> Result<Value> {
     Ok(json!({ "styles": styles }))
 }
 
-fn uses_style(content_type: &rustpal_entity::ContentType, id: &str) -> bool {
+fn uses_style(content_type: &drust_entity::ContentType, id: &str) -> bool {
     content_type
         .fields
         .iter()

@@ -1,12 +1,12 @@
 #![allow(clippy::unwrap_used)]
 
 use async_trait::async_trait;
-use rustpal_auth::{
+use drust_auth::{
     Account, AccountPermissions, PermissionId, PermissionRegistry, Role, RoleId, Roles, User,
     UserId,
 };
-use rustpal_core::{EntityId, EventListener, FieldValue};
-use rustpal_entity::{
+use drust_core::{EntityId, EventListener, FieldValue};
+use drust_entity::{
     Content, ContentType, DiffKind, Error, FieldDefinition, Node, NodePresave, PreviewKind,
     ScheduleState, State, Transition, Workflow, WorkflowState, compare, permissions,
     workflow_permissions,
@@ -98,9 +98,9 @@ struct Refuse;
 
 #[async_trait]
 impl EventListener<NodePresave> for Refuse {
-    async fn handle(&self, event: &mut NodePresave) -> rustpal_core::Result<()> {
+    async fn handle(&self, event: &mut NodePresave) -> drust_core::Result<()> {
         if event.0.title == "Bad" && event.0.state == State::new("published") {
-            return Err(rustpal_core::Error::Listener("no".into()));
+            return Err(drust_core::Error::Listener("no".into()));
         }
         Ok(())
     }
@@ -195,7 +195,7 @@ async fn in_review(content: &Content) -> (EntityId, Node, i64) {
     (id, node, revision)
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_due_schedule_publishes_the_approved_version_once(db: PgPool) {
     let content = site(&db).await;
     let (_, _, account, perms) = person(&db, "ada", &ALL).await;
@@ -220,7 +220,7 @@ async fn a_due_schedule_publishes_the_approved_version_once(db: PgPool) {
     assert_eq!(schedules[0].state, ScheduleState::Done);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_future_schedule_does_not_run(db: PgPool) {
     let content = site(&db).await;
     let (_, _, account, perms) = person(&db, "ada", &ALL).await;
@@ -234,7 +234,7 @@ async fn a_future_schedule_does_not_run(db: PgPool) {
     assert_eq!(content.scheduled_ids().await.unwrap(), [id.0]);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_approved_version_goes_live_and_a_newer_draft_keeps_waiting(db: PgPool) {
     let content = site(&db).await;
     let (_, _, account, perms) = person(&db, "ada", &ALL).await;
@@ -266,7 +266,7 @@ async fn the_approved_version_goes_live_and_a_newer_draft_keeps_waiting(db: PgPo
     assert_eq!(draft.title, "Terms 3");
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn newer_changes_to_content_that_was_never_live_stop_the_schedule(db: PgPool) {
     let content = site(&db).await;
     let (_, _, account, perms) = person(&db, "ada", &ALL).await;
@@ -284,7 +284,7 @@ async fn newer_changes_to_content_that_was_never_live_stop_the_schedule(db: PgPo
     assert_eq!(live.title, "Terms, newer");
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_revoked_permission_stops_the_schedule_and_says_why(db: PgPool) {
     let content = site(&db).await;
     let (_, role, account, perms) = person(&db, "ada", &ALL).await;
@@ -310,7 +310,7 @@ async fn a_revoked_permission_stops_the_schedule_and_says_why(db: PgPool) {
     assert!(content.run_due_schedules(50).await.unwrap().is_empty());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_deleted_account_stops_the_schedule(db: PgPool) {
     let content = site(&db).await;
     let (user, _, account, perms) = person(&db, "ada", &ALL).await;
@@ -329,7 +329,7 @@ async fn a_deleted_account_stops_the_schedule(db: PgPool) {
     assert!(runs[0].result.is_err());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_transition_removed_from_the_workflow_fails_without_a_crash(db: PgPool) {
     let content = site(&db).await;
     let (_, _, account, perms) = person(&db, "ada", &ALL).await;
@@ -350,7 +350,7 @@ async fn a_transition_removed_from_the_workflow_fails_without_a_crash(db: PgPool
     assert!(!content.load(id).await.unwrap().unwrap().is_published());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn scheduling_needs_the_transition_permission(db: PgPool) {
     let content = site(&db).await;
     let granted = &ALL[..6];
@@ -362,7 +362,7 @@ async fn scheduling_needs_the_transition_permission(db: PgPool) {
     assert!(matches!(result, Err(Error::Invalid(errors)) if errors.contains_key("transition")));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn scheduling_needs_the_right_to_edit(db: PgPool) {
     let content = site(&db).await;
     let (_, _, account, perms) = person(&db, "ada", &["access content"]).await;
@@ -373,7 +373,7 @@ async fn scheduling_needs_the_right_to_edit(db: PgPool) {
     assert!(matches!(result, Err(Error::Denied)));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_time_in_the_past_or_a_revision_of_other_content_is_refused(db: PgPool) {
     let content = site(&db).await;
     let (_, _, account, perms) = person(&db, "ada", &ALL).await;
@@ -390,7 +390,7 @@ async fn a_time_in_the_past_or_a_revision_of_other_content_is_refused(db: PgPool
     assert!(matches!(foreign, Err(Error::NotFound)));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_schedule_can_be_cancelled_and_goes_with_the_node(db: PgPool) {
     let content = site(&db).await;
     let (_, _, account, perms) = person(&db, "ada", &ALL).await;
@@ -416,7 +416,7 @@ async fn a_schedule_can_be_cancelled_and_goes_with_the_node(db: PgPool) {
     assert_eq!(left, 0);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn at_most_the_limit_runs_at_once(db: PgPool) {
     let content = site(&db).await;
     let (_, _, account, perms) = person(&db, "ada", &ALL).await;
@@ -431,7 +431,7 @@ async fn at_most_the_limit_runs_at_once(db: PgPool) {
     assert_eq!(content.run_due_schedules(2).await.unwrap().len(), 2);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_preview_token_shows_the_latest_draft_of_its_node_only(db: PgPool) {
     let content = site(&db).await;
     let (_, _, account, perms) = person(&db, "ada", &ALL).await;
@@ -452,7 +452,7 @@ async fn a_preview_token_shows_the_latest_draft_of_its_node_only(db: PgPool) {
     assert_eq!(content.preview_links(&node).await.unwrap().len(), 1);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn expired_revoked_and_unknown_tokens_all_give_nothing(db: PgPool) {
     let content = site(&db).await;
     let (_, _, account, perms) = person(&db, "ada", &ALL).await;
@@ -479,7 +479,7 @@ async fn expired_revoked_and_unknown_tokens_all_give_nothing(db: PgPool) {
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn only_someone_who_can_edit_makes_a_preview_link(db: PgPool) {
     let content = site(&db).await;
     let (_, _, account, perms) = person(&db, "ada", &["access content"]).await;
@@ -495,7 +495,7 @@ async fn only_someone_who_can_edit_makes_a_preview_link(db: PgPool) {
     assert!(matches!(long, Err(Error::Invalid(_))));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn compare_marks_what_changed_between_versions(db: PgPool) {
     let content = site(&db).await;
     let mut node = Node::new("page", None);
@@ -548,7 +548,7 @@ async fn compare_marks_what_changed_between_versions(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn an_older_approval_never_replaces_a_newer_version_that_was_published(db: PgPool) {
     let content = site(&db).await;
     let (_, _, account, perms) = person(&db, "ada", &ALL).await;
@@ -575,7 +575,7 @@ async fn an_older_approval_never_replaces_a_newer_version_that_was_published(db:
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn without_a_workflow_a_save_after_scheduling_is_not_overwritten(db: PgPool) {
     let content = site(&db).await;
     let (_, _, account, perms) = person(&db, "ada", &ALL).await;
@@ -602,7 +602,7 @@ async fn without_a_workflow_a_save_after_scheduling_is_not_overwritten(db: PgPoo
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_schedule_that_a_module_refuses_does_not_block_the_ones_after_it(db: PgPool) {
     let mut content = site(&db).await;
     content.presave.listen(0, std::sync::Arc::new(Refuse));
@@ -643,7 +643,7 @@ async fn a_schedule_that_a_module_refuses_does_not_block_the_ones_after_it(db: P
     assert_eq!(left[0].state, ScheduleState::Failed);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_scheduled_publish_is_put_in_the_search_index_like_any_save(db: PgPool) {
     let content = site(&db).await;
     let (_, _, account, perms) = person(&db, "ada", &ALL).await;
@@ -668,7 +668,7 @@ async fn a_scheduled_publish_is_put_in_the_search_index_like_any_save(db: PgPool
     assert_eq!(indexed(db.clone()).await, 1);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_preview_link_stops_when_its_maker_can_no_longer_edit(db: PgPool) {
     let content = site(&db).await;
     let (user, role, account, perms) = person(&db, "ada", &ALL).await;
@@ -715,7 +715,7 @@ async fn published(content: &Content, title: &str) -> (EntityId, Node, i64) {
     (id, node, revision)
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_scheduled_takedown_happens_even_after_a_fix_was_published(db: PgPool) {
     let content = site(&db).await;
     let (_, _, account, perms) = person(&db, "ada", &ALL).await;
@@ -738,7 +738,7 @@ async fn a_scheduled_takedown_happens_even_after_a_fix_was_published(db: PgPool)
     assert_eq!(live.title, "Sale, fixed");
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_takedown_that_the_scheduler_may_not_make_from_the_live_state_fails(db: PgPool) {
     let content = site(&db).await;
     let (_, role, account, perms) = person(&db, "ada", &ALL).await;
@@ -762,7 +762,7 @@ async fn a_takedown_that_the_scheduler_may_not_make_from_the_live_state_fails(db
     assert!(content.load(id).await.unwrap().unwrap().is_published());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn without_a_workflow_a_takedown_also_applies_to_what_is_live_now(db: PgPool) {
     let content = site(&db).await;
     let (_, _, account, perms) = person(&db, "ada", &ALL).await;
@@ -789,7 +789,7 @@ async fn without_a_workflow_a_takedown_also_applies_to_what_is_live_now(db: PgPo
     assert_eq!(live.title, "Offer, fixed");
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_reason_names_what_stopped_the_schedule(db: PgPool) {
     let content = site(&db).await;
     let (_, _, account, perms) = person(&db, "ada", &ALL).await;
@@ -830,7 +830,7 @@ async fn the_reason_names_what_stopped_the_schedule(db: PgPool) {
     assert_eq!(runs[0].result, Err(changed.to_owned()));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn deleting_the_node_while_its_schedule_runs_does_not_deadlock(db: PgPool) {
     let content = site(&db).await;
     let (_, _, account, perms) = person(&db, "ada", &ALL).await;
@@ -861,7 +861,7 @@ async fn deleting_the_node_while_its_schedule_runs_does_not_deadlock(db: PgPool)
     assert!(runs.unwrap().iter().all(|run| run.result.is_err()));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_scheduled_publish_sends_a_published_event_and_a_failed_one_sends_none(db: PgPool) {
     let mut content = site(&db).await;
     content.presave.listen(0, std::sync::Arc::new(Refuse));
@@ -870,13 +870,13 @@ async fn a_scheduled_publish_sends_a_published_event_and_a_failed_one_sends_none
         let payloads = sqlx::query_scalar::<_, serde_json::Value>(
             "SELECT payload FROM jobs WHERE kind = $1 ORDER BY id",
         )
-        .bind(rustpal_entity::CONTENT_EVENT_JOB)
+        .bind(drust_entity::CONTENT_EVENT_JOB)
         .fetch_all(&db)
         .await
         .unwrap();
         payloads
             .into_iter()
-            .map(|payload| serde_json::from_value::<rustpal_core::ContentEvent>(payload).unwrap())
+            .map(|payload| serde_json::from_value::<drust_core::ContentEvent>(payload).unwrap())
             .collect::<Vec<_>>()
     };
     let (id, node, revision) = in_review(&content).await;
@@ -900,12 +900,12 @@ async fn a_scheduled_publish_sends_a_published_event_and_a_failed_one_sends_none
     // One event, for the page that was published, and none for the refusal.
     assert_eq!(sent.len(), before + 1);
     let last = sent.last().unwrap();
-    assert_eq!(last.kind, rustpal_core::ContentEventKind::Published);
+    assert_eq!(last.kind, drust_core::ContentEventKind::Published);
     assert!(last.live);
     assert_eq!(last.entity, id);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_content_type_refuses_a_preview_address_that_is_not_safe(db: PgPool) {
     let content = site(&db).await;
     let mut kind = page();
@@ -919,7 +919,7 @@ async fn a_content_type_refuses_a_preview_address_that_is_not_safe(db: PgPool) {
     content.create_type(&kind).await.unwrap();
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_scheduled_new_draft_never_replaces_a_newer_draft_with_the_live_page(db: PgPool) {
     let content = site(&db).await;
     let (_, _, account, perms) = person(&db, "ada", &ALL).await;

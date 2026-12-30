@@ -3,10 +3,10 @@
 use std::{sync::Arc, time::Duration};
 
 use async_trait::async_trait;
-use rustpal_core::Plugin;
-use rustpal_entity::{ACCESS_CONTENT, Content, REINDEX_JOB, REINDEX_NODES_JOB, SearchQuery};
-use rustpal_extend::{Access, Reply, Request, Route, RouteError};
-use rustpal_system::{CheckResult, JobError, JobHandler, ScheduledTask, Severity, StatusCheck};
+use drust_core::Plugin;
+use drust_entity::{ACCESS_CONTENT, Content, REINDEX_JOB, REINDEX_NODES_JOB, SearchQuery};
+use drust_extend::{Access, Reply, Request, Route, RouteError};
+use drust_system::{CheckResult, JobError, JobHandler, ScheduledTask, Severity, StatusCheck};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -91,7 +91,7 @@ pub fn reindex_jobs(content: Arc<Content>, db: PgPool) -> Vec<Arc<dyn JobHandler
     ]
 }
 
-fn failed(error: rustpal_entity::Error) -> JobError {
+fn failed(error: drust_entity::Error) -> JobError {
     JobError::Failed(error.to_string())
 }
 
@@ -120,7 +120,7 @@ impl JobHandler for Reindex {
         let After { after, pass } = serde_json::from_value(payload)?;
         // A batch that is run again after its pass has ended or been replaced
         // would start a second chain.
-        if !rustpal_entity::is_current_pass(&self.1, pass)
+        if !drust_entity::is_current_pass(&self.1, pass)
             .await
             .map_err(failed)?
         {
@@ -134,11 +134,11 @@ impl JobHandler for Reindex {
                     .acquire()
                     .await
                     .map_err(|e| JobError::Failed(e.to_string()))?;
-                rustpal_entity::enqueue_reindex_batch(&mut db, next, pass)
+                drust_entity::enqueue_reindex_batch(&mut db, next, pass)
                     .await
                     .map_err(failed)?;
             }
-            None => rustpal_entity::finish_reindex(&self.1, pass)
+            None => drust_entity::finish_reindex(&self.1, pass)
                 .await
                 .map_err(failed)?,
         }
@@ -178,7 +178,7 @@ pub(crate) struct SearchIndex(pub PgPool);
 impl StatusCheck for SearchIndex {
     async fn check(&self) -> Vec<CheckResult> {
         let title = "Search";
-        let counts = rustpal_entity::search_counts(&self.0).await;
+        let counts = drust_entity::search_counts(&self.0).await;
         vec![match counts {
             Err(_) => {
                 CheckResult::new(title, Severity::Problem, "The search index cannot be read.")
@@ -214,13 +214,13 @@ impl ScheduledTask for QueueReindex {
         Duration::from_secs(60 * 60)
     }
 
-    async fn run(&self) -> rustpal_system::Result<()> {
-        let (published, indexed) = rustpal_entity::search_counts(&self.0)
+    async fn run(&self) -> drust_system::Result<()> {
+        let (published, indexed) = drust_entity::search_counts(&self.0)
             .await
             .map_err(listener)?;
         if published != indexed {
             let mut db = self.0.acquire().await?;
-            rustpal_entity::enqueue_reindex_if_idle(&mut db)
+            drust_entity::enqueue_reindex_if_idle(&mut db)
                 .await
                 .map_err(listener)?;
         }
@@ -228,6 +228,6 @@ impl ScheduledTask for QueueReindex {
     }
 }
 
-fn listener(error: rustpal_entity::Error) -> rustpal_system::Error {
-    rustpal_core::Error::Listener(Box::new(error)).into()
+fn listener(error: drust_entity::Error) -> drust_system::Error {
+    drust_core::Error::Listener(Box::new(error)).into()
 }

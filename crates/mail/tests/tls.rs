@@ -11,11 +11,11 @@
 
 use std::{env, fs};
 
+use drust_mail::{Mailer, Message};
 use lettre::{
     AsyncSmtpTransport, AsyncTransport, Message as Email, Tokio1Executor,
     transport::smtp::client::{Certificate, Tls, TlsParameters},
 };
-use rustpal_mail::{Mailer, Message};
 use serde_json::Value;
 
 const HOST: &str = "localhost";

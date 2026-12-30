@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
-use rustpal_auth::{Account, AccountPermissions, Permission, PermissionId};
-use rustpal_core::PluginRegistry;
-use rustpal_entity::{Content, Result};
-use rustpal_media::MediaLibrary;
-use rustpal_views::Views;
+use drust_auth::{Account, AccountPermissions, Permission, PermissionId};
+use drust_core::PluginRegistry;
+use drust_entity::{Content, Result};
+use drust_media::MediaLibrary;
+use drust_views::Views;
 use sqlx::PgPool;
 
 use crate::{BlockType, block_types};

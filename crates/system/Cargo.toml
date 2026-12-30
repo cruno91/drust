@@ -1,5 +1,5 @@
 [package]
-name = "rustpal-system"
+name = "drust-system"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -7,8 +7,8 @@ publish.workspace = true
 
 [dependencies]
 async-trait.workspace = true
-rustpal-auth.workspace = true
-rustpal-core.workspace = true
+drust-auth.workspace = true
+drust-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
@@ -19,7 +19,7 @@ tracing-subscriber.workspace = true
 
 [dev-dependencies]
 log = "0.4"
-rustpal-db.workspace = true
+drust-db.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 
 [lints]

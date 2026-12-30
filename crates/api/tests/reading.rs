@@ -4,12 +4,12 @@ mod common;
 
 use axum::http::StatusCode;
 use common::Site;
-use rustpal_core::{EntityId, FieldValue};
-use rustpal_entity::State;
+use drust_core::{EntityId, FieldValue};
+use drust_entity::State;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn responses_keep_to_the_contract(db: PgPool) {
     let site = Site::new(db).await;
     let tags = site.content.vocabulary("tags").await.unwrap();
@@ -70,7 +70,7 @@ async fn responses_keep_to_the_contract(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn lists_are_read_in_parts(db: PgPool) {
     let site = Site::new(db).await;
     for title in ["a", "b", "c"] {
@@ -99,7 +99,7 @@ async fn lists_are_read_in_parts(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn only_what_is_public_can_be_read_without_a_token(db: PgPool) {
     let site = Site::new(db).await;
     site.add("Draft", State::draft(), &[]).await;
@@ -133,7 +133,7 @@ async fn only_what_is_public_can_be_read_without_a_token(db: PgPool) {
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn too_many_requests_are_refused(db: PgPool) {
     let site = Site::new(db).await;
     for _ in 0..300 {
@@ -142,7 +142,7 @@ async fn too_many_requests_are_refused(db: PgPool) {
     assert_eq!(site.get("/missing").await.0, StatusCode::TOO_MANY_REQUESTS);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_transition_out_of_a_state_gives_sight_of_it_through_the_api(db: PgPool) {
     let site = Site::new(db).await;
     let original = site.content.content_type("article").await.unwrap();

@@ -5,14 +5,14 @@ use axum::{
     extract::{Path, State},
     response::{IntoResponse, Redirect, Response},
 };
-use rustpal_entity::{ADMINISTER_WORKFLOWS, Error as EntityError, Workflow};
+use drust_entity::{ADMINISTER_WORKFLOWS, Error as EntityError, Workflow};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{App, Error, Result, admin::actor, visitor::Visitor};
 
 /// What a state is called when there is no workflow to say.
-pub(crate) fn plain_label(state: &rustpal_entity::State) -> String {
+pub(crate) fn plain_label(state: &drust_entity::State) -> String {
     let name = state.as_str().replace('_', " ");
     let mut chars = name.chars();
     chars

@@ -11,8 +11,8 @@ use axum::{
 };
 
 use crate::problem::Problem;
-use rustpal_core::{CacheMetadata, Entity};
-use rustpal_entity::{NODE_LIST_TAG, Node};
+use drust_core::{CacheMetadata, Entity};
+use drust_entity::{NODE_LIST_TAG, Node};
 use sha2::{Digest, Sha256};
 
 /// The longest response that is hashed for its `ETag`.

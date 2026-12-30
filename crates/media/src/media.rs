@@ -1,5 +1,5 @@
-use rustpal_auth::UserId;
-use rustpal_core::EntityId;
+use drust_auth::UserId;
+use drust_core::EntityId;
 
 use sha2::{Digest, Sha256};
 

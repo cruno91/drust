@@ -1,4 +1,4 @@
-# Working on Rustpal
+# Working on drust
 
 Set up a development site first ([Install and run](getting-started.md)).
 

@@ -1,4 +1,4 @@
-use rustpal_core::{EntityId, FieldValue};
+use drust_core::{EntityId, FieldValue};
 use sqlx::PgConnection;
 
 use crate::{

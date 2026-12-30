@@ -65,7 +65,7 @@
 <form onsubmit={save}>
   <Field label="Name" error={errors.label}><input type="text" bind:value={label} /></Field>
   <Field label="Address" error={errors.url}>
-    <input type="url" placeholder="https://example.com/hooks/rustpal" bind:value={url} />
+    <input type="url" placeholder="https://example.com/hooks/drust" bind:value={url} />
   </Field>
   <fieldset>
     <legend>Send a request when</legend>

@@ -1,5 +1,5 @@
 [book]
-title = "Rustpal"
+title = "drust"
 description = "A content management system in Rust, inspired by Drupal, with a Svelte frontend."
 language = "en"
 src = "src"

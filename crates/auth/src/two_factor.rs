@@ -2,7 +2,7 @@
 
 use std::{net::IpAddr, time::SystemTime};
 
-use rustpal_core::SecretKey;
+use drust_core::SecretKey;
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 

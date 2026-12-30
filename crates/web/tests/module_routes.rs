@@ -15,12 +15,12 @@ use axum::{
     extract::connect_info::MockConnectInfo,
     http::{HeaderMap, Method, Request, StatusCode, header},
 };
+use drust_auth::{Permission, PermissionId, RoleId, User};
+use drust_core::CacheMetadata;
+use drust_entity::ACCESS_CONTENT;
+use drust_extend::{Access, Module, Reply, Route, SiteDefinition};
+use drust_web::{App, Assets, modules_with, setup};
 use object_store::memory::InMemory;
-use rustpal_auth::{Permission, PermissionId, RoleId, User};
-use rustpal_core::CacheMetadata;
-use rustpal_entity::ACCESS_CONTENT;
-use rustpal_extend::{Access, Module, Reply, Route, SiteDefinition};
-use rustpal_web::{App, Assets, modules_with, setup};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
@@ -64,7 +64,7 @@ impl Module for Notes {
             Route::get(
                 "/notes/{id}",
                 Access::Permission(VIEW_NOTES),
-                move |request: rustpal_extend::Request| {
+                move |request: drust_extend::Request| {
                     a();
                     async move {
                         Ok(Reply::page(
@@ -77,7 +77,7 @@ impl Module for Notes {
             Route::post(
                 "/notes",
                 Access::Permission(VIEW_NOTES),
-                move |_: rustpal_extend::Request| {
+                move |_: drust_extend::Request| {
                     b();
                     async { Ok(Reply::redirect("/notes/7")) }
                 },
@@ -85,7 +85,7 @@ impl Module for Notes {
             Route::post(
                 "/notes/go",
                 Access::Permission(VIEW_NOTES),
-                move |request: rustpal_extend::Request| {
+                move |request: drust_extend::Request| {
                     c();
                     async move { Ok(Reply::redirect(request.body["to"].as_str().unwrap())) }
                 },
@@ -93,7 +93,7 @@ impl Module for Notes {
             Route::get(
                 "/notes-public",
                 Access::Permission(ACCESS_CONTENT),
-                move |_: rustpal_extend::Request| {
+                move |_: drust_extend::Request| {
                     let run = d();
                     async move {
                         Ok(Reply::cached(
@@ -109,7 +109,7 @@ impl Module for Notes {
             Route::get(
                 path,
                 Access::Permission(VIEW_NOTES),
-                |_: rustpal_extend::Request| async { Ok(Reply::page("Notes", json!({}))) },
+                |_: drust_extend::Request| async { Ok(Reply::page("Notes", json!({}))) },
             )
         }));
         routes
@@ -133,7 +133,7 @@ impl Answer {
     }
 }
 
-fn app(db: &PgPool, notes: Notes) -> rustpal_web::Result<App> {
+fn app(db: &PgPool, notes: Notes) -> drust_web::Result<App> {
     let files = Arc::new(InMemory::new());
     let modules = modules_with(db, files.clone(), vec![Arc::new(notes)])?;
     App::with_modules(db.clone(), files, Assets::default(), true, modules)
@@ -148,7 +148,7 @@ fn notes(paths: &[&'static str]) -> (Notes, Arc<AtomicUsize>) {
     (notes, runs)
 }
 
-fn router(app: App) -> rustpal_web::Result<Router> {
+fn router(app: App) -> drust_web::Result<Router> {
     let peer = SocketAddr::from(([192, 0, 2, 1], 1000));
     Ok(app.router(Path::new("none"))?.layer(MockConnectInfo(peer)))
 }
@@ -231,7 +231,7 @@ async fn worker(db: &PgPool, visitor: &Client, admin: &Client) -> Client {
     visitor.log_in("worker").await
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_page_of_a_module_is_served_like_the_pages_of_the_site(db: PgPool) {
     let (visitor, _) = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -242,7 +242,7 @@ async fn a_page_of_a_module_is_served_like_the_pages_of_the_site(db: PgPool) {
     assert_eq!(props["id"], "5");
     assert_eq!(props["q"], "x");
     // What every page has: the site, the theme and the administration bar.
-    assert_eq!(props["site"]["name"], "Rustpal");
+    assert_eq!(props["site"]["name"], "drust");
     assert_eq!(props["theme"], "default");
     assert_eq!(props["user"]["name"], "admin");
     assert!(props["blocks"].is_array());
@@ -271,7 +271,7 @@ async fn a_page_of_a_module_is_served_like_the_pages_of_the_site(db: PgPool) {
     assert_eq!(outdated.status, StatusCode::CONFLICT);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_page_of_a_module_needs_its_permission_before_its_code_runs(db: PgPool) {
     let (visitor, runs) = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -291,7 +291,7 @@ async fn a_page_of_a_module_needs_its_permission_before_its_code_runs(db: PgPool
     assert_eq!(visitor.get("/notes/1").await.status, StatusCode::FORBIDDEN);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_change_by_a_module_redirects_and_is_refused_from_other_websites(db: PgPool) {
     let (visitor, runs) = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -311,7 +311,7 @@ async fn a_change_by_a_module_redirects_and_is_refused_from_other_websites(db: P
     assert_eq!(runs.load(Ordering::SeqCst), 1, "the code ran");
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_module_can_only_redirect_to_a_path_of_the_site(db: PgPool) {
     let (visitor, _) = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -333,7 +333,7 @@ async fn a_module_can_only_redirect_to_a_path_of_the_site(db: PgPool) {
     assert_eq!(reply.headers[header::LOCATION], "/admin/site?a=b");
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_cached_page_of_a_module_is_reused_until_its_tag_changes(db: PgPool) {
     let (visitor, runs) = Client::site(&db).await;
     let first = visitor.get("/notes-public").await;
@@ -342,7 +342,7 @@ async fn a_cached_page_of_a_module_is_reused_until_its_tag_changes(db: PgPool) {
     assert_eq!(runs.load(Ordering::SeqCst), 1);
 
     let mut connection = db.acquire().await.unwrap();
-    rustpal_cache::invalidate(&mut connection, &["notes".to_owned()])
+    drust_cache::invalidate(&mut connection, &["notes".to_owned()])
         .await
         .unwrap();
     let after = visitor.get("/notes-public").await;
@@ -356,7 +356,7 @@ async fn a_cached_page_of_a_module_is_reused_until_its_tag_changes(db: PgPool) {
     assert_eq!(runs.load(Ordering::SeqCst), 4);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_path_that_is_already_used_stops_the_site_from_starting(db: PgPool) {
     // The same path in two modules, or paths that catch each other.
     for paths in [
@@ -380,7 +380,7 @@ async fn a_path_that_is_already_used_stops_the_site_from_starting(db: PgPool) {
         let app = app(&db, module).unwrap();
         let error = router(app).err().unwrap();
         assert!(
-            matches!(error, rustpal_web::Error::RouteTaken(_)),
+            matches!(error, drust_web::Error::RouteTaken(_)),
             "{path}: {error}"
         );
     }
@@ -407,7 +407,7 @@ async fn a_path_that_is_already_used_stops_the_site_from_starting(db: PgPool) {
     assert!(router(app(&db, module).unwrap()).is_ok());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_cached_page_of_a_module_follows_changes_of_who_may_see_it(db: PgPool) {
     let (visitor, runs) = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -424,7 +424,7 @@ async fn a_cached_page_of_a_module_follows_changes_of_who_may_see_it(db: PgPool)
     assert_eq!(visitor.get("/notes-public").await.status, StatusCode::OK);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn content_and_views_cannot_use_the_path_of_a_page_of_a_module(db: PgPool) {
     let (visitor, _) = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -458,7 +458,7 @@ async fn content_and_views_cannot_use_the_path_of_a_page_of_a_module(db: PgPool)
     assert_eq!(saved.status, StatusCode::SEE_OTHER);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_module_that_hides_existing_content_is_reported_at_startup(db: PgPool) {
     setup(&db, "admin", PASSWORD).await.unwrap();
     for alias in ["/notes-public", "/notes/old", "/fine"] {
@@ -478,7 +478,7 @@ async fn a_module_that_hides_existing_content_is_reported_at_startup(db: PgPool)
     assert!(hidden.contains(&"/notes/old".to_owned()));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_change_by_a_module_must_be_sent_as_json(db: PgPool) {
     let (visitor, runs) = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -504,7 +504,7 @@ async fn a_change_by_a_module_must_be_sent_as_json(db: PgPool) {
     assert_eq!(admin.send(json).await.status, StatusCode::SEE_OTHER);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_redirect_to_a_path_with_other_characters_is_written_out(db: PgPool) {
     let (visitor, _) = Client::site(&db).await;
     let admin = visitor.log_in("admin").await;
@@ -515,7 +515,7 @@ async fn a_redirect_to_a_path_with_other_characters_is_written_out(db: PgPool) {
     assert_eq!(reply.headers[header::LOCATION], "/caf%C3%A9?q=%C3%BC");
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_log_page_is_served_by_the_system_module(db: PgPool) {
     let (visitor, _) = Client::site(&db).await;
     assert_eq!(

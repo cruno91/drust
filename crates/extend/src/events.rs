@@ -7,9 +7,9 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use rustpal_core::{ContentEvent, ContentSubscriber, Plugin};
-use rustpal_entity::CONTENT_EVENT_JOB;
-use rustpal_system::{JobError, JobHandler, enqueue};
+use drust_core::{ContentEvent, ContentSubscriber, Plugin};
+use drust_entity::CONTENT_EVENT_JOB;
+use drust_system::{JobError, JobHandler, enqueue};
 use sqlx::PgPool;
 
 /// The kind of job that one subscriber gets.

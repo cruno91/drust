@@ -9,8 +9,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-db=rustpal-pg-e2e
-ssr=rustpal-ssr-e2e
+db=drust-pg-e2e
+ssr=drust-ssr-e2e
 work=$(mktemp -d)
 server=
 
@@ -27,15 +27,15 @@ if [ ! -f frontend/dist/ssr/ssr.js ]; then
 fi
 
 docker rm -f "$db" "$ssr" >/dev/null 2>&1 || true
-docker run -d --name "$db" -e POSTGRES_USER=rustpal -e POSTGRES_PASSWORD=rustpal \
-  -e POSTGRES_DB=rustpal -p 127.0.0.1:55448:5432 postgres:18 >/dev/null
+docker run -d --name "$db" -e POSTGRES_USER=drust -e POSTGRES_PASSWORD=drust \
+  -e POSTGRES_DB=drust -p 127.0.0.1:55448:5432 postgres:18 >/dev/null
 docker run -d --name "$ssr" -p 127.0.0.1:13715:13714 \
   -v "$PWD/frontend/dist/ssr:/app:ro" node:24 node /app/ssr.js >/dev/null
-until docker exec "$db" pg_isready -U rustpal -d rustpal >/dev/null 2>&1; do sleep 1; done
+until docker exec "$db" pg_isready -U drust -d drust >/dev/null 2>&1; do sleep 1; done
 sleep 2
 
 # These win over .env, so the site's own database is never touched.
-export DATABASE_URL=postgres://rustpal:rustpal@127.0.0.1:55448/rustpal
+export DATABASE_URL=postgres://drust:drust@127.0.0.1:55448/drust
 # On Linux the browser's container reaches the site from outside, so CI sets
 # E2E_BIND=0.0.0.0. Docker Desktop reaches the loopback address.
 export ADDRESS=${E2E_BIND:-127.0.0.1}:3100
@@ -47,11 +47,11 @@ export SSR_URL=http://127.0.0.1:13715
 export SECRET_KEY=$(openssl rand -base64 32)
 mkdir -p "$MEDIA_DIR"
 
-SQLX_OFFLINE=true cargo build -q -p rustpal-web
+SQLX_OFFLINE=true cargo build -q -p drust-web
 password=$(openssl rand -hex 12)
-echo "$password" | target/debug/rustpal setup admin >/dev/null 2>&1
+echo "$password" | target/debug/drust setup admin >/dev/null 2>&1
 
-target/debug/rustpal >"$work/server.log" 2>&1 &
+target/debug/drust >"$work/server.log" 2>&1 &
 server=$!
 for _ in $(seq 1 30); do
   curl -sf -o /dev/null http://127.0.0.1:3100/ && break

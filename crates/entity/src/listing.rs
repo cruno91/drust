@@ -1,7 +1,7 @@
 //! The administration list of content: one query that applies what the
 //! visitor may see, so that pages and counts agree.
 
-use rustpal_auth::{Account, AccountPermissions};
+use drust_auth::{Account, AccountPermissions};
 use sqlx::{PgConnection, QueryBuilder};
 
 use crate::{

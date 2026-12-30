@@ -11,7 +11,7 @@ pub mod sign;
 mod store;
 mod watch;
 
-use rustpal_core::{SecretError, SecretKey};
+use drust_core::{SecretError, SecretKey};
 use sqlx::PgPool;
 
 pub use permission::{ADMINISTER_WEBHOOKS, permissions};

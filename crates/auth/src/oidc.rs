@@ -8,6 +8,7 @@
 
 use std::time::Duration;
 
+use drust_core::SecretKey;
 use openidconnect::{
     AuthorizationCode, ClientId, ClientSecret, CsrfToken, EndpointMaybeSet, EndpointNotSet,
     EndpointSet, IssuerUrl, Nonce, PkceCodeChallenge, PkceCodeVerifier, RedirectUrl, Scope,
@@ -15,7 +16,6 @@ use openidconnect::{
     core::{CoreAuthenticationFlow, CoreClient, CoreProviderMetadata},
     reqwest,
 };
-use rustpal_core::SecretKey;
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
 

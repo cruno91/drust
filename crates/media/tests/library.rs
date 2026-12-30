@@ -2,12 +2,12 @@
 
 use std::{io::Cursor, sync::Arc};
 
+use drust_cache::{Cache, Snapshot};
+use drust_core::CacheMetadata;
+use drust_entity::Error as EntityError;
+use drust_media::{Error, ImageStyle, MediaFile, MediaLibrary, Upload};
 use image::{ImageFormat, RgbImage};
 use object_store::{ObjectStore, ObjectStoreExt, memory::InMemory};
-use rustpal_cache::{Cache, Snapshot};
-use rustpal_core::CacheMetadata;
-use rustpal_entity::Error as EntityError;
-use rustpal_media::{Error, ImageStyle, MediaFile, MediaLibrary, Upload};
 use sqlx::PgPool;
 
 fn photo() -> Upload {
@@ -38,7 +38,7 @@ async fn read(library: &MediaLibrary, url: &str) -> Option<Vec<u8>> {
     Some(file.contents.bytes().await.unwrap().to_vec())
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn images_are_offered_in_several_sizes(db: PgPool) {
     let library = MediaLibrary::new(db, Arc::new(InMemory::new()));
     let id = library.upload(photo(), None).await.unwrap();
@@ -65,7 +65,7 @@ async fn images_are_offered_in_several_sizes(db: PgPool) {
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn only_public_files_can_be_opened(db: PgPool) {
     let library = MediaLibrary::new(db, Arc::new(InMemory::new()));
     let id = library.upload(photo(), None).await.unwrap();
@@ -86,7 +86,7 @@ async fn only_public_files_can_be_opened(db: PgPool) {
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn unsuitable_files_are_refused(db: PgPool) {
     let library = MediaLibrary::new(db, Arc::new(InMemory::new()));
     let mut without_alt = photo();
@@ -109,7 +109,7 @@ async fn unsuitable_files_are_refused(db: PgPool) {
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn media_can_be_found_changed_and_deleted(db: PgPool) {
     let files: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
     let library = MediaLibrary::new(db.clone(), files);
@@ -188,7 +188,7 @@ fn thumbnail() -> ImageStyle {
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn styles_exist_from_the_start(db: PgPool) {
     let library = MediaLibrary::new(db, Arc::new(InMemory::new()));
     let ids: Vec<_> = library
@@ -202,7 +202,7 @@ async fn styles_exist_from_the_start(db: PgPool) {
     assert_eq!(library.style("thumbnail").await.unwrap(), Some(thumbnail()));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_styled_image_has_the_exact_size_of_its_style(db: PgPool) {
     let library = MediaLibrary::new(db, Arc::new(InMemory::new()));
     let id = library.upload(photo(), None).await.unwrap();
@@ -230,7 +230,7 @@ async fn a_styled_image_has_the_exact_size_of_its_style(db: PgPool) {
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_styled_image_is_made_once(db: PgPool) {
     let files: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
     let library = MediaLibrary::new(db, files.clone());
@@ -262,7 +262,7 @@ async fn a_styled_image_is_made_once(db: PgPool) {
     assert_eq!(styled_files(&files).await.len(), 1);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn moving_the_focal_point_changes_the_link(db: PgPool) {
     let library = MediaLibrary::new(db, Arc::new(InMemory::new()));
     let id = library.upload(photo(), None).await.unwrap();
@@ -284,7 +284,7 @@ async fn moving_the_focal_point_changes_the_link(db: PgPool) {
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn changing_a_style_changes_the_link(db: PgPool) {
     let library = MediaLibrary::new(db, Arc::new(InMemory::new()));
     let id = library.upload(photo(), None).await.unwrap();
@@ -307,7 +307,7 @@ async fn changing_a_style_changes_the_link(db: PgPool) {
     assert!(matches!(result, Err(Error::Entity(EntityError::Conflict))));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn unknown_styles_and_documents_are_not_found(db: PgPool) {
     let library = MediaLibrary::new(db, Arc::new(InMemory::new()));
     let id = library.upload(photo(), None).await.unwrap();
@@ -349,7 +349,7 @@ async fn unknown_styles_and_documents_are_not_found(db: PgPool) {
     assert!(library.open_styled("thumbnail", &fake).await.is_err());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn deleting_an_image_deletes_its_styled_files(db: PgPool) {
     let files: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
     let library = MediaLibrary::new(db, files.clone());
@@ -375,7 +375,7 @@ async fn deleting_an_image_deletes_its_styled_files(db: PgPool) {
     assert!(left.iter().all(|path| path.contains(key)));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn many_requests_for_a_new_file_make_it_once(db: PgPool) {
     let files: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
     let library = MediaLibrary::new(db, files.clone());
@@ -415,7 +415,7 @@ async fn many_requests_for_a_new_file_make_it_once(db: PgPool) {
     assert_eq!(marker("after").await, before + 2);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_missing_original_is_not_found(db: PgPool) {
     let files: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
     let library = MediaLibrary::new(db, files.clone());
@@ -436,7 +436,7 @@ async fn a_missing_original_is_not_found(db: PgPool) {
     assert!(matches!(result, Err(Error::Entity(EntityError::NotFound))));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn renaming_a_style_keeps_its_links_and_files(db: PgPool) {
     let files: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
     let library = MediaLibrary::new(db, files.clone());
@@ -454,7 +454,7 @@ async fn renaming_a_style_keeps_its_links_and_files(db: PgPool) {
     assert!(open_styled(&library, &url).await.is_some());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn old_styled_files_are_removed_when_they_stop_working(db: PgPool) {
     let files: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
     let library = MediaLibrary::new(db, files.clone());
@@ -486,7 +486,7 @@ async fn old_styled_files_are_removed_when_they_stop_working(db: PgPool) {
     assert!(library.style("thumbnail").await.unwrap().is_none());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_style_in_use_is_not_deleted(db: PgPool) {
     let library = MediaLibrary::new(db.clone(), Arc::new(InMemory::new()));
     sqlx::query("INSERT INTO config (name, data) VALUES ('content_type.news', $1)")

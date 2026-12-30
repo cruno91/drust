@@ -26,7 +26,7 @@ If someone loses their device, an administrator can remove their second step fro
 is recorded in the audit log, or from the command line:
 
 ```sh
-rustpal reset-two-factor NAME
+drust reset-two-factor NAME
 ```
 
 They then set it up again. If you ever lose `SECRET_KEY`, nobody's authenticator app works any
@@ -55,6 +55,6 @@ SAML is not supported.
 ### Other details
 
 - Every failure shows the same page, so nobody can find out which accounts exist.
-- People who sign in through a provider aren't asked for a Rustpal code: the provider's own second
+- People who sign in through a provider aren't asked for a drust code: the provider's own second
   step applies instead.
 - Providers are not included in a [setup export](config-export.md).

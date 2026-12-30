@@ -1,4 +1,4 @@
-use rustpal_auth::{Permission, PermissionId};
+use drust_auth::{Permission, PermissionId};
 
 pub const VIEW_SITE_REPORTS: PermissionId = PermissionId::new("view site reports");
 

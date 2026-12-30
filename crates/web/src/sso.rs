@@ -9,12 +9,12 @@ use axum::{
     http::{HeaderMap, header},
     response::{AppendHeaders, IntoResponse, Redirect, Response},
 };
-use rustpal_auth::{
+use drust_auth::{
     ADMINISTER_USERS, Error as AuthError, User,
     oidc::{self, Answer, NewAccounts, Provider, ProviderSettings, SignedIn},
 };
-use rustpal_core::SecretKey;
-use rustpal_entity::Registration;
+use drust_core::SecretKey;
+use drust_entity::Registration;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -233,7 +233,7 @@ pub(crate) async fn login_providers(app: &App) -> Result<Value> {
 }
 
 /// What the account page shows about providers.
-pub(crate) async fn account_providers(app: &App, user: rustpal_auth::UserId) -> Result<Value> {
+pub(crate) async fn account_providers(app: &App, user: drust_auth::UserId) -> Result<Value> {
     if app.secret_key.is_none() {
         return Ok(json!([]));
     }

@@ -2,14 +2,14 @@
 
 use std::sync::Arc;
 
+use drust_auth::{Role, RoleId, Roles, User};
+use drust_entity::{Content, ContentType, Node, State, Vocabulary};
+use drust_extend::{Access, Module, Modules, Reply, Route, built_in_modules};
+use drust_layout::{Layout, LinkTarget, MenuLink};
+use drust_media::MediaLibrary;
+use drust_transfer::{Items, Report, Snapshot, import};
+use drust_views::Views;
 use object_store::memory::InMemory;
-use rustpal_auth::{Role, RoleId, Roles, User};
-use rustpal_entity::{Content, ContentType, Node, State, Vocabulary};
-use rustpal_extend::{Access, Module, Modules, Reply, Route, built_in_modules};
-use rustpal_layout::{Layout, LinkTarget, MenuLink};
-use rustpal_media::MediaLibrary;
-use rustpal_transfer::{Items, Report, Snapshot, import};
-use rustpal_views::Views;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -25,7 +25,7 @@ impl Module for Pages {
     }
     fn routes(&self) -> Vec<Route> {
         let access = || Access::Check(|_| true);
-        let page = |_: rustpal_extend::Request| async { Ok(Reply::redirect("/")) };
+        let page = |_: drust_extend::Request| async { Ok(Reply::redirect("/")) };
         self.0
             .iter()
             .map(|path| Route::get(path, access(), page))
@@ -146,11 +146,11 @@ fn view(term: Value) -> Value {
     })
 }
 
-fn names(changes: &[rustpal_transfer::Change]) -> Vec<&str> {
+fn names(changes: &[drust_transfer::Change]) -> Vec<&str> {
     changes.iter().map(|change| change.name.as_str()).collect()
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_site_becomes_the_same_as_the_files(db: PgPool) {
     let site = Site::new(db).await;
     let mut items = site.items().await;
@@ -180,7 +180,7 @@ async fn a_site_becomes_the_same_as_the_files(db: PgPool) {
     assert_eq!(site.content.terms("tags").await.unwrap().len(), 1);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn links_lead_to_the_same_content_or_are_left_out(db: PgPool) {
     let site = Site::new(db).await;
     let mut node = Node::new("page", None);
@@ -208,7 +208,7 @@ async fn links_lead_to_the_same_content_or_are_left_out(db: PgPool) {
     assert_eq!(site.layout.menu("main").await.unwrap(), main);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn nothing_is_saved_if_anything_is_wrong(db: PgPool) {
     let site = Site::new(db).await;
     let before = site.items().await;
@@ -242,7 +242,7 @@ async fn nothing_is_saved_if_anything_is_wrong(db: PgPool) {
     assert!(site.content.terms("tags").await.unwrap().is_empty());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn content_and_administrators_are_protected(db: PgPool) {
     let site = Site::new(db).await;
     let mut node = Node::new("page", None);
@@ -272,13 +272,13 @@ async fn content_and_administrators_are_protected(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn only_what_was_confirmed_is_saved(db: PgPool) {
     let site = Site::new(db).await;
     let mut items = site.items().await;
     items.insert("blocks".into(), json!([]));
     let confirmed = site.check(&items).await;
-    let menu = rustpal_layout::Menu {
+    let menu = drust_layout::Menu {
         id: "new".into(),
         label: "New".into(),
         links: vec![],
@@ -299,7 +299,7 @@ async fn only_what_was_confirmed_is_saved(db: PgPool) {
     assert_eq!(names(&report.deleted), ["menu.new"]);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn settings_from_before_an_update_are_not_a_change(db: PgPool) {
     let site = Site::new(db).await;
     let mut items = site.items().await;
@@ -318,7 +318,7 @@ async fn settings_from_before_an_update_are_not_a_change(db: PgPool) {
     assert!(!site.check(&items).await.has_changes());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn account_settings_are_moved_and_checked(db: PgPool) {
     let site = Site::new(db).await;
     let mut items = site.items().await;
@@ -347,7 +347,7 @@ async fn account_settings_are_moved_and_checked(db: PgPool) {
     assert!(report.problems[0].starts_with("accounts:"));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn roles_that_need_two_factor_are_moved_and_must_exist(db: PgPool) {
     let site = Site::new(db).await;
     let mut items = site.items().await;
@@ -381,7 +381,7 @@ async fn roles_that_need_two_factor_are_moved_and_must_exist(db: PgPool) {
     assert!(report.problems[0].contains("ghost"));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn profile_fields_of_every_allowed_type_survive_export_and_import(db: PgPool) {
     let site = Site::new(db).await;
     let mut items = site.items().await;
@@ -423,12 +423,12 @@ async fn profile_fields_of_every_allowed_type_survive_export_and_import(db: PgPo
     assert_eq!(site.check(&broken).await.problems.len(), 1);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn files_without_account_settings_mean_the_defaults(db: PgPool) {
     let site = Site::new(db).await;
     let current = site.content.account_settings().await.unwrap();
-    let open = rustpal_entity::AccountSettings {
-        registration: rustpal_entity::Registration::Visitors,
+    let open = drust_entity::AccountSettings {
+        registration: drust_entity::Registration::Visitors,
         fields: vec![],
         ..Default::default()
     };
@@ -458,7 +458,7 @@ async fn files_without_account_settings_mean_the_defaults(db: PgPool) {
     assert_eq!(site.content.account_settings().await.unwrap(), open);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn lists_and_content_references_are_checked_on_import(db: PgPool) {
     let site = Site::new(db).await;
     let field = |name: &str, field_type: &str, settings: Value| {
@@ -515,7 +515,7 @@ async fn lists_and_content_references_are_checked_on_import(db: PgPool) {
     assert_eq!(event.fields[1].content_types, ["event", "page"]);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn limits_cannot_name_a_type_that_the_same_import_deletes(db: PgPool) {
     let site = Site::new(db).await;
     let mut items = site.items().await;
@@ -533,7 +533,7 @@ async fn limits_cannot_name_a_type_that_the_same_import_deletes(db: PgPool) {
     assert!(report.problems[0].contains("Choose content types that exist."));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn image_styles_move_between_sites(db: PgPool) {
     let site = Site::new(db).await;
     let mut items = site.items().await;
@@ -558,7 +558,7 @@ async fn image_styles_move_between_sites(db: PgPool) {
     assert!(!site.check(&items).await.has_changes());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn wrong_image_styles_are_not_imported(db: PgPool) {
     let site = Site::new(db).await;
     let items = site.items().await;
@@ -591,7 +591,7 @@ async fn wrong_image_styles_are_not_imported(db: PgPool) {
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn exports_from_before_workflows_still_import(db: PgPool) {
     let site = Site::new(db).await;
     let mut items = site.items().await;
@@ -609,7 +609,7 @@ async fn exports_from_before_workflows_still_import(db: PgPool) {
     assert!(!site.check(&items).await.has_changes());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn workflows_are_exported_and_checked_on_import(db: PgPool) {
     let site = Site::new(db).await;
     let items = site.items().await;
@@ -702,7 +702,7 @@ async fn workflows_are_exported_and_checked_on_import(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn importing_cannot_change_what_a_state_with_content_means(db: PgPool) {
     let site = Site::new(db).await;
     let page = ContentType {
@@ -762,7 +762,7 @@ async fn importing_cannot_change_what_a_state_with_content_means(db: PgPool) {
     assert!(!live.draft.unwrap().published);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn themes_are_moved_and_old_files_without_them_are_not_a_change(db: PgPool) {
     let site = Site::new(db).await;
     let mut items = site.items().await;
@@ -778,7 +778,7 @@ async fn themes_are_moved_and_old_files_without_them_are_not_a_change(db: PgPool
     assert_eq!(site.items().await["site"]["admin_theme"], "default");
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn files_from_before_image_styles_keep_the_default_styles(db: PgPool) {
     let site = Site::new(db).await;
     let mut items = site.items().await;
@@ -811,7 +811,7 @@ async fn files_from_before_image_styles_keep_the_default_styles(db: PgPool) {
     assert!(report.deleted.is_empty());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn new_files_without_image_styles_delete_them_and_say_so(db: PgPool) {
     let site = Site::new(db).await;
     let mut items = site.items().await;
@@ -846,7 +846,7 @@ fn old_editor() -> Value {
     })
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn files_from_before_workflows_get_the_permissions_that_the_update_gave(db: PgPool) {
     let site = Site::new(db).await;
     let mut items = site.items().await;
@@ -888,7 +888,7 @@ async fn files_from_before_workflows_get_the_permissions_that_the_update_gave(db
     assert_eq!(permissions("role.writer").len(), 5);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn publishers_who_cannot_edit_may_still_send_content_back(db: PgPool) {
     let site = Site::new(db).await;
     let mut items = site.items().await;
@@ -912,7 +912,7 @@ async fn publishers_who_cannot_edit_may_still_send_content_back(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_broken_export_file_is_told_apart_from_a_newer_one(db: PgPool) {
     let site = Site::new(db).await;
     let items = site.items().await;
@@ -937,10 +937,10 @@ async fn a_broken_export_file_is_told_apart_from_a_newer_one(db: PgPool) {
     let mut newer = items.clone();
     newer.insert("export".into(), json!({ "format": 99 }));
     let report = site.check(&newer).await;
-    assert!(report.problems.iter().any(|p| p.contains("Update Rustpal")));
+    assert!(report.problems.iter().any(|p| p.contains("Update drust")));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_notes_about_image_styles_count_correctly(db: PgPool) {
     let site = Site::new(db).await;
     let mut items = site.items().await;
@@ -967,7 +967,7 @@ async fn the_notes_about_image_styles_count_correctly(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn old_views_are_not_shown_as_changed(db: PgPool) {
     let site = Site::new(db).await;
     let mut items = site.items().await;
@@ -982,12 +982,12 @@ async fn old_views_are_not_shown_as_changed(db: PgPool) {
     assert!(!site.check(&old).await.has_changes());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn files_from_before_account_settings_and_themes_keep_the_sites(db: PgPool) {
     let site = Site::new(db).await;
     let current = site.content.account_settings().await.unwrap();
-    let open = rustpal_entity::AccountSettings {
-        registration: rustpal_entity::Registration::Visitors,
+    let open = drust_entity::AccountSettings {
+        registration: drust_entity::Registration::Visitors,
         fields: vec![],
         ..Default::default()
     };
@@ -1021,7 +1021,7 @@ async fn files_from_before_account_settings_and_themes_keep_the_sites(db: PgPool
     assert_eq!(names(&site.check(&new).await.changed), ["site"]);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_site_without_workflows_imports_its_own_export(db: PgPool) {
     let site = Site::new(db).await;
     let mut items = site.items().await;
@@ -1044,7 +1044,7 @@ async fn a_site_without_workflows_imports_its_own_export(db: PgPool) {
     assert!(!report.has_changes(), "{report}");
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn old_files_need_the_editorial_workflow_to_get_its_permissions(db: PgPool) {
     let site = Site::new(db).await;
     let mut items = site.items().await;
@@ -1072,7 +1072,7 @@ async fn old_files_need_the_editorial_workflow_to_get_its_permissions(db: PgPool
     assert!(!report.notes.iter().any(|n| n.contains("before workflows")));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_view_cannot_be_imported_at_the_path_of_a_page_of_a_module(db: PgPool) {
     let site = Site::with_pages(db, vec!["/news/{id}"]).await;
     assert!(site.content.reserved_paths.is_empty());
@@ -1105,7 +1105,7 @@ async fn a_view_cannot_be_imported_at_the_path_of_a_page_of_a_module(db: PgPool)
     assert!(!saved);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn path_patterns_and_search_settings_move_between_sites(db: PgPool) {
     let site = Site::new(db).await;
     let mut items = site.items().await;
@@ -1136,7 +1136,7 @@ async fn path_patterns_and_search_settings_move_between_sites(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_role_with_an_unknown_permission_is_reported_by_name(db: PgPool) {
     let site = Site::new(db).await;
     let mut items = site.items().await;
@@ -1161,7 +1161,7 @@ async fn a_role_with_an_unknown_permission_is_reported_by_name(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_site_settings_and_blocks_of_a_file_are_checked_like_the_forms(db: PgPool) {
     let mut site = Site::new(db).await;
     site.layout = site.layout.clone().with_themes(vec!["default".into()]);
@@ -1191,7 +1191,7 @@ async fn the_site_settings_and_blocks_of_a_file_are_checked_like_the_forms(db: P
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn importing_cannot_change_the_type_of_a_saved_profile_field(db: PgPool) {
     let site = Site::new(db).await;
     let mut items = site.items().await;
@@ -1208,7 +1208,7 @@ async fn importing_cannot_change_the_type_of_a_saved_profile_field(db: PgPool) {
     assert!(report.problems[0].starts_with("accounts:"));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn importing_without_a_profile_field_says_how_many_answers_go_and_deletes_them(db: PgPool) {
     let site = Site::new(db.clone()).await;
     let mut items = site.items().await;
@@ -1219,11 +1219,11 @@ async fn importing_without_a_profile_field_says_how_many_answers_go_and_deletes_
         ] }),
     );
     site.import(&items).await;
-    let ann = rustpal_auth::User::create(&db, "ann", "correct horse", &[])
+    let ann = drust_auth::User::create(&db, "ann", "correct horse", &[])
         .await
         .unwrap();
     let values = json!({ "bio": [{ "type": "text", "value": "Hello" }] });
-    rustpal_auth::User::set_fields(&db, ann, &values)
+    drust_auth::User::set_fields(&db, ann, &values)
         .await
         .unwrap();
 
@@ -1242,11 +1242,11 @@ async fn importing_without_a_profile_field_says_how_many_answers_go_and_deletes_
     );
     site.import(&items).await;
     assert!(site.content.profile_answers().await.unwrap().is_empty());
-    let (_, fields) = rustpal_auth::User::profile(&db, ann).await.unwrap();
+    let (_, fields) = drust_auth::User::profile(&db, ann).await.unwrap();
     assert_eq!(fields, json!({}));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_search_language_and_exposed_filters_move_between_sites(db: PgPool) {
     let site = Site::new(db).await;
     let mut items = site.items().await;
@@ -1271,7 +1271,7 @@ async fn the_search_language_and_exposed_filters_move_between_sites(db: PgPool) 
     assert!(!site.check(&items).await.problems.is_empty());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_preview_address_travels_with_the_content_type_and_is_checked(db: PgPool) {
     let site = Site::new(db).await;
     let mut items = site.items().await;

@@ -50,7 +50,7 @@ pub(crate) async fn limit(
     let count = api
         .limiter
         .0
-        .get_with(rustpal_auth::network(address), Arc::default);
+        .get_with(drust_auth::network(address), Arc::default);
     if count.fetch_add(1, Ordering::Relaxed) >= PER_MINUTE {
         return Err(Problem::too_many_requests());
     }

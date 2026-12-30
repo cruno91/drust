@@ -1,4 +1,4 @@
-use rustpal_core::{EntityId, FieldValue};
+use drust_core::{EntityId, FieldValue};
 use serde::Serialize;
 
 use crate::{ContentType, Node, field_types::META};
@@ -23,7 +23,7 @@ pub struct Head {
 }
 
 /// The node's own description of itself, if the editors gave one.
-pub fn meta_of(node: &Node, content_type: &ContentType) -> Option<rustpal_core::MetaValue> {
+pub fn meta_of(node: &Node, content_type: &ContentType) -> Option<drust_core::MetaValue> {
     content_type
         .fields
         .iter()
@@ -135,7 +135,7 @@ fn plain_text(html: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use rustpal_core::MetaValue;
+    use drust_core::MetaValue;
 
     use super::*;
     use crate::{FieldDefinition, SeoSettings};

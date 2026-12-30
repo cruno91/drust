@@ -12,13 +12,13 @@ These commands use the `site` alias from [Deploying](production.md).
 Make a copy every night:
 
 ```sh
-site exec -T db pg_dump -U rustpal -Fc rustpal > rustpal-$(date +%F).dump
+site exec -T db pg_dump -U drust -Fc drust > drust-$(date +%F).dump
 ```
 
 To restore into an empty database:
 
 ```sh
-site exec -T db pg_restore -U rustpal -d rustpal --clean --if-exists < rustpal-2026-12-28.dump
+site exec -T db pg_restore -U drust -d drust --clean --if-exists < drust-2026-12-28.dump
 ```
 
 ### Uploads
@@ -42,7 +42,7 @@ git pull
 site up -d --build
 ```
 
-Rustpal migrates the database every time it starts, all in one go before it accepts requests.
+drust migrates the database every time it starts, all in one go before it accepts requests.
 
 - **Take a backup first.** Migrations aren't undone if you go back to older code.
 - **Rebuild the renderer along with the program**, because they share the pages (`--build` does

@@ -3,11 +3,11 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 
-use rustpal_auth::Permission;
-use rustpal_core::{ContentEventKind, ContentSubscriber};
-use rustpal_entity::Content;
-use rustpal_system::{JobHandler, ScheduledTask, StatusCheck};
-use rustpal_webhooks::{
+use drust_auth::Permission;
+use drust_core::{ContentEventKind, ContentSubscriber};
+use drust_entity::Content;
+use drust_system::{JobHandler, ScheduledTask, StatusCheck};
+use drust_webhooks::{
     ADMINISTER_WEBHOOKS, Deliver, Error, Form, Prune, Subscriber, WebhookStatus, Webhooks,
 };
 use serde_json::{Value, json};
@@ -39,7 +39,7 @@ impl Module for WebhookModule {
         "Webhooks"
     }
     fn permissions(&self, _: &SiteDefinition) -> Vec<Permission> {
-        rustpal_webhooks::permissions()
+        drust_webhooks::permissions()
     }
     fn admin_links(&self) -> Vec<AdminLink> {
         vec![
@@ -93,9 +93,9 @@ fn fail(error: Error) -> RouteError {
         Error::Database(error) => RouteError::Database(error),
         Error::System(error) => RouteError::System(error),
         // Not a mistake of the person, and without anything secret in it.
-        other => RouteError::System(rustpal_system::Error::Core(
-            rustpal_core::Error::InvalidField(other.to_string()),
-        )),
+        other => RouteError::System(drust_system::Error::Core(drust_core::Error::InvalidField(
+            other.to_string(),
+        ))),
     }
 }
 
@@ -129,9 +129,9 @@ async fn context(hooks: &Webhooks, request: &Request) -> Result<Value, RouteErro
         .map(|kind| json!({ "id": kind.id, "label": kind.label }))
         .collect();
     let problem = match hooks.key() {
-        rustpal_webhooks::Key::Ready(_) => None,
-        rustpal_webhooks::Key::Missing => Some("Webhooks are off. Set SECRET_KEY to turn them on."),
-        rustpal_webhooks::Key::Invalid => {
+        drust_webhooks::Key::Ready(_) => None,
+        drust_webhooks::Key::Missing => Some("Webhooks are off. Set SECRET_KEY to turn them on."),
+        drust_webhooks::Key::Invalid => {
             Some("Webhooks are off, because SECRET_KEY is not 32 random bytes in base64.")
         }
     };

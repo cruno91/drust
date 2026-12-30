@@ -2,7 +2,7 @@ use sqlx::PgPool;
 
 #[sqlx::test]
 async fn migrations_can_run_again(pool: PgPool) {
-    rustpal_db::MIGRATOR.run(&pool).await.unwrap();
+    drust_db::MIGRATOR.run(&pool).await.unwrap();
 }
 
 #[sqlx::test]
@@ -17,7 +17,7 @@ async fn built_in_roles_cannot_become_administrators(pool: PgPool) {
 /// updated.
 fn before_workflows() -> sqlx::migrate::Migrator {
     let mut migrator = sqlx::migrate::Migrator::DEFAULT;
-    migrator.migrations = rustpal_db::MIGRATOR
+    migrator.migrations = drust_db::MIGRATOR
         .iter()
         .filter(|migration| migration.version <= 16)
         .cloned()
@@ -141,7 +141,7 @@ async fn workflows_take_over_what_moderation_did(pool: PgPool) {
         .await
         .unwrap();
 
-    rustpal_db::MIGRATOR.run(&pool).await.unwrap();
+    drust_db::MIGRATOR.run(&pool).await.unwrap();
 
     // The draft still waits, and only the live version is published.
     let (now_current, latest): (i64, i64) =

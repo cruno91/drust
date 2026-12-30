@@ -2,12 +2,12 @@
 
 use std::collections::BTreeSet;
 
-use rustpal_auth::{
+use drust_auth::{
     Account, AccountPermissions, PermissionId, PermissionRegistry, Role, RoleId, Roles, User,
     UserId,
 };
-use rustpal_core::EntityId;
-use rustpal_entity::{
+use drust_core::EntityId;
+use drust_entity::{
     Content, ContentQuery, ContentType, Error, FieldDefinition, Node, Operation, State, Vocabulary,
     permissions, visible_filter, workflow_permissions,
 };
@@ -158,7 +158,7 @@ const SETS: [&[&str]; 10] = [
     &["bypass node access"],
 ];
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_list_agrees_with_the_access_check_for_every_node(db: PgPool) {
     let site = site(&db).await;
     everything(&site).await;
@@ -207,7 +207,7 @@ async fn the_list_agrees_with_the_access_check_for_every_node(db: PgPool) {
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn holding_a_transition_out_of_a_state_gives_sight_of_it_and_nothing_else(db: PgPool) {
     let site = site(&db).await;
     let archived = add(
@@ -248,7 +248,7 @@ async fn holding_a_transition_out_of_a_state_gives_sight_of_it_and_nothing_else(
     assert!(!ids.contains(&published.0));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn counts_and_pages_follow_what_the_visitor_may_edit(db: PgPool) {
     let site = site(&db).await;
     for index in 0..120 {
@@ -284,7 +284,7 @@ async fn counts_and_pages_follow_what_the_visitor_may_edit(db: PgPool) {
     assert!(one.nodes.iter().all(|node| node.content_type == "article"));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn titles_are_matched_as_plain_text_and_filters_combine(db: PgPool) {
     let site = site(&db).await;
     add(&site, "article", "Half 100% done", site.me, &["published"]).await;
@@ -329,7 +329,7 @@ async fn titles_are_matched_as_plain_text_and_filters_combine(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn history_is_paged_and_hides_versions_that_cannot_be_seen(db: PgPool) {
     let site = site(&db).await;
     let id = add(&site, "note", "Busy", site.me, &["published"]).await;
@@ -385,14 +385,14 @@ fn field(field_type: &str) -> FieldDefinition {
     }
 }
 
-async fn refused(result: rustpal_entity::Result<()>) -> String {
+async fn refused(result: drust_entity::Result<()>) -> String {
     let Err(Error::Invalid(errors)) = result else {
         panic!("it should have been refused")
     };
     errors["form"].clone()
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_content_type_in_use_is_refused_and_an_unused_one_goes_with_its_permissions(db: PgPool) {
     let site = site(&db).await;
     let content = &site.content;
@@ -452,7 +452,7 @@ async fn a_content_type_in_use_is_refused_and_an_unused_one_goes_with_its_permis
     ));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_vocabulary_with_terms_or_fields_is_refused_and_an_unused_one_is_deleted(db: PgPool) {
     let site = site(&db).await;
     let content = &site.content;
@@ -499,7 +499,7 @@ async fn a_vocabulary_with_terms_or_fields_is_refused_and_an_unused_one_is_delet
     assert!(left.is_empty());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn anonymous_visitors_gain_nothing_from_a_transition_permission(db: PgPool) {
     let site = site(&db).await;
     let id = add(
@@ -527,7 +527,7 @@ async fn anonymous_visitors_gain_nothing_from_a_transition_permission(db: PgPool
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_type_that_a_block_shows_on_cannot_be_deleted(db: PgPool) {
     let site = site(&db).await;
     sqlx::query!(
@@ -542,7 +542,7 @@ async fn a_type_that_a_block_shows_on_cannot_be_deleted(db: PgPool) {
     assert!(message.contains("the block Related"), "{message}");
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn saving_content_waits_for_a_type_that_is_being_deleted(db: PgPool) {
     let site = site(&db).await;
     // A deletion in progress holds the type's configuration.
@@ -576,7 +576,7 @@ async fn saving_content_waits_for_a_type_that_is_being_deleted(db: PgPool) {
     assert_eq!(nodes, Some(0));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn deleting_a_type_waits_for_content_being_saved_and_then_counts_it(db: PgPool) {
     let site = site(&db).await;
     // A save in progress holds the type's configuration for sharing, and has
@@ -602,7 +602,7 @@ async fn deleting_a_type_waits_for_content_being_saved_and_then_counts_it(db: Pg
     assert!(message.contains("1 piece of content"), "{message}");
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn saving_a_type_waits_for_a_vocabulary_that_is_being_deleted(db: PgPool) {
     let site = site(&db).await;
     site.content

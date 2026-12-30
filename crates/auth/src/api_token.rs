@@ -6,7 +6,7 @@ use crate::{
 };
 
 /// Makes tokens easy to recognize, also for tools that look for leaked secrets.
-const PREFIX: &str = "rustpal_";
+const PREFIX: &str = "drust_";
 
 /// How long a token can work, in days.
 pub const TOKEN_DAYS: [i32; 3] = [30, 90, 365];

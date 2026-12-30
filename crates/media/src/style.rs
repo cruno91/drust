@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use rustpal_entity::{Error, Result, id_error};
+use drust_entity::{Error, Result, id_error};
 use serde::{Deserialize, Serialize};
 
 /// Smallest and largest width or height of a styled image.

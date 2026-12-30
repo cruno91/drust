@@ -2,9 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use rustpal_auth::{Account, AccountPermissions, UserId};
-use rustpal_cache::invalidate;
-use rustpal_core::{ContentEvent, ContentEventKind, EntityId, FieldValue};
+use drust_auth::{Account, AccountPermissions, UserId};
+use drust_cache::invalidate;
+use drust_core::{ContentEvent, ContentEventKind, EntityId, FieldValue};
 use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
 

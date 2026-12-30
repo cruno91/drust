@@ -10,9 +10,9 @@ use axum::{
     extract::connect_info::MockConnectInfo,
     http::{Method, Request, StatusCode, header},
 };
+use drust_core::SecretKey;
+use drust_web::{App, Assets, setup};
 use object_store::memory::InMemory;
-use rustpal_core::SecretKey;
-use rustpal_web::{App, Assets, setup};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;

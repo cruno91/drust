@@ -1,4 +1,4 @@
-use rustpal_auth::{AccountPermissions, PermissionId};
+use drust_auth::{AccountPermissions, PermissionId};
 use serde::Serialize;
 
 /// Who sees a link.

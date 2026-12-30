@@ -1,7 +1,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rustpal_cache::invalidate;
-use rustpal_core::EntityId;
+use drust_cache::invalidate;
+use drust_core::EntityId;
 
 use crate::{
     Content, ContentType, LANGCODE, Node, Result,

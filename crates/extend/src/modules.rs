@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
-use rustpal_auth::{AccountPermissions, PermissionRegistry};
-use rustpal_core::{ContentSubscriber, FieldType, PathError, PluginRegistry, ReservedPaths};
-use rustpal_entity::Content;
-use rustpal_layout::BlockType;
-use rustpal_system::{JobHandler, ScheduledTask, StatusCheck, StatusChecks};
+use drust_auth::{AccountPermissions, PermissionRegistry};
+use drust_core::{ContentSubscriber, FieldType, PathError, PluginRegistry, ReservedPaths};
+use drust_entity::Content;
+use drust_layout::BlockType;
+use drust_system::{JobHandler, ScheduledTask, StatusCheck, StatusChecks};
 use sqlx::PgPool;
 
 use crate::{AdminLink, Method, Module, Route, SiteDefinition, link::ShownLink, normalize_path};
@@ -23,10 +23,10 @@ pub enum Error {
     InvalidRoute(String),
     /// Two modules define the same permission.
     #[error(transparent)]
-    Permission(#[from] rustpal_auth::Error),
+    Permission(#[from] drust_auth::Error),
     /// Two modules define the same field type or block type.
     #[error(transparent)]
-    Plugin(#[from] rustpal_core::Error),
+    Plugin(#[from] drust_core::Error),
 }
 
 /// The modules of the site, in the order that they were added.
@@ -186,9 +186,7 @@ impl Modules {
         let mut handlers: Vec<Arc<dyn JobHandler>> = vec![];
         for subscriber in &subscribers {
             if !seen.insert(subscriber.id().to_owned()) {
-                return Err(
-                    rustpal_core::Error::DuplicatePlugin(subscriber.id().to_owned()).into(),
-                );
+                return Err(drust_core::Error::DuplicatePlugin(subscriber.id().to_owned()).into());
             }
             handlers.push(Arc::new(crate::events::Deliver {
                 kind: crate::subscriber_job(subscriber.id()),
@@ -198,7 +196,7 @@ impl Modules {
         handlers.push(Arc::new(crate::events::FanOut {
             db: db.clone(),
             subscribers,
-            kind: rustpal_entity::CONTENT_EVENT_JOB.to_owned(),
+            kind: drust_entity::CONTENT_EVENT_JOB.to_owned(),
         }));
         Ok(handlers)
     }

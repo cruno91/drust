@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use rustpal_system::{LogFilter, log_entries, log_layer};
+use drust_system::{LogFilter, log_entries, log_layer};
 use sqlx::PgPool;
 use tracing_subscriber::layer::SubscriberExt;
 
@@ -11,7 +11,7 @@ async fn messages(db: &PgPool, filter: LogFilter) -> Vec<String> {
     entries.into_iter().map(|entry| entry.message).collect()
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn warnings_and_audit_events_are_stored_but_other_events_are_not(db: PgPool) {
     let (layer, writer) = log_layer();
     let (stop, stopped) = tokio::sync::watch::channel(false);
@@ -49,7 +49,7 @@ async fn warnings_and_audit_events_are_stored_but_other_events_are_not(db: PgPoo
     assert_eq!(entries[2].fields["user"], "admin");
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn entries_are_written_while_the_writer_runs(db: PgPool) {
     let (layer, writer) = log_layer();
     let (stop, stopped) = tokio::sync::watch::channel(false);
@@ -62,7 +62,7 @@ async fn entries_are_written_while_the_writer_runs(db: PgPool) {
     writer.await.unwrap();
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_log_is_paged_fifty_at_a_time(db: PgPool) {
     sqlx::query!(
         "INSERT INTO log_entries (level, target, message)
@@ -82,7 +82,7 @@ async fn the_log_is_paged_fifty_at_a_time(db: PgPool) {
     assert_eq!(first[0].message, "entry 120");
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn huge_messages_and_values_are_cut(db: PgPool) {
     let (layer, writer) = log_layer();
     let (stop, stopped) = tokio::sync::watch::channel(false);
@@ -99,7 +99,7 @@ async fn huge_messages_and_values_are_cut(db: PgPool) {
     assert!(entries[0].fields["value"].as_str().unwrap().chars().count() <= 501);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn pruning_keeps_the_newest_hundred_thousand_rows(db: PgPool) {
     sqlx::query!(
         "INSERT INTO log_entries (level, target, message)
@@ -108,8 +108,8 @@ async fn pruning_keeps_the_newest_hundred_thousand_rows(db: PgPool) {
     .execute(&db)
     .await
     .unwrap();
-    let mut system = rustpal_system::System::new(db.clone());
-    for task in rustpal_system::built_in_tasks(&db) {
+    let mut system = drust_system::System::new(db.clone());
+    for task in drust_system::built_in_tasks(&db) {
         system.add_task(task);
     }
     system.tick().await.unwrap();
@@ -120,7 +120,7 @@ async fn pruning_keeps_the_newest_hundred_thousand_rows(db: PgPool) {
     assert_eq!(count, Some(100_000));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn database_warnings_are_stored_but_only_a_few_at_a_time(db: PgPool) {
     let (layer, writer) = log_layer();
     let (stop, stopped) = tokio::sync::watch::channel(false);
@@ -146,7 +146,7 @@ async fn database_warnings_are_stored_but_only_a_few_at_a_time(db: PgPool) {
     assert!(all.contains(&"30 more database warnings were left out of the log".to_owned()));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_full_queue_drops_entries_without_waiting_and_logs_the_count_later(db: PgPool) {
     let (layer, writer) = log_layer();
     let (stop, stopped) = tokio::sync::watch::channel(false);
@@ -181,7 +181,7 @@ async fn a_full_queue_drops_entries_without_waiting_and_logs_the_count_later(db:
     assert_eq!(kept, 10_000);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn what_the_driver_says_about_writing_the_log_is_not_written_to_the_log(db: PgPool) {
     use sqlx::{ConnectOptions, postgres::PgPoolOptions};
     use tracing::instrument::WithSubscriber;

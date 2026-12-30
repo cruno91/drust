@@ -3,8 +3,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use rustpal_auth::{Permission, PermissionId};
-use rustpal_cache::invalidate;
+use drust_auth::{Permission, PermissionId};
+use drust_cache::invalidate;
 use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
 

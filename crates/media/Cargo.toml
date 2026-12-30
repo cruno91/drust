@@ -1,5 +1,5 @@
 [package]
-name = "rustpal-media"
+name = "drust-media"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,10 +9,10 @@ publish.workspace = true
 image.workspace = true
 object_store.workspace = true
 rand.workspace = true
-rustpal-auth.workspace = true
-rustpal-cache.workspace = true
-rustpal-core.workspace = true
-rustpal-entity.workspace = true
+drust-auth.workspace = true
+drust-cache.workspace = true
+drust-core.workspace = true
+drust-entity.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -22,7 +22,7 @@ tokio = { workspace = true, features = ["sync"] }
 tracing.workspace = true
 
 [dev-dependencies]
-rustpal-db.workspace = true
+drust-db.workspace = true
 
 [lints]
 workspace = true

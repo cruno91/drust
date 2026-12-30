@@ -5,12 +5,12 @@ mod common;
 mod mock_oidc;
 
 use axum::http::StatusCode;
-use mock_oidc::{CLIENT_ID, CLIENT_SECRET, Identity, Mock, Tricks};
-use rustpal_auth::{
+use drust_auth::{
     NewUser, User, UserId,
     oidc::{Provider, ProviderSettings},
 };
-use rustpal_core::SecretKey;
+use drust_core::SecretKey;
+use mock_oidc::{CLIENT_ID, CLIENT_SECRET, Identity, Mock, Tricks};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -84,7 +84,7 @@ async fn through_provider(
         .await
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_login_page_offers_the_providers_that_are_on(db: PgPool) {
     let mock = Mock::start().await;
     let site = Client::site(&db, true).await;
@@ -102,7 +102,7 @@ async fn the_login_page_offers_the_providers_that_are_on(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn starting_sends_the_person_to_the_provider_and_keeps_the_state_in_a_cookie(db: PgPool) {
     let mock = Mock::start().await;
     let site = Client::site(&db, true).await;
@@ -123,7 +123,7 @@ async fn starting_sends_the_person_to_the_provider_and_keeps_the_state_in_a_cook
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn an_account_with_the_verified_email_is_logged_in_and_skips_the_local_code(db: PgPool) {
     let mock = Mock::start().await;
     let site = Client::site(&db, true).await;
@@ -168,7 +168,7 @@ async fn an_account_with_the_verified_email_is_logged_in_and_skips_the_local_cod
     assert!(User::is_sso_session(&db, token).await.unwrap());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn people_who_signed_in_through_a_provider_are_not_sent_to_set_up_two_factor(db: PgPool) {
     let mock = Mock::start().await;
     let site = Client::site(&db, true).await;
@@ -199,7 +199,7 @@ async fn people_who_signed_in_through_a_provider_are_not_sent_to_set_up_two_fact
     assert_eq!(ada.get("/user/account").await.status, StatusCode::OK);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn every_failure_gives_the_same_page_and_no_session(db: PgPool) {
     let mock = Mock::start().await;
     let site = Client::site(&db, true).await;
@@ -267,7 +267,7 @@ async fn every_failure_gives_the_same_page_and_no_session(db: PgPool) {
     assert_eq!(users, 2); // the administrator and ada
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn new_accounts_are_made_when_registration_is_open(db: PgPool) {
     let mock = Mock::start().await;
     let site = Client::site(&db, true).await;
@@ -289,7 +289,7 @@ async fn new_accounts_are_made_when_registration_is_open(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn accounts_that_need_approval_are_made_but_cannot_log_in_yet(db: PgPool) {
     let mock = Mock::start().await;
     let site = Client::site(&db, true).await;
@@ -317,7 +317,7 @@ async fn accounts_that_need_approval_are_made_but_cannot_log_in_yet(db: PgPool) 
     assert!(again.cookie("session").is_none());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_person_links_and_unlinks_a_provider_from_their_account(db: PgPool) {
     let mock = Mock::start().await;
     let site = Client::site(&db, true).await;
@@ -361,7 +361,7 @@ async fn a_person_links_and_unlinks_a_provider_from_their_account(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn linking_needs_a_login_and_cannot_be_finished_in_another_browser(db: PgPool) {
     let mock = Mock::start().await;
     let site = Client::site(&db, true).await;
@@ -403,7 +403,7 @@ async fn linking_needs_a_login_and_cannot_be_finished_in_another_browser(db: PgP
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn only_administrators_of_users_manage_providers_and_the_secret_is_never_shown(db: PgPool) {
     let site = Client::site(&db, true).await;
     person(&db, "ada", "ada@example.com").await;
@@ -460,7 +460,7 @@ async fn only_administrators_of_users_manage_providers_and_the_secret_is_never_s
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn providers_cannot_be_added_without_a_secret_key(db: PgPool) {
     let site = Client::site(&db, false).await;
     let admin = site.log_in("admin").await;
@@ -478,7 +478,7 @@ async fn providers_cannot_be_added_without_a_secret_key(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn providers_do_not_link_by_email_unless_the_form_says_so(db: PgPool) {
     let site = Client::site(&db, true).await;
     let admin = site.log_in("admin").await;
@@ -498,7 +498,7 @@ async fn providers_do_not_link_by_email_unless_the_form_says_so(db: PgPool) {
     assert_eq!(page.props()["providers"][0]["linkByEmail"], true);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn too_many_open_sign_ins_from_one_network_get_a_calm_page(db: PgPool) {
     let mock = Mock::start().await;
     let site = Client::site(&db, true).await;

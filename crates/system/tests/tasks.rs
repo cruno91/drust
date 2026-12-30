@@ -9,7 +9,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use rustpal_system::{Result, ScheduledTask, System};
+use drust_system::{Result, ScheduledTask, System};
 use sqlx::PgPool;
 
 struct Counter(Arc<AtomicUsize>);
@@ -35,7 +35,7 @@ fn system(db: &PgPool, runs: &Arc<AtomicUsize>) -> System {
     system
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_task_runs_once_across_runners_and_again_after_its_interval(db: PgPool) {
     let runs = Arc::new(AtomicUsize::new(0));
     let mut running = Vec::new();
@@ -61,7 +61,7 @@ async fn a_task_runs_once_across_runners_and_again_after_its_interval(db: PgPool
     assert_eq!(runs.load(Ordering::SeqCst), 2);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn built_in_tasks_delete_only_what_is_old(db: PgPool) {
     sqlx::query!("INSERT INTO log_entries (at, level, target, message) VALUES (now() - interval '31 days', 'WARN', 't', 'old'), (now() - interval '29 days', 'WARN', 't', 'recent')")
         .execute(&db)
@@ -99,7 +99,7 @@ async fn built_in_tasks_delete_only_what_is_old(db: PgPool) {
     .unwrap();
 
     let mut system = System::new(db.clone());
-    for task in rustpal_system::built_in_tasks(&db) {
+    for task in drust_system::built_in_tasks(&db) {
         system.add_task(task);
     }
     system.tick().await.unwrap();

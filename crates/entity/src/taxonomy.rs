@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
-use rustpal_auth::{AccountPermissions, Permission, PermissionId};
-use rustpal_cache::invalidate;
-use rustpal_core::{Access, EntityId};
+use drust_auth::{AccountPermissions, Permission, PermissionId};
+use drust_cache::invalidate;
+use drust_core::{Access, EntityId};
 use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
 

@@ -6,8 +6,8 @@ use axum::{
     extract::{Path, Query, RawQuery, State, rejection::QueryRejection},
     response::{IntoResponse, Response},
 };
-use rustpal_entity::{ACCESS_CONTENT, Error as EntityError, Node, REDIRECT_TAG};
-use rustpal_layout::{Link, LinkTarget, Viewer};
+use drust_entity::{ACCESS_CONTENT, Error as EntityError, Node, REDIRECT_TAG};
+use drust_layout::{Link, LinkTarget, Viewer};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -63,7 +63,7 @@ pub(crate) async fn route(
         Some(LinkTarget::Node(id)) => api.content.load(*id).await?,
         Some(_) => None,
         None => match trimmed.strip_prefix("/node/").map(str::parse::<i64>) {
-            Some(Ok(id)) => api.content.load(rustpal_core::EntityId(id)).await?,
+            Some(Ok(id)) => api.content.load(drust_core::EntityId(id)).await?,
             _ => api.content.load_by_alias(trimmed).await?,
         },
     };
@@ -103,7 +103,7 @@ async fn redirect(api: &Api, caller: &Caller, path: &str) -> Result<Response> {
     let Some(found) = api.content.redirect_at(path).await? else {
         return Err(Problem::not_found());
     };
-    let mut tags = Tags::of(&rustpal_core::CacheMetadata::default().with_tag(REDIRECT_TAG));
+    let mut tags = Tags::of(&drust_core::CacheMetadata::default().with_tag(REDIRECT_TAG));
     if let Some(id) = found.content {
         let Some(node) = api.content.load(id).await? else {
             return Err(Problem::not_found());
@@ -165,7 +165,7 @@ pub(crate) async fn site(State(api): State<Api>, caller: Caller) -> Result<Respo
         _ => None,
     };
     let body = json!({ "name": site.name, "front_page": front_page });
-    let tags = Tags::of(&rustpal_core::CacheMetadata::default().with_tag("site"));
+    let tags = Tags::of(&drust_core::CacheMetadata::default().with_tag("site"));
     Ok((tags, Json(body)).into_response())
 }
 

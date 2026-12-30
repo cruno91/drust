@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
-use rustpal_core::{EntityId, FieldValue};
-use rustpal_entity::{Content, ContentType, Error, FieldDefinition, Node, State, Vocabulary};
+use drust_core::{EntityId, FieldValue};
+use drust_entity::{Content, ContentType, Error, FieldDefinition, Node, State, Vocabulary};
 use sqlx::PgPool;
 
 fn vocabulary(id: &str) -> Vocabulary {
@@ -57,7 +57,7 @@ fn tagged(title: &str, terms: &[EntityId]) -> Node {
     node
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn only_terms_of_the_right_vocabulary_are_accepted(db: PgPool) {
     let content = content(&db).await;
     let place = content
@@ -81,7 +81,7 @@ async fn only_terms_of_the_right_vocabulary_are_accepted(db: PgPool) {
     ));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn deleted_terms_disappear_from_content(db: PgPool) {
     let content = content(&db).await;
     let keep = content.add_term(&vocabulary("tags"), "Keep").await.unwrap();
@@ -109,7 +109,7 @@ async fn deleted_terms_disappear_from_content(db: PgPool) {
     content.save(node, None).await.unwrap();
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn term_names_are_unique_in_their_vocabulary(db: PgPool) {
     let content = content(&db).await;
     let tags = vocabulary("tags");

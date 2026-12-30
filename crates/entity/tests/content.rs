@@ -3,13 +3,13 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use rustpal_auth::{
+use drust_auth::{
     Account, AccountPermissions, PermissionId, PermissionRegistry, Role, RoleId, Roles, User,
     UserId,
 };
-use rustpal_cache::{Cache, Snapshot};
-use rustpal_core::{CacheMetadata, Entity, EventListener, FieldValue};
-use rustpal_entity::{
+use drust_cache::{Cache, Snapshot};
+use drust_core::{CacheMetadata, Entity, EventListener, FieldValue};
+use drust_entity::{
     Content, ContentType, Error, FieldDefinition, Node, NodePresave, Operation, State, TypeContext,
     permissions,
 };
@@ -54,7 +54,7 @@ fn draft(title: &str) -> Node {
     node
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn nodes_are_saved_and_found_by_alias(db: PgPool) {
     let content = content(&db).await;
     let mut node = draft("First");
@@ -82,7 +82,7 @@ async fn nodes_are_saved_and_found_by_alias(db: PgPool) {
     assert_eq!(revisions.fetch_one(&db).await.unwrap(), 2);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn every_mistake_is_reported_and_nothing_is_saved(db: PgPool) {
     let content = content(&db).await;
     let mut node = Node::new("article", None);
@@ -117,7 +117,7 @@ async fn every_mistake_is_reported_and_nothing_is_saved(db: PgPool) {
     assert_eq!(content.recent(false, 10).await.unwrap().len(), 1);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn saving_over_a_newer_revision_is_refused(db: PgPool) {
     let content = content(&db).await;
     let id = content.save(draft("First"), None).await.unwrap();
@@ -129,7 +129,7 @@ async fn saving_over_a_newer_revision_is_refused(db: PgPool) {
     ));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn saving_and_deleting_invalidate_cached_pages(db: PgPool) {
     let content = content(&db).await;
     let id = content.save(draft("First"), None).await.unwrap();
@@ -154,13 +154,13 @@ struct Shout;
 
 #[async_trait]
 impl EventListener<NodePresave> for Shout {
-    async fn handle(&self, event: &mut NodePresave) -> rustpal_core::Result<()> {
+    async fn handle(&self, event: &mut NodePresave) -> drust_core::Result<()> {
         event.0.title = event.0.title.to_uppercase();
         Ok(())
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn listeners_can_change_nodes_before_they_are_saved(db: PgPool) {
     let mut content = content(&db).await;
     content.presave.listen(0, Arc::new(Shout));
@@ -228,7 +228,7 @@ fn creating_requires_permission_for_the_type() {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn content_types_can_change_without_breaking_their_content(db: PgPool) {
     let content = content(&db).await;
     let mut node = draft("First");
@@ -263,7 +263,7 @@ async fn content_types_can_change_without_breaking_their_content(db: PgPool) {
     assert!(!fields.contains_key("rating"));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn unsafe_changes_to_content_types_are_refused(db: PgPool) {
     let content = content(&db).await;
     let mut other_type = article();
@@ -280,7 +280,7 @@ async fn unsafe_changes_to_content_types_are_refused(db: PgPool) {
     assert!(matches!(outdated, Err(Error::Conflict)));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn history_keeps_every_version_of_one_node(db: PgPool) {
     let content = content(&db).await;
     let ada = User::create(&db, "ada", "correct horse", &[])
@@ -327,7 +327,7 @@ fn history_has_its_own_permissions() {
     assert!(check(Restore, &[edit[0], edit[1], "revert all revisions"]));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn media_fields_choose_among_the_image_styles(db: PgPool) {
     let content = content(&db).await;
     let mut with_style = article();
@@ -399,7 +399,7 @@ const RESTORING: [&str; 4] = [
     "revert all revisions",
 ];
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_version_of_another_node_cannot_be_restored(db: PgPool) {
     let content = content(&db).await;
     let (account, permissions) = editor(&db, "ada", &RESTORING).await;
@@ -428,7 +428,7 @@ async fn a_version_of_another_node_cannot_be_restored(db: PgPool) {
     assert_eq!(node.fields["body"], vec![FieldValue::Text("Hello".into())]);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn an_earlier_version_of_the_same_node_is_restored(db: PgPool) {
     let content = content(&db).await;
     let (account, permissions) = editor(&db, "ada", &RESTORING).await;

@@ -10,8 +10,8 @@
 use std::{collections::BTreeMap, future::Future, sync::Arc};
 
 use async_trait::async_trait;
-use rustpal_auth::{Account, AccountPermissions, PermissionId};
-use rustpal_core::CacheMetadata;
+use drust_auth::{Account, AccountPermissions, PermissionId};
+use drust_core::CacheMetadata;
 use serde_json::Value;
 use sqlx::PgPool;
 
@@ -146,11 +146,11 @@ pub enum RouteError {
     #[error("This page does not exist.")]
     NotFound,
     #[error(transparent)]
-    Entity(#[from] rustpal_entity::Error),
+    Entity(#[from] drust_entity::Error),
     #[error(transparent)]
-    Auth(#[from] rustpal_auth::Error),
+    Auth(#[from] drust_auth::Error),
     #[error(transparent)]
-    System(#[from] rustpal_system::Error),
+    System(#[from] drust_system::Error),
     #[error("database query failed")]
     Database(#[from] sqlx::Error),
 }

@@ -6,8 +6,8 @@ use std::{
 };
 
 use async_trait::async_trait;
-use rustpal_core::{ContentEvent, Plugin};
-use rustpal_system::{JobError, JobHandler, enqueue};
+use drust_core::{ContentEvent, Plugin};
+use drust_system::{JobError, JobHandler, enqueue};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
@@ -150,7 +150,7 @@ impl Webhooks {
             .redirect(reqwest::redirect::Policy::none())
             .no_proxy()
             .timeout(TIMEOUT)
-            .user_agent("Rustpal-Webhooks");
+            .user_agent("drust-Webhooks");
         if let Some(name) = &target.name {
             client = client.resolve_to_addrs(name, &target.addrs);
         }

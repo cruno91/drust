@@ -2,14 +2,14 @@
 
 use std::sync::Arc;
 
+use drust_auth::{Account, PermissionRegistry, RoleId, Roles};
+use drust_cache::{Cache, Snapshot};
+use drust_core::EntityId;
+use drust_entity::{ACCESS_CONTENT, Content, ContentType, Error, Node, State, permissions};
+use drust_layout::{Layout, LinkTarget, Menu, MenuLink, Viewer};
+use drust_media::MediaLibrary;
+use drust_views::Views;
 use object_store::memory::InMemory;
-use rustpal_auth::{Account, PermissionRegistry, RoleId, Roles};
-use rustpal_cache::{Cache, Snapshot};
-use rustpal_core::EntityId;
-use rustpal_entity::{ACCESS_CONTENT, Content, ContentType, Error, Node, State, permissions};
-use rustpal_layout::{Layout, LinkTarget, Menu, MenuLink, Viewer};
-use rustpal_media::MediaLibrary;
-use rustpal_views::Views;
 use sqlx::PgPool;
 
 struct Site {
@@ -92,7 +92,7 @@ fn menu(links: Vec<MenuLink>) -> Menu {
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn visitors_see_only_links_they_can_follow(db: PgPool) {
     let site = Site::new(&db).await;
     let public = site.page("Public", true).await;
@@ -117,7 +117,7 @@ async fn visitors_see_only_links_they_can_follow(db: PgPool) {
     assert!(site.links("missing").await.is_empty());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn links_follow_content_that_moves(db: PgPool) {
     let site = Site::new(&db).await;
     let id = site.page("About", true).await;
@@ -148,7 +148,7 @@ async fn links_follow_content_that_moves(db: PgPool) {
     assert!(site.links("footer").await.is_empty());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn mistakes_are_reported_by_link(db: PgPool) {
     let site = Site::new(&db).await;
     let url = |url: &str| LinkTarget::Url(url.into());
@@ -176,7 +176,7 @@ async fn mistakes_are_reported_by_link(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn sites_start_with_a_main_menu(db: PgPool) {
     let site = Site::new(&db).await;
     assert_eq!(site.links("main").await, ["Home /"]);

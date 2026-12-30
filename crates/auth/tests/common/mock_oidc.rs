@@ -22,7 +22,7 @@ use openidconnect::{
 };
 use serde_json::{Value, json};
 
-pub const CLIENT_ID: &str = "rustpal-test";
+pub const CLIENT_ID: &str = "drust-test";
 pub const CLIENT_SECRET: &str = "client-secret-for-tests";
 const PEM: &str = include_str!("test_rsa.pem");
 

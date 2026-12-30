@@ -1,7 +1,7 @@
 //! Changes of state that happen later, for a version that was approved.
 
-use rustpal_auth::{Account, AccountPermissions, Roles, User, UserId};
-use rustpal_core::EntityId;
+use drust_auth::{Account, AccountPermissions, Roles, User, UserId};
+use drust_core::EntityId;
 use sqlx::Row;
 
 use crate::{Content, Error, Node, Operation, Result, State, Workflow, content::Scheduled};

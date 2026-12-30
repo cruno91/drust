@@ -1,7 +1,7 @@
-# Builds the Rustpal program and the page renderer.
+# Builds the drust program and the page renderer.
 #
-#   docker build -t rustpal .                      the program (the last stage)
-#   docker build --target renderer -t rustpal-renderer .
+#   docker build -t drust .                      the program (the last stage)
+#   docker build --target renderer -t drust-renderer .
 #
 # Every base image is pinned by its digest, so the same commit builds the same
 # image. The README says how to update them.
@@ -26,8 +26,8 @@ COPY crates crates
 COPY .sqlx .sqlx
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
-    cargo build --release --locked -p rustpal-web --bin rustpal \
-    && install -D target/release/rustpal /out/rustpal \
+    cargo build --release --locked -p drust-web --bin drust \
+    && install -D target/release/drust /out/drust \
     && mkdir -p /out/data/media
 
 # --- The page renderer: one JavaScript file, which needs nothing else.
@@ -41,9 +41,9 @@ CMD ["node", "/app/ssr.js"]
 # --- What runs. It is the last stage, so it is what `docker build .` makes.
 # Distroless: the C library and certificates (for email and S3 over TLS), a
 # user that is not root (uid 65532), and no shell.
-FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd AS rustpal
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd AS drust
 COPY --from=build --chown=65532:65532 /out/data /data
-COPY --from=build /out/rustpal /usr/local/bin/rustpal
+COPY --from=build /out/drust /usr/local/bin/drust
 # The renderer (dist/ssr) has its own image.
 COPY --from=frontend /app/dist/assets /app/frontend/dist/assets
 COPY --from=frontend /app/dist/.vite /app/frontend/dist/.vite
@@ -52,4 +52,4 @@ ENV ADDRESS=0.0.0.0:3000 \
     MEDIA_DIR=/data/media
 USER nonroot
 EXPOSE 3000
-ENTRYPOINT ["rustpal"]
+ENTRYPOINT ["drust"]

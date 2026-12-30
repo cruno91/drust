@@ -4,8 +4,8 @@ mod common;
 
 use axum::http::StatusCode;
 use common::Site;
-use rustpal_core::{EntityId, FieldValue};
-use rustpal_entity::{ContentType, FieldDefinition, ListOption, Node, State};
+use drust_core::{EntityId, FieldValue};
+use drust_entity::{ContentType, FieldDefinition, ListOption, Node, State};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -124,7 +124,7 @@ async fn gigs(site: &Site) {
     .await;
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_date_range_a_list_value_and_numbers_filter_the_list(db: PgPool) {
     let site = site(db).await;
     gigs(&site).await;
@@ -157,7 +157,7 @@ async fn a_date_range_a_list_value_and_numbers_filter_the_list(db: PgPool) {
     assert_eq!(titles(&none), Vec::<&str>::new());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn terms_are_filtered_by_their_id(db: PgPool) {
     let site = site(db).await;
     let tags = site.content.vocabulary("tags").await.unwrap();
@@ -179,7 +179,7 @@ async fn terms_are_filtered_by_their_id(db: PgPool) {
     assert_eq!((status, titles(&none)), (StatusCode::OK, vec![]));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_filter_that_cannot_work_is_a_400_that_names_it(db: PgPool) {
     let site = site(db).await;
     for (url, name) in [
@@ -215,7 +215,7 @@ async fn a_filter_that_cannot_work_is_a_400_that_names_it(db: PgPool) {
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn lists_are_sorted_by_several_keys(db: PgPool) {
     let site = site(db).await;
     gigs(&site).await;
@@ -250,7 +250,7 @@ async fn lists_are_sorted_by_several_keys(db: PgPool) {
     site.check("/content/gig", &list).await;
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_sorted_list_is_read_in_parts_with_an_offset(db: PgPool) {
     let site = site(db).await;
     gigs(&site).await;
@@ -282,7 +282,7 @@ async fn a_sorted_list_is_read_in_parts_with_an_offset(db: PgPool) {
     assert_eq!(rest["next_cursor"], Value::Null);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn words_find_published_content_and_combine_with_filters(db: PgPool) {
     let site = site(db).await;
     gig(

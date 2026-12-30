@@ -7,11 +7,11 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
-use rustpal_api::ClientAddress;
-use rustpal_auth::{Account, Roles, User};
-use rustpal_cache::Snapshot;
-use rustpal_core::CacheMetadata;
-use rustpal_layout::Viewer;
+use drust_api::ClientAddress;
+use drust_auth::{Account, Roles, User};
+use drust_cache::Snapshot;
+use drust_core::CacheMetadata;
+use drust_layout::Viewer;
 use serde_json::json;
 
 use crate::{
@@ -59,8 +59,8 @@ pub(crate) async fn guard(State(app): State<App>, request: Request, next: Next) 
 /// Refuses the NUL character, which the database cannot store. It runs inside
 /// `identify`, so that the refusal is shown as the site shows any error.
 pub(crate) async fn reject_nul(request: Request, next: Next) -> Result<Response> {
-    let request = rustpal_api::without_nul(request).await.map_err(|refused| {
-        use rustpal_api::Refused;
+    let request = drust_api::without_nul(request).await.map_err(|refused| {
+        use drust_api::Refused;
         match refused {
             Refused::Nul => Error::NulCharacter,
             Refused::TooLarge => Error::TooLarge,

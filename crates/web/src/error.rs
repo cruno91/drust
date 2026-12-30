@@ -12,17 +12,17 @@ pub enum Error {
     #[error("This page does not exist.")]
     NotFound,
     #[error(transparent)]
-    Auth(#[from] rustpal_auth::Error),
+    Auth(#[from] drust_auth::Error),
     #[error(transparent)]
-    Entity(#[from] rustpal_entity::Error),
+    Entity(#[from] drust_entity::Error),
     #[error(transparent)]
-    Media(rustpal_media::Error),
+    Media(drust_media::Error),
     #[error(transparent)]
-    System(#[from] rustpal_system::Error),
+    System(#[from] drust_system::Error),
     #[error(transparent)]
-    Module(#[from] rustpal_extend::Error),
+    Module(#[from] drust_extend::Error),
     #[error(transparent)]
-    Core(#[from] rustpal_core::Error),
+    Core(#[from] drust_core::Error),
     #[error("the path of a module page is already used by the site: {0}")]
     RouteTaken(String),
     #[error("a module page tried to send the visitor to another site: {0}")]
@@ -53,8 +53,8 @@ pub(crate) struct Failure(pub String);
 
 impl Error {
     fn status(&self) -> StatusCode {
-        use rustpal_auth::Error as Auth;
-        use rustpal_entity::Error as Entity;
+        use drust_auth::Error as Auth;
+        use drust_entity::Error as Entity;
         match self {
             Self::Denied | Self::Entity(Entity::Denied) => StatusCode::FORBIDDEN,
             Self::NotFound | Self::Entity(Entity::NotFound | Entity::UnknownType(_)) => {
@@ -93,9 +93,9 @@ impl IntoResponse for Error {
     }
 }
 
-impl From<rustpal_extend::RouteError> for Error {
-    fn from(error: rustpal_extend::RouteError) -> Self {
-        use rustpal_extend::RouteError as Route;
+impl From<drust_extend::RouteError> for Error {
+    fn from(error: drust_extend::RouteError) -> Self {
+        use drust_extend::RouteError as Route;
         match error {
             Route::Denied => Self::Denied,
             Route::NotFound => Self::NotFound,
@@ -107,10 +107,10 @@ impl From<rustpal_extend::RouteError> for Error {
     }
 }
 
-impl From<rustpal_media::Error> for Error {
-    fn from(error: rustpal_media::Error) -> Self {
+impl From<drust_media::Error> for Error {
+    fn from(error: drust_media::Error) -> Self {
         match error {
-            rustpal_media::Error::Entity(error) => Self::Entity(error),
+            drust_media::Error::Entity(error) => Self::Entity(error),
             error => Self::Media(error),
         }
     }

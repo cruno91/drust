@@ -6,9 +6,9 @@ use axum::{
     http::Uri,
     response::{IntoResponse, Redirect, Response},
 };
-use rustpal_core::EntityId;
-use rustpal_entity::{ADMINISTER_TAXONOMY, Error as EntityError, Term, Vocabulary};
-use rustpal_views::View;
+use drust_core::EntityId;
+use drust_entity::{ADMINISTER_TAXONOMY, Error as EntityError, Term, Vocabulary};
+use drust_views::View;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -38,7 +38,7 @@ pub(crate) async fn vocabularies(
     State(app): State<App>,
     Extension(visitor): Extension<Visitor>,
 ) -> Result<Response> {
-    if !rustpal_entity::can_manage_terms(&visitor.permissions) {
+    if !drust_entity::can_manage_terms(&visitor.permissions) {
         return Err(Error::Denied);
     }
     Ok(visitor.page("AdminTaxonomy", vocabularies_props(&app, &visitor).await?))
@@ -110,7 +110,7 @@ async fn finish(
     app: &App,
     visitor: &Visitor,
     vocabulary: &Vocabulary,
-    result: rustpal_entity::Result<()>,
+    result: drust_entity::Result<()>,
 ) -> Result<Response> {
     match result {
         Ok(()) => Ok(Redirect::to(&terms_url(vocabulary)).into_response()),

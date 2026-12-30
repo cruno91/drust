@@ -4,11 +4,11 @@ mod common;
 
 use axum::http::{StatusCode, header};
 use common::Site;
-use rustpal_auth::PermissionRegistry;
-use rustpal_core::{EntityId, FieldValue};
-use rustpal_entity::{ContentType, FieldDefinition, Node, State};
-use rustpal_layout::{Layout, LinkTarget, Menu, MenuLink};
-use rustpal_views::{ExposedFilter, ExposedKind, Sort, SortBy, View, Views};
+use drust_auth::PermissionRegistry;
+use drust_core::{EntityId, FieldValue};
+use drust_entity::{ContentType, FieldDefinition, Node, State};
+use drust_layout::{Layout, LinkTarget, Menu, MenuLink};
+use drust_views::{ExposedFilter, ExposedKind, Sort, SortBy, View, Views};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -88,7 +88,7 @@ fn ids(items: &Value) -> Vec<String> {
         .collect()
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn include_sends_what_is_referred_to_once_each(db: PgPool) {
     let site = site(db).await;
     let tags = site.content.vocabulary("tags").await.unwrap();
@@ -140,7 +140,7 @@ async fn include_sends_what_is_referred_to_once_each(db: PgPool) {
     assert_eq!(item["included"].as_array().unwrap().len(), 1);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn what_the_caller_may_not_see_stays_an_id_and_editors_see_it(db: PgPool) {
     let site = site(db).await;
     let secret = story(&site, "Secret", State::draft(), &[]).await;
@@ -169,7 +169,7 @@ async fn what_the_caller_may_not_see_stays_an_id_and_editors_see_it(db: PgPool) 
     assert_eq!(ids(&reply.body["included"]), [secret_uuid]);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn references_to_deleted_content_are_left_out(db: PgPool) {
     let site = site(db).await;
     let gone = story(&site, "Gone", State::published(), &[]).await;
@@ -187,7 +187,7 @@ async fn references_to_deleted_content_are_left_out(db: PgPool) {
     assert_eq!(list["included"], json!([]));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn include_follows_two_levels_and_no_more(db: PgPool) {
     let site = site(db).await;
     let c = note(&site, "C", &[]).await;
@@ -217,7 +217,7 @@ async fn include_follows_two_levels_and_no_more(db: PgPool) {
     assert!(problem["detail"].as_str().unwrap().contains("include"));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn at_most_fifty_items_are_included(db: PgPool) {
     let site = site(db).await;
     let tags = site.content.vocabulary("tags").await.unwrap();
@@ -239,7 +239,7 @@ async fn at_most_fifty_items_are_included(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn unknown_names_in_fields_and_include_are_refused_by_name(db: PgPool) {
     let site = site(db).await;
     for (url, name) in [
@@ -271,7 +271,7 @@ async fn unknown_names_in_fields_and_include_are_refused_by_name(db: PgPool) {
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn fields_trims_what_is_sent(db: PgPool) {
     let site = site(db).await;
     let fields = [("headline", FieldValue::Text("Hello".into()))];
@@ -296,7 +296,7 @@ async fn fields_trims_what_is_sent(db: PgPool) {
     assert_eq!(list["data"][0]["fields"], json!({}));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_path_leads_to_content_or_a_view_and_everything_else_is_the_same_404(db: PgPool) {
     let site = site(db).await;
     let mut node = Node::new("story", None);
@@ -365,7 +365,7 @@ async fn a_path_leads_to_content_or_a_view_and_everything_else_is_the_same_404(d
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_front_page_is_found_at_the_root(db: PgPool) {
     let site = site(db).await;
     let home = story(&site, "Home", State::published(), &[]).await;
@@ -385,11 +385,11 @@ async fn the_front_page_is_found_at_the_root(db: PgPool) {
     assert_eq!(root["id"], site.uuid(home).await);
     let (_, settings) = site.get("/site").await;
     site.check("/site", &settings).await;
-    assert_eq!(settings["name"], "Rustpal");
+    assert_eq!(settings["name"], "drust");
     assert_eq!(settings["front_page"]["id"], root["id"]);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn menus_leave_out_links_to_content_that_is_not_published(db: PgPool) {
     let site = site(db).await;
     let open = story(&site, "Open", State::published(), &[]).await;
@@ -433,7 +433,7 @@ async fn menus_leave_out_links_to_content_that_is_not_published(db: PgPool) {
     assert_eq!(site.get("/menus/missing").await.0, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_view_is_read_as_content_in_pages(db: PgPool) {
     let site = site(db).await;
     for title in ["a", "b", "c"] {
@@ -458,7 +458,7 @@ async fn a_view_is_read_as_content_in_pages(db: PgPool) {
         exposed: vec![],
     };
     let mut registry = PermissionRegistry::default();
-    for permission in rustpal_views::permissions() {
+    for permission in drust_views::permissions() {
         registry.register(permission).unwrap();
     }
     views.save(None, &view, &registry).await.unwrap();
@@ -496,7 +496,7 @@ async fn a_view_is_read_as_content_in_pages(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn anonymous_answers_can_be_cached_and_token_answers_cannot(db: PgPool) {
     let site = site(db).await;
     let id = story(&site, "A", State::published(), &[]).await;
@@ -556,7 +556,7 @@ async fn anonymous_answers_can_be_cached_and_token_answers_cannot(db: PgPool) {
     assert!(missing.headers.get(header::CACHE_CONTROL).is_none());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_document_describes_the_new_parameters_and_paths(db: PgPool) {
     let site = site(db).await;
     let (_, document) = site.get("/openapi.json").await;
@@ -595,7 +595,7 @@ async fn draft_note(site: &Site, title: &str) -> EntityId {
     site.content.save(node, None).await.unwrap()
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_node_with_many_references_does_not_load_them_all(db: PgPool) {
     let site = site(db).await;
     // 205 references that the caller may not see, and then one that it may.
@@ -630,7 +630,7 @@ async fn a_node_with_many_references_does_not_load_them_all(db: PgPool) {
     assert_eq!(reply.body["included"].as_array().unwrap().len(), 50);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_second_level_only_follows_what_was_included(db: PgPool) {
     let site = site(db).await;
     let deep = note(&site, "Deep", &[]).await;
@@ -651,7 +651,7 @@ async fn the_second_level_only_follows_what_was_included(db: PgPool) {
     assert!(!list.to_string().contains("\"Deep\"") && !list.to_string().contains("\"Over\""));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_view_takes_the_filters_that_it_exposes_and_ignores_other_parameters(db: PgPool) {
     let site = site(db).await;
     for title in ["Apple pie", "Banana bread", "Apple tart"] {
@@ -691,7 +691,7 @@ async fn a_view_takes_the_filters_that_it_exposes_and_ignores_other_parameters(d
     assert_eq!(other["total"], 3);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn an_old_path_is_a_redirect_that_follows_who_may_see_the_target(db: PgPool) {
     let site = site(db).await;
     let mut node = Node::new("story", None);
@@ -742,7 +742,7 @@ async fn an_old_path_is_a_redirect_that_follows_who_may_see_the_target(db: PgPoo
     assert!(text.contains("/secret-acquisition"), "{text}");
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn content_carries_the_meta_tags_that_the_page_has(db: PgPool) {
     let site = site(db).await;
     let mut node = Node::new("story", None);

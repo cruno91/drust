@@ -20,10 +20,10 @@ This test sends one message over `smtp://` (no encryption, no password) and read
 [Mailpit](https://mailpit.axllent.org)'s web API:
 
 ```sh
-docker run -d --name rustpal-mailpit -p 127.0.0.1:1025:1025 -p 127.0.0.1:8025:8025 axllent/mailpit
+docker run -d --name drust-mailpit -p 127.0.0.1:1025:1025 -p 127.0.0.1:8025:8025 axllent/mailpit
 MAILPIT_SMTP_URL=smtp://127.0.0.1:1025 MAILPIT_API_URL=http://127.0.0.1:8025 \
-  cargo test -p rustpal-mail --test smtp -- --ignored
-docker rm -f rustpal-mailpit
+  cargo test -p drust-mail --test smtp -- --ignored
+docker rm -f drust-mailpit
 ```
 
 Without the two variables, the test uses ports 51025 and 58025.
@@ -49,11 +49,11 @@ cd ..
 Then run Mailpit once for each kind of encryption. STARTTLS first:
 
 ```sh
-docker run -d --name rustpal-mailpit-tls -p 127.0.0.1:51027:1025 -p 127.0.0.1:58027:8025 \
+docker run -d --name drust-mailpit-tls -p 127.0.0.1:51027:1025 -p 127.0.0.1:58027:8025 \
   -v "$PWD/tls:/tls:ro" -e MP_SMTP_TLS_CERT=/tls/cert.pem -e MP_SMTP_TLS_KEY=/tls/key.pem \
   -e MP_SMTP_REQUIRE_STARTTLS=true axllent/mailpit
-MAILPIT_CA_FILE=$PWD/tls/ca.pem cargo test -p rustpal-mail --test tls -- --ignored starttls
-docker rm -f rustpal-mailpit-tls
+MAILPIT_CA_FILE=$PWD/tls/ca.pem cargo test -p drust-mail --test tls -- --ignored starttls
+docker rm -f drust-mailpit-tls
 ```
 
 Then start it again with `MP_SMTP_REQUIRE_TLS=true` instead of `MP_SMTP_REQUIRE_STARTTLS=true`, and

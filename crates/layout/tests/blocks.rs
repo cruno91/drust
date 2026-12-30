@@ -2,12 +2,12 @@
 
 use std::sync::Arc;
 
+use drust_auth::{Account, PermissionRegistry, Role, RoleId, Roles, UserId};
+use drust_entity::{ACCESS_CONTENT, Content, Error, permissions};
+use drust_layout::{Block, Layout, Region, Viewer, Visibility};
+use drust_media::MediaLibrary;
+use drust_views::Views;
 use object_store::memory::InMemory;
-use rustpal_auth::{Account, PermissionRegistry, Role, RoleId, Roles, UserId};
-use rustpal_entity::{ACCESS_CONTENT, Content, Error, permissions};
-use rustpal_layout::{Block, Layout, Region, Viewer, Visibility};
-use rustpal_media::MediaLibrary;
-use rustpal_views::Views;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -49,7 +49,7 @@ async fn titles(layout: &Layout, path: &str, account: &Account) -> Vec<String> {
     blocks.into_iter().map(|block| block.title).collect()
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn blocks_appear_where_they_should(db: PgPool) {
     let layout = layout(&db);
     let strings = |items: &[&str]| items.iter().map(|item| (*item).to_owned()).collect();
@@ -91,7 +91,7 @@ async fn blocks_appear_where_they_should(db: PgPool) {
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn settings_are_checked_and_cleaned(db: PgPool) {
     let layout = layout(&db);
     let original = layout.blocks().await.unwrap();

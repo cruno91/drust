@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use rustpal_core::{
+use drust_core::{
     Error, FieldType, FieldValue, Plugin, Result, is_date, is_date_time, is_safe_url,
 };
 

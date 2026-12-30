@@ -1,5 +1,5 @@
 [package]
-name = "rustpal-extend"
+name = "drust-extend"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -7,15 +7,15 @@ publish.workspace = true
 
 [dependencies]
 async-trait.workspace = true
-rustpal-mail.workspace = true
-rustpal-auth.workspace = true
-rustpal-core.workspace = true
-rustpal-entity.workspace = true
-rustpal-layout.workspace = true
-rustpal-media.workspace = true
-rustpal-system.workspace = true
-rustpal-views.workspace = true
-rustpal-webhooks.workspace = true
+drust-mail.workspace = true
+drust-auth.workspace = true
+drust-core.workspace = true
+drust-entity.workspace = true
+drust-layout.workspace = true
+drust-media.workspace = true
+drust-system.workspace = true
+drust-views.workspace = true
+drust-webhooks.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
@@ -23,7 +23,7 @@ thiserror.workspace = true
 
 [dev-dependencies]
 object_store.workspace = true
-rustpal-db.workspace = true
+drust-db.workspace = true
 tokio.workspace = true
 serde_json.workspace = true
 
