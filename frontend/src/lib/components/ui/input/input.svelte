@@ -21,6 +21,8 @@
 </script>
 
 {#if type === "file"}
+	<!-- No bind:value: a file input has none, and writing "" to it after the
+	     change event throws away the file that was just chosen. -->
 	<input
 		bind:this={ref}
 		data-slot={dataSlot}
@@ -30,7 +32,6 @@
 		)}
 		type="file"
 		bind:files
-		bind:value
 		{...restProps}
 	/>
 {:else}

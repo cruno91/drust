@@ -1,6 +1,4 @@
 [
-  "Account",
-  "AccountTwoFactor",
   "AdminBlocks",
   "AdminImageStyles",
   "AdminMedia",
@@ -14,11 +12,5 @@
   "AdminView",
   "AdminViews",
   "AdminWorkflow",
-  "AdminWorkflows",
-  "ConfirmLink",
-  "Login",
-  "LoginCode",
-  "Register",
-  "ResetPassword",
-  "ResetRequest"
+  "AdminWorkflows"
 ]

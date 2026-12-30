@@ -10,10 +10,20 @@ use sqlx::PgPool;
 
 use common::{Client, KEY, PASSWORD};
 fn now_code(secret: &[u8], offset: i64) -> String {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
+    let seconds = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+    };
+    // The server reads the clock again when the code arrives. Near the end of a
+    // 30-second step it may already be in the next one, which moves the code
+    // one step further from what the test meant, so wait for a fresh step.
+    let into_step = seconds() % 30;
+    if into_step >= 28 {
+        std::thread::sleep(std::time::Duration::from_secs(30 - into_step));
+    }
+    let now = seconds();
     totp::code(
         secret,
         totp::step_at(now).checked_add_signed(offset).unwrap(),
