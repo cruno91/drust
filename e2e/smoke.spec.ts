@@ -730,11 +730,26 @@ test('a page whose component has no file says that it cannot be shown', async ({
 });
 
 for (const theme of themes) {
-  test(`people, redirects and webhooks look right with the ${theme} theme`, async ({ browser }, info) => {
+  test(`people, redirects and webhooks look right with the ${theme} theme`, async ({ playwright }, info) => {
     expect(password, 'set ADMIN_PASSWORD').not.toBe('');
     const dir = `screenshots/${info.project.name}/${theme}`;
     const tag = `${theme}-${info.project.name}`;
-    const admin = await (await browser.newContext()).newPage();
+    // The secret of a webhook is kept out of the history with encryption, which browsers only
+    // allow on secure origins. The site is reached over plain HTTP here, so treat it as secure.
+    const { viewport, colorScheme } = info.project.use;
+    const baseURL = info.project.use.baseURL ?? process.env.BASE_URL ?? 'http://host.docker.internal:3100';
+    // The headless shell ignores the switch; the full Chromium in headless mode follows it.
+    const browser = await playwright.chromium.launch({
+      channel: 'chromium',
+      args: [`--unsafely-treat-insecure-origin-as-secure=${new URL(baseURL).origin}`],
+    });
+    const context = await browser.newContext({
+      baseURL,
+      viewport,
+      colorScheme,
+      permissions: ['clipboard-read', 'clipboard-write'],
+    });
+    const admin = await context.newPage();
     await logIn(admin);
     await chooseTheme(admin, theme);
     const problems = watch(admin);
@@ -775,12 +790,12 @@ for (const theme of themes) {
     await expect(admin.getByRole('heading', { name: `Secret of “Hook ${tag}”` })).toBeVisible();
     await expect(admin.getByLabel('Secret', { exact: true })).not.toHaveValue('');
     await admin.getByRole('button', { name: 'Copy secret' }).click();
-    await expect(admin.getByRole('status').filter({ hasText: /Copied|Could not copy/ })).toBeVisible();
+    await expect(admin.getByRole('status').filter({ hasText: 'Copied' })).toBeVisible();
     await admin.screenshot({ path: `${dir}/admin-webhook-secret.png`, fullPage: true });
     await checkAccessibility(admin, `${theme} webhook secret`, test.info());
     await admin.getByRole('link', { name: 'Go to the webhook' }).click();
     await expect(admin).toHaveURL(/\/admin\/config\/webhooks\/\d+$/);
     await visit(admin, problems, new URL(admin.url()).pathname, theme, `${dir}/admin-webhook.png`);
-    await admin.close();
+    await browser.close();
   });
 }

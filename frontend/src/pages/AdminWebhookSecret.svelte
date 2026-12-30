@@ -45,7 +45,7 @@
   ]}
 />
 
-<Notice variant="warning" title="It is not shown again.">
+<Notice variant="warning" title="It is not shown again." class="max-w-2xl">
   <p>Copy the secret now. If you lose it, make a new one.</p>
 </Notice>
 
