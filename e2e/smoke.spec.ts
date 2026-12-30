@@ -1,5 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
+import { checkAccessibility } from './support';
 
 // Opens every page with each theme, as a visitor and as the administrator,
 // and fails on server errors, script errors and the wrong theme.
@@ -113,6 +114,7 @@ async function visit(
   }));
   expect(layout.wider, `${path} scrolls sideways`).toBeLessThanOrEqual(0);
   expect(layout.indented, `${path} has an indented plain list`).toBe(0);
+  await checkAccessibility(page, `${theme} ${path}`, test.info());
 }
 
 /**
@@ -222,7 +224,7 @@ for (const theme of themes) {
     expect(password, 'set ADMIN_PASSWORD').not.toBe('');
     const dir = `screenshots/${info.project.name}/${theme}`;
 
-    const admin = await browser.newPage();
+    const admin = await (await browser.newContext()).newPage();
     const adminProblems = watch(admin);
     await logIn(admin);
     await chooseTheme(admin, theme);
@@ -235,7 +237,7 @@ for (const theme of themes) {
     }
 
     // A visitor who is not logged in, so server-side rendering is used.
-    const visitor = await browser.newPage();
+    const visitor = await (await browser.newContext()).newPage();
     const visitorProblems = watch(visitor);
     const found = ['/search', '/search?q=theme', '/search?q=nothingmatchesthis'];
     const stories = ['/stories', '/stories?q=theme', '/stories?q=nothingmatchesthis'];
@@ -272,7 +274,7 @@ for (const theme of themes) {
     const dir = `screenshots/${info.project.name}/${theme}`;
     const user = `ann-${theme}-${info.project.name}`;
 
-    const admin = await browser.newPage();
+    const admin = await (await browser.newContext()).newPage();
     await logIn(admin);
     await chooseTheme(admin, theme);
     const created = await admin.request.post('/admin/people', {
@@ -296,7 +298,7 @@ for (const theme of themes) {
     await visit(admin, problems, '/admin/people', theme, `${dir}/sso-people.png`);
     await visit(admin, problems, '/admin/people/settings', theme, `${dir}/sso-settings.png`);
 
-    const page = await browser.newPage();
+    const page = await (await browser.newContext()).newPage();
     const own = watch(page);
     await visit(page, own, '/user/login', theme, `${dir}/sso-login.png`);
     await page.getByLabel('Name or email address').fill(user);
@@ -319,7 +321,7 @@ for (const theme of themes) {
     await visit(page, own, '/user/account/two-factor', theme, `${dir}/two-factor-on.png`);
 
     await page.request.post('/user/logout');
-    const second = await browser.newPage();
+    const second = await (await browser.newContext()).newPage();
     const secondProblems = watch(second);
     await second.goto('/user/login');
     await second.getByLabel('Name or email address').fill(user);
@@ -359,7 +361,7 @@ for (const theme of themes) {
     const dir = `screenshots/${info.project.name}/${theme}`;
     // The site is shared by all tests, so this one finds its own content by this word.
     const tag = `zz${info.project.name.replace(/\W/g, '')}${theme}`;
-    const admin = await browser.newPage();
+    const admin = await (await browser.newContext()).newPage();
     const problems = watch(admin);
     await logIn(admin);
     await chooseTheme(admin, theme);
@@ -425,7 +427,7 @@ for (const theme of themes) {
 test('a list that allows several values shows checkboxes and keeps the ones ticked', async ({
   browser,
 }) => {
-  const page = await browser.newPage();
+  const page = await (await browser.newContext()).newPage();
   await logIn(page);
   // The type is made through the same address as the type form uses.
   const kind = `survey${Date.now()}`;
@@ -475,7 +477,7 @@ test('a list that allows several values shows checkboxes and keeps the ones tick
 });
 
 test('a page whose component has no file says that it cannot be shown', async ({ browser }) => {
-  const page = await browser.newPage();
+  const page = await (await browser.newContext()).newPage();
   const problems: string[] = [];
   page.on('console', (message) => problems.push(message.text()));
   // The server never names a missing component, so the answer to a move

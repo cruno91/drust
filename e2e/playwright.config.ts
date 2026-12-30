@@ -13,8 +13,9 @@ export default defineConfig({
   projects: [
     { name: 'desktop-light', use: { ...devices['Desktop Chrome'], colorScheme: 'light' } },
     {
+      // 320 CSS pixels: the width that WCAG 1.4.10 asks pages to work at.
       name: 'phone-dark',
-      use: { ...devices['Desktop Chrome'], viewport: { width: 375, height: 800 }, colorScheme: 'dark' },
+      use: { ...devices['Desktop Chrome'], viewport: { width: 320, height: 800 }, colorScheme: 'dark' },
     },
   ],
 });
