@@ -42,11 +42,14 @@ to the control, and marks the control invalid when there is an error:
 - Group radios and checkboxes in a `Fieldset`, whose legend names the group.
 - Put messages about the whole form in a `Notice` with `variant="error"`; it interrupts screen
   readers. Other notices wait their turn, and none disappear by themselves.
-- Ask before deleting with `ConfirmDialog`, not `confirm()`.
+- Ask before deleting with `ConfirmDialog`, not `confirm()`, and ask for text in a `Dialog`, not
+  `prompt()`.
 - Give every account field its `autocomplete` value, never block pasting, and use
-  `autocomplete="one-time-code"` and `inputmode="numeric"` for codes (WCAG 3.3.8).
+  `autocomplete="one-time-code"` and `inputmode="numeric"` for codes (WCAG 3.3.8). For a password,
+  use `$lib/PasswordField.svelte`, which adds a "Show password" button after the field.
 - Never ask for something the form already has (3.3.7).
-- Order things with fields or buttons, never only by dragging (2.5.7).
+- Order things with fields or buttons, never only by dragging (2.5.7). `$lib/MoveButtons.svelte`
+  draws "Move … up" and "Move … down", keeps focus on the button, and announces the new place.
 
 ## Tests
 

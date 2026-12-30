@@ -33,6 +33,10 @@ chosen. Sites read the **Upgrading** part of every release since theirs before t
 - `import` and `upgrade --config` refuse a folder with no exported setup in it, instead of deleting
   the whole setup.
 - `ShownLink`, and the `adminLinks` of the page data, have a `group`.
+- Every administration page, the login and account pages and the media library are rebuilt on the
+  new components. Deleting asks in a dialog, lists can be reordered with Move up and Move down
+  buttons, password fields have a Show password button, and the editor asks for a link's address
+  in a dialog instead of the browser's prompt.
 
 ### Upgrading
 
