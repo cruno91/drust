@@ -92,8 +92,8 @@
       <tbody>
         {#each terms as term (term.id)}
           <tr>
-            <td class="whitespace-normal"><Link href={term.url}>{term.name}</Link></td>
-            <td class="text-right">
+            <td class="align-middle whitespace-normal"><Link href={term.url}>{term.name}</Link></td>
+            <td class="text-right align-middle">
               <span class="inline-flex flex-wrap justify-end gap-1">
                 <Button variant="ghost" size="sm" onclick={() => startRename(term)}>
                   Rename<span class="sr-only"> {term.name}</span>

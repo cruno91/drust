@@ -139,7 +139,7 @@
           {@const name = state.label || `State ${index + 1}`}
           <li class="grid gap-4 rounded-lg border p-4">
             <div class="flex flex-wrap items-center gap-2">
-              <h3 class="m-0 min-w-0 flex-1 text-base font-semibold">{name}</h3>
+              <h3 class="m-0 min-w-0 flex-1 basis-40 text-base font-semibold">{name}</h3>
               {#if state.published}<Badge>Published</Badge>{:else if state.live}<Badge variant="secondary">Goes live</Badge>{:else}<Badge variant="outline">Not published</Badge>{/if}
               {#if state.id && state.id === form.initial}<Badge variant="outline">Where new content starts</Badge>{/if}
               <Button variant="ghost" size="sm" class="text-destructive" onclick={() => form.states.splice(index, 1)}>
@@ -207,7 +207,7 @@
           {@const name = transition.label || `Transition ${index + 1}`}
           <li class="grid gap-4 rounded-lg border p-4">
             <div class="flex flex-wrap items-center gap-2">
-              <h3 class="m-0 min-w-0 flex-1 text-base font-semibold">{name}</h3>
+              <h3 class="m-0 min-w-0 flex-1 basis-40 text-base font-semibold">{name}</h3>
               {#if transition.to}
                 <span class="text-muted-foreground text-sm">to <Badge variant="secondary">{stateName(transition.to)}</Badge></span>
               {/if}

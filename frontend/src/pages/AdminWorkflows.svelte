@@ -77,7 +77,7 @@
           <td data-label="Used by" class="text-muted-foreground">
             {entry.usedBy.length ? entry.usedBy.join(', ') : 'Not used yet'}
           </td>
-          <td class="text-right" data-label="Actions">
+          <td class={['text-right', entry.usedBy.length > 0 && 'none']} data-label="Actions">
             {#if entry.usedBy.length === 0}
               <ConfirmDialog
                 title={`Delete the workflow “${entry.workflow.label}”?`}

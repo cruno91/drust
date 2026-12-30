@@ -41,7 +41,7 @@
         <div class="flex flex-wrap items-center gap-2">
           <svelte:element
             this={canNest ? 'h3' : 'h4'}
-            class="m-0 min-w-0 flex-1 truncate text-base font-semibold"
+            class="m-0 min-w-0 flex-1 basis-40 truncate text-base font-semibold"
           >
             {link.label.trim() || 'New link'}
           </svelte:element>
