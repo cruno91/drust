@@ -1,4 +1,5 @@
 import { createHmac } from 'node:crypto';
+import { deflateSync } from 'node:zlib';
 import { expect, test, type Page } from '@playwright/test';
 import { checkAccessibility } from './support';
 
@@ -651,6 +652,133 @@ for (const theme of themes) {
     await expect(admin.getByRole('complementary', { name: 'Moderation' })).toBeVisible();
     await visit(admin, problems, reviewed, theme, `${dir}/content-moderation-live.png`);
 
+    await admin.close();
+  });
+}
+
+/** A PNG of a colour gradient, `width` by `height` pixels, made here so the test needs no files. */
+function gradientPng(width: number, height: number): Buffer {
+  const table = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc = (bytes: Buffer) => {
+    let c = 0xffffffff;
+    for (const byte of bytes) c = table[(c ^ byte) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type: string, data: Buffer) => {
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(data.length);
+    const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+    const sum = Buffer.alloc(4);
+    sum.writeUInt32BE(crc(body));
+    return Buffer.concat([length, body, sum]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header.set([8, 2, 0, 0, 0], 8);
+  const rows = Buffer.alloc((width * 3 + 1) * height);
+  for (let y = 0; y < height; y++) {
+    const row = y * (width * 3 + 1);
+    for (let x = 0; x < width; x++) {
+      rows.set([Math.round((x / width) * 255), Math.round((y / height) * 200), 160], row + 1 + x * 3);
+    }
+  }
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', header),
+    chunk('IDAT', deflateSync(rows)),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+for (const theme of themes) {
+  test(`the media library works with the ${theme} theme`, async ({ browser }, info) => {
+    expect(password, 'set ADMIN_PASSWORD').not.toBe('');
+    const dir = `screenshots/${info.project.name}/${theme}`;
+    const tag = `zz${info.project.name.replace(/\W/g, '')}${theme}`;
+    const admin = await (await browser.newContext()).newPage();
+    const problems = watch(admin);
+    await logIn(admin);
+    await chooseTheme(admin, theme);
+    problems.length = 0;
+
+    // Uploading with the file field, then the item's own page.
+    await visit(admin, problems, '/admin/media', theme, `${dir}/media-library.png`);
+    await admin.getByLabel('Upload a file').setInputFiles({
+      name: `gradient-${tag}.png`,
+      mimeType: 'image/png',
+      buffer: gradientPng(640, 400),
+    });
+    await admin.getByLabel('Describe the image for people who cannot see it').fill('A gradient from blue to pink');
+    await admin.getByRole('button', { name: 'Upload', exact: true }).click();
+    await expect(admin).toHaveURL(/\/admin\/media\/\d+$/);
+    const item = new URL(admin.url()).pathname;
+    await visit(admin, problems, item, theme, `${dir}/media-item.png`);
+
+    // The focal point moves with the arrow keys as well as by clicking.
+    await admin.getByRole('button', { name: 'Focal point picker' }).focus();
+    await admin.keyboard.press('Shift+ArrowRight');
+    await admin.keyboard.press('ArrowUp');
+    await expect(admin.getByLabel('Left, in percent')).toHaveValue('60');
+    await expect(admin.getByLabel('Top, in percent')).toHaveValue('49');
+    await expect(admin.getByText('The focal point is 60% from the left and 49% from the top.')).toBeVisible();
+    const saved = admin.waitForResponse((response) => response.url().endsWith('/focal-point'));
+    await admin.getByRole('button', { name: 'Save focal point' }).click();
+    expect((await saved).status()).toBeLessThan(400);
+    await admin.goto(item);
+    await expect(admin.getByLabel('Left, in percent')).toHaveValue('60');
+
+    // The library with something in it, and its search.
+    await visit(admin, problems, '/admin/media', theme, `${dir}/media-library-items.png`);
+    await admin.getByLabel('Search the library').fill(`gradient-${tag}`);
+    await expect(admin.getByRole('button', { name: new RegExp(`gradient-${tag}`) }).first()).toBeVisible();
+    await expect(admin.getByRole('button', { name: /gradient-/ }).filter({ hasNotText: tag })).toHaveCount(0);
+    await admin.getByLabel('Search the library').fill('nothingmatchesthis');
+    await expect(admin.getByText('Nothing matches')).toBeVisible();
+    await admin.screenshot({ path: `${dir}/media-library-nothing.png`, fullPage: true });
+
+    // The dialog that the editor opens: focus goes in, Escape closes it, focus comes back.
+    await admin.goto('/node/add/article');
+    const image = admin.getByRole('toolbar', { name: 'Body formatting' }).getByRole('button', { name: 'Image' });
+    // From the keyboard, as the toolbar keeps the editor focused when it is clicked.
+    await image.focus();
+    await admin.keyboard.press('Enter');
+    const dialog = admin.getByRole('dialog', { name: 'Media library' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByLabel('Search the library')).toBeFocused();
+    await expect(dialog.getByRole('button', { name: new RegExp(`gradient-${tag}`) }).first()).toBeVisible();
+    await admin.screenshot({ path: `${dir}/media-dialog.png` });
+    await checkAccessibility(admin, `${theme} media dialog`, info);
+    await admin.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(image).toBeFocused();
+    await image.click();
+    await dialog.getByLabel('Search the library').fill(`gradient-${tag}`);
+    await dialog.getByRole('button', { name: new RegExp(`gradient-${tag}`) }).first().click();
+    await expect(dialog).toBeHidden();
+    await expect(admin.getByRole('textbox', { name: 'Body', exact: true }).locator('img')).toHaveCount(1);
+
+    // Image styles: adding one, and deleting it after a question.
+    await admin.goto('/admin/media/styles');
+    await admin.getByLabel(/^Name/).last().fill(`Banner ${tag}`);
+    await admin.getByLabel(/^ID/).fill(tag);
+    await admin.getByLabel(/^Width in pixels/).last().fill('1200');
+    await admin.getByLabel(/^Height in pixels/).last().fill('400');
+    await admin.getByRole('button', { name: 'Add style' }).click();
+    const card = admin.getByRole('listitem').filter({ has: admin.getByRole('heading', { name: `Banner ${tag}` }) });
+    await expect(card).toBeVisible();
+    await expect(card.getByText('fits inside 1200 × 400 px')).toBeVisible();
+    await card.getByRole('button', { name: `Delete Banner ${tag}` }).click();
+    const confirm = admin.getByRole('alertdialog');
+    await expect(confirm).toBeVisible();
+    await admin.screenshot({ path: `${dir}/styles-delete-confirm.png` });
+    await confirm.getByRole('button', { name: 'Delete style' }).click();
+    await expect(admin.getByRole('heading', { name: `Banner ${tag}` })).toHaveCount(0);
+    expect(problems).toEqual([]);
     await admin.close();
   });
 }
