@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use rustpal_core::{EntityId, FieldType, FieldValue, PluginRegistry, ReservedPaths};
+use drust_core::{EntityId, FieldType, FieldValue, PluginRegistry, ReservedPaths};
 use serde::{Deserialize, Serialize};
 
 use crate::{

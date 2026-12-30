@@ -1,5 +1,5 @@
 [package]
-name = "rustpal-mail"
+name = "drust-mail"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

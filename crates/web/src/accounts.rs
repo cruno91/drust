@@ -8,10 +8,10 @@ use axum::{
     http::HeaderMap,
     response::{IntoResponse, Redirect, Response},
 };
-use rustpal_auth::{AccountLink, Error as AuthError, NewUser, Purpose, User, Verified};
-use rustpal_entity::{AccountSettings, Fields, Registration};
-use rustpal_extend::mail::send_later;
-use rustpal_mail::Message;
+use drust_auth::{AccountLink, Error as AuthError, NewUser, Purpose, User, Verified};
+use drust_entity::{AccountSettings, Fields, Registration};
+use drust_extend::mail::send_later;
+use drust_mail::Message;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -39,7 +39,7 @@ impl App {
     /// Queues an email as a job, after the reply was sent. The request never
     /// waits for the database or the mail server, so how long it takes does not
     /// show whether an email was sent. The link tokens are created before this,
-    /// in `rustpal_auth`'s own transactions, so the job cannot share them;
+    /// in `drust_auth`'s own transactions, so the job cannot share them;
     /// an unsent email then leaves a token that expires unused.
     pub(crate) fn send_mail(&self, to: &str, subject: &str, text: String) {
         let db = self.db.clone();

@@ -2,5 +2,5 @@
 # name's DNS at this server first, and keep ports 80 and 443 open.
 {$SITE_DOMAIN} {
 	encode zstd gzip
-	reverse_proxy rustpal:3000
+	reverse_proxy drust:3000
 }

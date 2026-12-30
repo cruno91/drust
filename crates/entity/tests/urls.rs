@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
-use rustpal_core::{FieldValue, ReservedPaths};
-use rustpal_entity::{Content, ContentType, Error, FieldDefinition, Node, SeoSettings, State};
+use drust_core::{FieldValue, ReservedPaths};
+use drust_entity::{Content, ContentType, Error, FieldDefinition, Node, SeoSettings, State};
 use sqlx::PgPool;
 
 fn field(name: &str, field_type: &str) -> FieldDefinition {
@@ -31,7 +31,7 @@ fn post(title: &str) -> Node {
     node
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_pattern_with_an_unknown_field_is_refused_when_the_type_is_saved(db: PgPool) {
     let content = Content::new(db).unwrap();
     for pattern in ["/[field:missing]/[title]", "/[field:body]x/[nope]", "blog"] {
@@ -49,7 +49,7 @@ async fn a_pattern_with_an_unknown_field_is_refused_when_the_type_is_saved(db: P
         .unwrap();
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn search_settings_must_name_fields_of_the_right_kind(db: PgPool) {
     let content = Content::new(db).unwrap();
     let mut kind = blog(None);
@@ -78,7 +78,7 @@ fn types_stored_before_patterns_still_load_with_the_sitemap_on() {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn equal_titles_get_numbers_to_keep_paths_unique(db: PgPool) {
     let content = Content::new(db).unwrap();
     let kind = blog(Some("/blog/[title]"));
@@ -96,7 +96,7 @@ async fn equal_titles_get_numbers_to_keep_paths_unique(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_generated_path_never_lands_on_a_page_of_the_site(db: PgPool) {
     let content = Content::new(db)
         .unwrap()
@@ -107,7 +107,7 @@ async fn a_generated_path_never_lands_on_a_page_of_the_site(db: PgPool) {
     assert_eq!(alias.as_deref(), Some("/news-2"));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn regenerating_gives_old_content_new_paths_and_redirects_from_the_old_ones(db: PgPool) {
     let content = Content::new(db).unwrap();
     content.create_type(&blog(None)).await.unwrap();
@@ -144,7 +144,7 @@ async fn regenerating_gives_old_content_new_paths_and_redirects_from_the_old_one
     assert_eq!(old.location, "/blog/first");
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_sitemap_lists_published_content_without_noindex(db: PgPool) {
     let content = Content::new(db).unwrap();
     let mut kind = blog(None);
@@ -160,7 +160,7 @@ async fn the_sitemap_lists_published_content_without_noindex(db: PgPool) {
             State::draft()
         };
         if noindex {
-            let meta = rustpal_core::MetaValue {
+            let meta = drust_core::MetaValue {
                 noindex: true,
                 ..Default::default()
             };
@@ -191,9 +191,9 @@ async fn the_sitemap_lists_published_content_without_noindex(db: PgPool) {
     assert_eq!(content.sitemap_count(&[]).await.unwrap(), 0);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn publishing_a_waiting_draft_keeps_the_path_that_the_update_gave(db: PgPool) {
-    use rustpal_entity::{Transition, Workflow, WorkflowState};
+    use drust_entity::{Transition, Workflow, WorkflowState};
     let state = |id: &str, published: bool| WorkflowState {
         id: id.into(),
         label: id.into(),
@@ -275,7 +275,7 @@ async fn publishing_a_waiting_draft_keeps_the_path_that_the_update_gave(db: PgPo
     assert!(content.load_by_alias("/hand-made").await.unwrap().is_none());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn patterns_cannot_start_where_the_site_answers_itself(db: PgPool) {
     let content = Content::new(db).unwrap();
     for pattern in [

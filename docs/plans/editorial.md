@@ -1,6 +1,6 @@
 # Editorial tools: scheduling, preview links, revision compare (workstream W)
 
-Migration `0028_scheduling.sql`. Database: `rustpal-pg-editorial` on port 55455. Sources: `drupal-gaps.md` 2.4, 2.5 and gap 12. I checked them against the code on this branch (cut from `followups`, `0001`–`0017` exist). Differences are marked **(differs)**.
+Migration `0028_scheduling.sql`. Database: `drust-pg-editorial` on port 55455. Sources: `drupal-gaps.md` 2.4, 2.5 and gap 12. I checked them against the code on this branch (cut from `followups`, `0001`–`0017` exist). Differences are marked **(differs)**.
 
 ## 1. Tables (one migration)
 
@@ -37,7 +37,7 @@ CREATE TABLE preview_link (
 - `Content::schedules(node)`, `Content::unschedule(node, id, by)` (same update right; waiting only).
 - `Content::run_schedule(id)`: runs one claimed row. It loads the scheduler's **current** account and roles (a deleted or blocked user fails), loads the node and pinned revision, rebuilds the node with the pinned title and fields and the transition's target state, re-checks the transition from the pinned state with the fresh permissions, and saves through a new private `save_as_pinned` that skips the "latest state" test of `states_to_leave` and uses the `store(..., on_live)` path. If a newer draft waits, the pinned version goes live with `on_live = true`, so the draft keeps waiting. Note: "Published as scheduled" or "Archived as scheduled". A missing transition, removed state, revoked permission or validation error sets `state='failed'` and `outcome`, never a panic.
 - `Content::run_due_schedules(limit = 50)`: claims with `FOR UPDATE SKIP LOCKED` inside a transaction that marks them, so two runners never run one row twice.
-- Preview: `PreviewLinks::create(node, by, days, kind) -> token`, `revoke(node, hash_id)`, `list(node)`, `resolve(token) -> Option<EntityId>` (unknown, expired, revoked all give `None`). `ContentType::check` also checks `preview_url` (https or localhost; only `{token}` and `{path}`; no other scheme). Tokens come from `rustpal_auth::user::{new_token, hash_token}` as `account_link` does.
+- Preview: `PreviewLinks::create(node, by, days, kind) -> token`, `revoke(node, hash_id)`, `list(node)`, `resolve(token) -> Option<EntityId>` (unknown, expired, revoked all give `None`). `ContentType::check` also checks `preview_url` (https or localhost; only `{token}` and `{path}`; no other scheme). Tokens come from `drust_auth::user::{new_token, hash_token}` as `account_link` does.
 - Compare: `entity/src/compare.rs`, a pure function `diff(content_type, &Node, &Node) -> Vec<FieldDiff>`: `FieldDiff { name, label, changed, before: Vec<String>, after: Vec<String>, lines: Vec<Line{kind: Same|Added|Removed, text}> }`. Title, path and state are included. Text goes through a plain line diff (a small dependency-free LCS, since `similar` is not in the tree yet; I will use the `similar` crate if you prefer). Each value renders as text by field type: HTML to plain text via the sanitised `Html`, references to the target's title (access-checked in web), dates, links, numbers, lists as one line per value.
 
 **web**:

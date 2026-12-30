@@ -9,14 +9,14 @@ use std::{
 };
 
 use async_trait::async_trait;
-use rustpal_auth::{Account, Permission, PermissionId, Role, RoleId, Roles, UserId};
-use rustpal_core::{Error, FieldType, FieldValue, Plugin, Result as CoreResult};
-use rustpal_entity::{Content, ContentType, Vocabulary};
-use rustpal_extend::{AdminLink, Module, Modules, Requires, SiteDefinition, built_in_modules};
-use rustpal_layout::{BlockContent, BlockType, Known, Layout, Viewer};
-use rustpal_media::MediaLibrary;
-use rustpal_system::{CheckResult, ScheduledTask, Severity, StatusCheck, System};
-use rustpal_views::Views;
+use drust_auth::{Account, Permission, PermissionId, Role, RoleId, Roles, UserId};
+use drust_core::{Error, FieldType, FieldValue, Plugin, Result as CoreResult};
+use drust_entity::{Content, ContentType, Vocabulary};
+use drust_extend::{AdminLink, Module, Modules, Requires, SiteDefinition, built_in_modules};
+use drust_layout::{BlockContent, BlockType, Known, Layout, Viewer};
+use drust_media::MediaLibrary;
+use drust_system::{CheckResult, ScheduledTask, Severity, StatusCheck, System};
+use drust_views::Views;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -66,7 +66,7 @@ impl Plugin for Forecast {
 
 #[async_trait]
 impl BlockType for Forecast {
-    fn check(&self, _: &Known, settings: Value) -> rustpal_entity::Result<Value> {
+    fn check(&self, _: &Known, settings: Value) -> drust_entity::Result<Value> {
         Ok(settings)
     }
     async fn build(
@@ -74,11 +74,11 @@ impl BlockType for Forecast {
         _: &Layout,
         _: &Value,
         _: Viewer<'_>,
-    ) -> rustpal_entity::Result<BlockContent> {
+    ) -> drust_entity::Result<BlockContent> {
         Ok(BlockContent {
             component: "Text",
             props: Some(json!({ "html": "<p>Sunny</p>" })),
-            cache: rustpal_core::CacheMetadata::default(),
+            cache: drust_core::CacheMetadata::default(),
         })
     }
 }
@@ -102,7 +102,7 @@ impl ScheduledTask for Measure {
     fn every(&self) -> Duration {
         Duration::from_secs(60)
     }
-    async fn run(&self) -> rustpal_system::Result<()> {
+    async fn run(&self) -> drust_system::Result<()> {
         self.0.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
@@ -172,7 +172,7 @@ fn site() -> SiteDefinition {
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn permissions_of_modules_depend_on_the_site(db: PgPool) {
     let modules = modules(&db, &Arc::default());
     let defined = modules.permissions(&site()).unwrap();
@@ -194,7 +194,7 @@ async fn permissions_of_modules_depend_on_the_site(db: PgPool) {
     )));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn field_types_and_block_types_of_modules_are_in_the_registries(db: PgPool) {
     let modules = modules(&db, &Arc::default());
     let field_types = modules.field_types().unwrap();
@@ -213,7 +213,7 @@ async fn field_types_and_block_types_of_modules_are_in_the_registries(db: PgPool
     assert!(layout.block_types.get("forecast").is_some());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn admin_links_are_in_order_and_only_for_those_who_may_use_them(db: PgPool) {
     let modules = modules(&db, &Arc::default());
     let defined = modules.permissions(&site()).unwrap();
@@ -249,7 +249,7 @@ async fn admin_links_are_in_order_and_only_for_those_who_may_use_them(db: PgPool
     assert!(link.is_allowed(&anonymous));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn status_checks_and_scheduled_tasks_of_modules_are_used(db: PgPool) {
     let runs = Arc::new(AtomicUsize::new(0));
     let modules = modules(&db, &runs);
@@ -266,7 +266,7 @@ async fn status_checks_and_scheduled_tasks_of_modules_are_used(db: PgPool) {
     assert_eq!(runs.load(Ordering::SeqCst), 1);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn two_modules_cannot_share_an_id_or_a_permission(db: PgPool) {
     let runs = Arc::new(AtomicUsize::new(0));
     let twice = [
@@ -275,7 +275,7 @@ async fn two_modules_cannot_share_an_id_or_a_permission(db: PgPool) {
     ];
     assert!(matches!(
         Modules::new(twice),
-        Err(rustpal_extend::Error::DuplicateModule(id)) if id == "weather"
+        Err(drust_extend::Error::DuplicateModule(id)) if id == "weather"
     ));
 
     // The same permission from two modules.
@@ -309,9 +309,9 @@ async fn two_modules_cannot_share_an_id_or_a_permission(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn pages_of_modules_are_collected_and_clashes_are_refused(db: PgPool) {
-    use rustpal_extend::{Access, Method, Reply, Route};
+    use drust_extend::{Access, Method, Reply, Route};
 
     struct Pages(&'static str, Vec<(Method, &'static str)>);
     impl Module for Pages {
@@ -323,7 +323,7 @@ async fn pages_of_modules_are_collected_and_clashes_are_refused(db: PgPool) {
         }
         fn routes(&self) -> Vec<Route> {
             let access = || Access::Permission(WEATHER);
-            let handler = |_: rustpal_extend::Request| async { Ok(Reply::redirect("/")) };
+            let handler = |_: drust_extend::Request| async { Ok(Reply::redirect("/")) };
             self.1
                 .iter()
                 .map(|(method, path)| match method {
@@ -359,7 +359,7 @@ async fn pages_of_modules_are_collected_and_clashes_are_refused(db: PgPool) {
     let result = clash(vec![get("/w/{id}")], vec![get("/w/{slug}")]);
     assert!(matches!(
         result,
-        Err(rustpal_extend::Error::DuplicateRoute(Method::Get, _))
+        Err(drust_extend::Error::DuplicateRoute(Method::Get, _))
     ));
     assert!(clash(vec![get("/w"), get("/w")], vec![]).is_err());
     for path in [
@@ -374,7 +374,7 @@ async fn pages_of_modules_are_collected_and_clashes_are_refused(db: PgPool) {
     ] {
         let result = with(vec![Arc::new(Pages("a", vec![get(path)]))]).routes();
         assert!(
-            matches!(result, Err(rustpal_extend::Error::InvalidRoute(_))),
+            matches!(result, Err(drust_extend::Error::InvalidRoute(_))),
             "{path}"
         );
     }
@@ -384,7 +384,7 @@ async fn pages_of_modules_are_collected_and_clashes_are_refused(db: PgPool) {
 
 #[test]
 fn only_paths_of_the_site_are_redirect_targets() {
-    use rustpal_extend::is_same_site_path;
+    use drust_extend::is_same_site_path;
     for good in ["/", "/a/b?c=d#e", "/admin/site"] {
         assert!(is_same_site_path(good), "{good}");
     }
@@ -402,7 +402,7 @@ fn only_paths_of_the_site_are_redirect_targets() {
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn content_made_by_the_modules_refuses_the_paths_of_their_pages(db: PgPool) {
     let modules = modules(&db, &Arc::default());
     let content = modules.content(db.clone()).unwrap();

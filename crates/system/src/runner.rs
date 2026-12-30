@@ -1,6 +1,6 @@
 use std::{sync::Arc, time::Duration};
 
-use rustpal_core::PluginRegistry;
+use drust_core::PluginRegistry;
 use sqlx::PgPool;
 use tokio::sync::watch;
 

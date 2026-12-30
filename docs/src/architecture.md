@@ -1,6 +1,6 @@
 # Architecture
 
-Rustpal is a Cargo workspace. Each crate in `crates/` does one job, which keeps incremental
+drust is a Cargo workspace. Each crate in `crates/` does one job, which keeps incremental
 builds fast and the boundaries clear.
 
 | Crate | Contents |
@@ -19,7 +19,7 @@ builds fast and the boundaries clear.
 | `webhooks` | Signed requests to other websites when content changes |
 | `system` | Background jobs, scheduled tasks, the log and the status report |
 | `extend` | The module API, and the modules of the crates above it |
-| `web` | HTTP routes, and the `rustpal` command |
+| `web` | HTTP routes, and the `drust` command |
 
 The frontend is a Svelte app in `frontend/`. The server sends each page's data along with the
 name of the component to show, and an optional renderer (`docker compose up -d ssr`) turns pages
@@ -27,10 +27,10 @@ into HTML on the server.
 
 ## How Drupal ideas map to Rust
 
-| Drupal | Rustpal |
+| Drupal | drust |
 |---|---|
 | Hooks such as `hook_entity_presave` | Typed events and subscriber traits |
 | Plugins (blocks, field types) | Methods on the `Module` trait, registered at start-up |
 | Render arrays and cacheability | Typed replies with cache tags |
-| Configuration management | `rustpal export` / `rustpal import` |
+| Configuration management | `drust export` / `drust import` |
 | Permissions and access results | Typed permission IDs and access checks done before every route |

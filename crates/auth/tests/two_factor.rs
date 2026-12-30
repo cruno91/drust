@@ -2,8 +2,8 @@
 
 use std::net::{IpAddr, Ipv4Addr};
 
-use rustpal_auth::{Error, LogIn, User, UserId, totp};
-use rustpal_core::SecretKey;
+use drust_auth::{Error, LogIn, User, UserId, totp};
+use drust_core::SecretKey;
 use sqlx::PgPool;
 
 const HOME: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
@@ -37,7 +37,7 @@ async fn sessions(db: &PgPool) -> i64 {
         .unwrap()
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_correct_password_starts_no_session_when_a_code_is_needed(db: PgPool) {
     enrolled(&db, "ada").await;
     let token = challenge(&db, "ada").await;
@@ -51,7 +51,7 @@ async fn a_correct_password_starts_no_session_when_a_code_is_needed(db: PgPool) 
     assert_eq!(sessions(&db).await, 1);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn people_without_two_factor_log_in_as_before(db: PgPool) {
     User::create(&db, "grace", PASSWORD, &[]).await.unwrap();
     assert!(matches!(
@@ -60,7 +60,7 @@ async fn people_without_two_factor_log_in_as_before(db: PgPool) {
     ));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_wrong_password_gets_no_challenge(db: PgPool) {
     enrolled(&db, "ada").await;
     assert_eq!(
@@ -71,7 +71,7 @@ async fn a_wrong_password_gets_no_challenge(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_challenge_can_finish_only_once(db: PgPool) {
     enrolled(&db, "ada").await;
     let token = challenge(&db, "ada").await;
@@ -79,7 +79,7 @@ async fn a_challenge_can_finish_only_once(db: PgPool) {
     assert!(User::finish_challenge(&db, &token).await.unwrap().is_none());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn an_expired_challenge_is_refused(db: PgPool) {
     enrolled(&db, "ada").await;
     let token = challenge(&db, "ada").await;
@@ -91,7 +91,7 @@ async fn an_expired_challenge_is_refused(db: PgPool) {
     assert!(User::finish_challenge(&db, &token).await.unwrap().is_none());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn five_wrong_codes_end_the_challenge(db: PgPool) {
     enrolled(&db, "ada").await;
     let token = challenge(&db, "ada").await;
@@ -104,7 +104,7 @@ async fn five_wrong_codes_end_the_challenge(db: PgPool) {
     assert!(User::finish_challenge(&db, &token).await.unwrap().is_none());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_recovery_code_works_once_and_is_stored_only_as_a_hash(db: PgPool) {
     let id = enrolled(&db, "ada").await;
     let codes = User::new_recovery_codes(&db, id).await.unwrap();
@@ -137,7 +137,7 @@ async fn a_recovery_code_works_once_and_is_stored_only_as_a_hash(db: PgPool) {
     assert_eq!(User::recovery_codes_left(&db, id).await.unwrap(), 9);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_recovery_code_of_someone_else_does_not_work(db: PgPool) {
     let ada = enrolled(&db, "ada").await;
     let grace = enrolled(&db, "grace").await;
@@ -149,7 +149,7 @@ async fn a_recovery_code_of_someone_else_does_not_work(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn new_recovery_codes_replace_the_old_ones(db: PgPool) {
     let id = enrolled(&db, "ada").await;
     let old = User::new_recovery_codes(&db, id).await.unwrap();
@@ -157,7 +157,7 @@ async fn new_recovery_codes_replace_the_old_ones(db: PgPool) {
     assert!(!User::use_recovery_code(&db, id, &old[0]).await.unwrap());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn removing_two_factor_removes_everything_and_logging_in_is_plain_again(db: PgPool) {
     let id = enrolled(&db, "ada").await;
     User::new_recovery_codes(&db, id).await.unwrap();
@@ -172,7 +172,7 @@ async fn removing_two_factor_removes_everything_and_logging_in_is_plain_again(db
     ));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn an_unconfirmed_app_does_not_ask_for_a_code(db: PgPool) {
     let id = User::create(&db, "ada", PASSWORD, &[]).await.unwrap();
     sqlx::query!(
@@ -188,7 +188,7 @@ async fn an_unconfirmed_app_does_not_ask_for_a_code(db: PgPool) {
     ));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn deleting_a_user_removes_their_two_factor_rows(db: PgPool) {
     let id = enrolled(&db, "ada").await;
     User::new_recovery_codes(&db, id).await.unwrap();
@@ -236,7 +236,7 @@ async fn set_up(db: &PgPool, name: &str) -> (UserId, Vec<u8>, Vec<String>) {
     (id, secret, codes)
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn setting_up_needs_a_right_code_and_then_logging_in_needs_one(db: PgPool) {
     let id = User::create(&db, "ada", PASSWORD, &[]).await.unwrap();
     let secret = User::start_two_factor(&db, &key(), id, PASSWORD, HOME)
@@ -261,7 +261,7 @@ async fn setting_up_needs_a_right_code_and_then_logging_in_needs_one(db: PgPool)
     ));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_secret_is_encrypted_at_rest(db: PgPool) {
     let id = User::create(&db, "ada", PASSWORD, &[]).await.unwrap();
     let secret = User::start_two_factor(&db, &key(), id, PASSWORD, HOME)
@@ -280,7 +280,7 @@ async fn the_secret_is_encrypted_at_rest(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_code_cannot_be_used_twice(db: PgPool) {
     let (id, secret, _) = set_up(&db, "ada").await;
     // The code used to set up counts as used. The next step's code is new.
@@ -302,7 +302,7 @@ async fn a_code_cannot_be_used_twice(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_code_used_to_set_up_cannot_be_used_to_log_in(db: PgPool) {
     let id = User::create(&db, "ada", PASSWORD, &[]).await.unwrap();
     let secret = User::start_two_factor(&db, &key(), id, PASSWORD, HOME)
@@ -322,7 +322,7 @@ async fn the_code_used_to_set_up_cannot_be_used_to_log_in(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_recovery_code_stands_in_for_a_code_once(db: PgPool) {
     let (id, _, codes) = set_up(&db, "ada").await;
     assert!(
@@ -337,7 +337,7 @@ async fn a_recovery_code_stands_in_for_a_code_once(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn entering_codes_is_limited(db: PgPool) {
     let (id, _, _) = set_up(&db, "ada").await;
     let mut refused = false;
@@ -351,7 +351,7 @@ async fn entering_codes_is_limited(db: PgPool) {
     assert!(refused);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn turning_off_needs_the_password_and_a_code(db: PgPool) {
     let (id, _, codes) = set_up(&db, "ada").await;
     let wrong_password =
@@ -366,7 +366,7 @@ async fn turning_off_needs_the_password_and_a_code(db: PgPool) {
     assert!(!User::has_two_factor(&db, id).await.unwrap());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn setting_up_again_is_refused_once_confirmed(db: PgPool) {
     let (id, _, _) = set_up(&db, "ada").await;
     assert!(matches!(
@@ -375,7 +375,7 @@ async fn setting_up_again_is_refused_once_confirmed(db: PgPool) {
     ));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn new_recovery_codes_need_a_code_first(db: PgPool) {
     let (id, _, codes) = set_up(&db, "ada").await;
     assert!(matches!(
@@ -397,7 +397,7 @@ fn address(n: u8) -> IpAddr {
     IpAddr::V4(Ipv4Addr::new(198, 51, 100, n))
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn correct_codes_from_one_address_do_not_block_password_logins(db: PgPool) {
     // Fifty-five people behind one address, each with a right code, and then
     // a password login from the same address.
@@ -426,7 +426,7 @@ async fn correct_codes_from_one_address_do_not_block_password_logins(db: PgPool)
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn one_person_can_log_in_with_several_codes_in_a_row(db: PgPool) {
     let (id, _, codes) = set_up(&db, "ada").await;
     for code in codes.iter().take(8) {
@@ -438,7 +438,7 @@ async fn one_person_can_log_in_with_several_codes_in_a_row(db: PgPool) {
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn wrong_codes_from_many_addresses_lock_the_account(db: PgPool) {
     let (id, secret, codes) = set_up(&db, "ada").await;
     for n in 1..=10 {
@@ -465,7 +465,7 @@ async fn wrong_codes_from_many_addresses_lock_the_account(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn wrong_recovery_codes_count_against_the_account_too(db: PgPool) {
     let (id, _, _) = set_up(&db, "ada").await;
     for n in 1..=10 {
@@ -476,7 +476,7 @@ async fn wrong_recovery_codes_count_against_the_account_too(db: PgPool) {
     assert!(User::second_step_locked(&db, id).await.unwrap());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn without_a_key_recovery_codes_work_and_app_codes_do_not(db: PgPool) {
     let (id, secret, codes) = set_up(&db, "ada").await;
     assert!(
@@ -491,7 +491,7 @@ async fn without_a_key_recovery_codes_work_and_app_codes_do_not(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn setting_up_asks_for_the_password(db: PgPool) {
     let id = User::create(&db, "ada", PASSWORD, &[]).await.unwrap();
     let result = User::start_two_factor(&db, &key(), id, "wrong password", HOME).await;
@@ -503,13 +503,13 @@ async fn setting_up_asks_for_the_password(db: PgPool) {
     assert_eq!(stored, 0);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn recovery_codes_have_sixteen_characters(db: PgPool) {
     let (_, _, codes) = set_up(&db, "ada").await;
     assert!(codes.iter().all(|code| code.replace('-', "").len() == 16));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn new_recovery_codes_need_the_password_too(db: PgPool) {
     let (id, secret, codes) = set_up(&db, "ada").await;
     let result = User::renew_recovery_codes(

@@ -115,7 +115,7 @@ fn present(value: Option<String>) -> Option<String> {
     value.filter(|value| !value.trim().is_empty())
 }
 
-const DEFAULT_FROM: &str = "rustpal@localhost";
+const DEFAULT_FROM: &str = "drust@localhost";
 
 impl Mailer {
     /// SMTP if `SMTP_URL` is set (such as `smtp://user:pass@host:587`),

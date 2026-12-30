@@ -1,8 +1,8 @@
-# Rustpal
+# drust
 
 **A content management system written in Rust, inspired by Drupal, with a Svelte frontend.**
 
-Rustpal takes the parts of Drupal that make it great for structured content (content types and
+drust takes the parts of Drupal that make it great for structured content (content types and
 fields, taxonomy, views, roles and permissions, editorial workflows, modules and cache tags) and
 rebuilds them as fast, strongly typed Rust.
 
@@ -47,7 +47,7 @@ To run a real site, see **[Deploying](https://cruno91.github.io/drust/production
 | [Building a site](https://cruno91.github.io/drust/content.html) | Content, workflows, accounts, search, themes |
 | [REST API](https://cruno91.github.io/drust/api.html) | Reading and writing content, headless frontends, webhooks |
 | [Running in production](https://cruno91.github.io/drust/production.html) | Deploying, email, storage, backups and upgrades |
-| [Writing a module](https://cruno91.github.io/drust/modules.html) | Extending Rustpal in Rust |
+| [Writing a module](https://cruno91.github.io/drust/modules.html) | Extending drust in Rust |
 
 The docs are written in Markdown in [`docs/src`](docs/src). To read them locally:
 
@@ -60,8 +60,8 @@ mdbook serve docs --open
 
 Run `scripts/check.sh` before you commit. It runs formatting, migrations, clippy, the tests, the
 saved SQL query data and the frontend checks. See
-[Working on Rustpal](https://cruno91.github.io/drust/development.html) for the details.
+[Working on drust](https://cruno91.github.io/drust/development.html) for the details.
 
 ## License
 
-[GPL-2.0-or-later](https://spdx.org/licenses/GPL-2.0-or-later.html)
+[MIT](LICENSE)

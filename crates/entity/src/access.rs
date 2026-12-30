@@ -1,5 +1,5 @@
-use rustpal_auth::{Account, AccountPermissions, Permission, PermissionId};
-use rustpal_core::{Access, CacheMetadata, Entity};
+use drust_auth::{Account, AccountPermissions, Permission, PermissionId};
+use drust_core::{Access, CacheMetadata, Entity};
 
 use crate::{ContentType, Node, State, Transition, Vocabulary, Workflow, taxonomy};
 

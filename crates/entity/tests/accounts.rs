@@ -2,11 +2,11 @@
 
 use std::collections::BTreeMap;
 
-use rustpal_auth::{
+use drust_auth::{
     Account, AccountPermissions, PermissionId, PermissionRegistry, Role, RoleId, Roles, UserId,
 };
-use rustpal_core::{EntityId, FieldValue, LinkValue};
-use rustpal_entity::{
+use drust_core::{EntityId, FieldValue, LinkValue};
+use drust_entity::{
     AccountSettings, Content, ContentType, Error, FieldDefinition, ListOption, Node, Registration,
     State, permissions,
 };
@@ -22,7 +22,7 @@ fn field(name: &str, field_type: &str, required: bool) -> FieldDefinition {
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn new_sites_only_let_administrators_add_people(db: PgPool) {
     let content = Content::new(db).unwrap();
     let settings = content.account_settings().await.unwrap();
@@ -30,7 +30,7 @@ async fn new_sites_only_let_administrators_add_people(db: PgPool) {
     assert!(settings.fields.is_empty());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn settings_are_saved_and_changes_to_old_versions_are_refused(db: PgPool) {
     let content = Content::new(db).unwrap();
     let original = content.account_settings().await.unwrap();
@@ -50,7 +50,7 @@ async fn settings_are_saved_and_changes_to_old_versions_are_refused(db: PgPool) 
     assert!(matches!(result, Err(Error::Conflict)));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn only_simple_field_types_are_allowed_for_profiles(db: PgPool) {
     let content = Content::new(db).unwrap();
     let original = content.account_settings().await.unwrap();
@@ -74,7 +74,7 @@ async fn only_simple_field_types_are_allowed_for_profiles(db: PgPool) {
     assert_eq!(content.account_settings().await.unwrap(), original);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn profile_values_are_checked_against_the_fields(db: PgPool) {
     let content = Content::new(db).unwrap();
     let settings = AccountSettings {
@@ -136,7 +136,7 @@ async fn errors_of(
     errors.into_keys().collect()
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_profile_can_have_a_date(db: PgPool) {
     let (content, settings) = profile_with(&db, field("born", "date", false)).await;
     assert!(
@@ -154,7 +154,7 @@ async fn a_profile_can_have_a_date(db: PgPool) {
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_profile_can_have_a_date_and_time(db: PgPool) {
     let (content, settings) = profile_with(&db, field("seen", "date_time", false)).await;
     let good = FieldValue::DateTime("2026-02-28T12:30:00Z".into());
@@ -166,7 +166,7 @@ async fn a_profile_can_have_a_date_and_time(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_profile_can_have_a_link_but_not_a_script(db: PgPool) {
     let (content, settings) = profile_with(&db, field("site", "link", false)).await;
     let link = |url: &str| {
@@ -189,7 +189,7 @@ async fn a_profile_can_have_a_link_but_not_a_script(db: PgPool) {
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_profile_can_have_a_list_of_options(db: PgPool) {
     let mut colour = field("colour", "list", false);
     colour.options = vec![
@@ -212,7 +212,7 @@ async fn a_profile_can_have_a_list_of_options(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_list_in_a_profile_needs_options(db: PgPool) {
     let content = Content::new(db).unwrap();
     let original = content.account_settings().await.unwrap();
@@ -230,7 +230,7 @@ async fn a_list_in_a_profile_needs_options(db: PgPool) {
     assert!(errors.contains_key("fields.0.options"));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_profile_can_have_an_email_address(db: PgPool) {
     let (content, settings) = profile_with(&db, field("contact", "email", false)).await;
     let text = |text: &str| vec![FieldValue::Text(text.into())];
@@ -245,7 +245,7 @@ async fn a_profile_can_have_an_email_address(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_profile_can_have_a_decimal_number(db: PgPool) {
     let (content, settings) = profile_with(&db, field("height", "decimal", false)).await;
     assert!(
@@ -307,7 +307,7 @@ fn viewer() -> (Account, AccountPermissions) {
     (account, permissions)
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_profile_can_refer_to_content_that_its_owner_can_view(db: PgPool) {
     let content = Content::new(db.clone()).unwrap();
     content.create_type(&page()).await.unwrap();
@@ -345,7 +345,7 @@ async fn a_profile_can_refer_to_content_that_its_owner_can_view(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_profile_reference_must_exist_and_be_of_an_allowed_type(db: PgPool) {
     let content = Content::new(db.clone()).unwrap();
     content.create_type(&page()).await.unwrap();
@@ -370,7 +370,7 @@ async fn a_profile_reference_must_exist_and_be_of_an_allowed_type(db: PgPool) {
     assert_eq!(errors, ["fields.favourite"]);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_profile_content_reference_can_only_name_content_types_that_exist(db: PgPool) {
     let content = Content::new(db).unwrap();
     let original = content.account_settings().await.unwrap();
@@ -390,7 +390,7 @@ async fn a_profile_content_reference_can_only_name_content_types_that_exist(db: 
     assert!(errors.contains_key("fields.0.content_types"));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_saved_profile_field_cannot_change_its_type(db: PgPool) {
     let content = Content::new(db).unwrap();
     let original = content.account_settings().await.unwrap();
@@ -421,7 +421,7 @@ async fn a_saved_profile_field_cannot_change_its_type(db: PgPool) {
         .unwrap();
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn profile_reference_errors_do_not_tell_missing_hidden_and_other_types_apart(db: PgPool) {
     let content = Content::new(db.clone()).unwrap();
     content.create_type(&page()).await.unwrap();
@@ -454,7 +454,7 @@ async fn profile_reference_errors_do_not_tell_missing_hidden_and_other_types_apa
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_viewable_reference_of_the_wrong_type_still_says_so(db: PgPool) {
     let content = Content::new(db.clone()).unwrap();
     content.create_type(&page()).await.unwrap();
@@ -480,9 +480,9 @@ async fn a_viewable_reference_of_the_wrong_type_still_says_so(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn deleting_the_content_of_a_person_leaves_the_content_of_others(db: PgPool) {
-    let owner = rustpal_auth::User::create(&db, "ann", "correct horse", &[])
+    let owner = drust_auth::User::create(&db, "ann", "correct horse", &[])
         .await
         .unwrap();
     let content = Content::new(db.clone()).unwrap();
@@ -502,12 +502,12 @@ async fn deleting_the_content_of_a_person_leaves_the_content_of_others(db: PgPoo
     assert!(content.load(theirs).await.unwrap().is_some());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn deleting_the_content_of_a_person_emits_a_deleted_event_for_each_piece(db: PgPool) {
-    let owner = rustpal_auth::User::create(&db, "ann", "correct horse", &[])
+    let owner = drust_auth::User::create(&db, "ann", "correct horse", &[])
         .await
         .unwrap();
-    let admin = rustpal_auth::User::create(&db, "root", "correct horse", &[])
+    let admin = drust_auth::User::create(&db, "root", "correct horse", &[])
         .await
         .unwrap();
     let content = Content::new(db.clone()).unwrap();
@@ -544,14 +544,14 @@ async fn deleting_the_content_of_a_person_emits_a_deleted_event_for_each_piece(d
         .fetch_all(&db)
         .await
         .unwrap();
-    let mut events: Vec<rustpal_core::ContentEvent> = payloads
+    let mut events: Vec<drust_core::ContentEvent> = payloads
         .into_iter()
         .map(|payload| serde_json::from_value(payload).unwrap())
         .collect();
     events.sort_by_key(|event| event.entity);
     assert_eq!(events.len(), 2);
     for (event, id) in events.iter().zip(&ids) {
-        assert_eq!(event.kind, rustpal_core::ContentEventKind::Deleted);
+        assert_eq!(event.kind, drust_core::ContentEventKind::Deleted);
         assert_eq!(event.entity, *id);
         assert_eq!(event.content_type, "page");
         assert_eq!(event.actor, Some(admin.0));
@@ -570,17 +570,17 @@ async fn answered(db: &PgPool, content: &Content) -> AccountSettings {
         .save_account_settings(&original, &with_bio, &[])
         .await
         .unwrap();
-    let ann = rustpal_auth::User::create(db, "ann", "correct horse", &[])
+    let ann = drust_auth::User::create(db, "ann", "correct horse", &[])
         .await
         .unwrap();
     let values = serde_json::json!({ "bio": [{ "type": "text", "value": "Hello" }] });
-    rustpal_auth::User::set_fields(db, ann, &values)
+    drust_auth::User::set_fields(db, ann, &values)
         .await
         .unwrap();
     with_bio
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn removing_a_field_that_people_answered_needs_a_confirmation(db: PgPool) {
     let content = Content::new(db.clone()).unwrap();
     let with_bio = answered(&db, &content).await;
@@ -607,7 +607,7 @@ async fn removing_a_field_that_people_answered_needs_a_confirmation(db: PgPool) 
         .unwrap();
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_removed_field_added_again_with_another_type_starts_empty(db: PgPool) {
     let content = Content::new(db.clone()).unwrap();
     let with_bio = answered(&db, &content).await;
@@ -630,16 +630,16 @@ async fn a_removed_field_added_again_with_another_type_starts_empty(db: PgPool) 
     assert!(content.profile_answers().await.unwrap().is_empty());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn answers_left_by_an_earlier_removal_do_not_come_back_under_a_new_field(db: PgPool) {
     let content = Content::new(db.clone()).unwrap();
     let original = content.account_settings().await.unwrap();
-    let ann = rustpal_auth::User::create(&db, "ann", "correct horse", &[])
+    let ann = drust_auth::User::create(&db, "ann", "correct horse", &[])
         .await
         .unwrap();
     // As an older version left it: an answer that no field has.
     let orphan = serde_json::json!({ "bio": [{ "type": "text", "value": "Hello" }] });
-    rustpal_auth::User::set_fields(&db, ann, &orphan)
+    drust_auth::User::set_fields(&db, ann, &orphan)
         .await
         .unwrap();
     let changed = AccountSettings {
@@ -650,6 +650,6 @@ async fn answers_left_by_an_earlier_removal_do_not_come_back_under_a_new_field(d
         .save_account_settings(&original, &changed, &[])
         .await
         .unwrap();
-    let (_, stored) = rustpal_auth::User::profile(&db, ann).await.unwrap();
+    let (_, stored) = drust_auth::User::profile(&db, ann).await.unwrap();
     assert_eq!(stored, serde_json::json!({}));
 }

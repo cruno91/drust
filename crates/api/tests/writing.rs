@@ -4,8 +4,8 @@ mod common;
 
 use axum::http::{Method, StatusCode};
 use common::Site;
-use rustpal_core::FieldValue;
-use rustpal_entity::State;
+use drust_core::FieldValue;
+use drust_entity::State;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -21,7 +21,7 @@ const EDITOR: [&str; 8] = [
 ];
 const LIST: &str = "/content/article";
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn content_can_be_created_changed_and_deleted(db: PgPool) {
     let site = Site::new(db).await;
     let token = site.token("editor", &EDITOR, false).await;
@@ -74,7 +74,7 @@ async fn content_can_be_created_changed_and_deleted(db: PgPool) {
     assert_eq!(site.get(url).await.0, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn newer_work_is_not_overwritten(db: PgPool) {
     let site = Site::new(db).await;
     let token = site.token("editor", &EDITOR, false).await;
@@ -98,7 +98,7 @@ async fn newer_work_is_not_overwritten(db: PgPool) {
     assert_eq!(delete.status, StatusCode::PRECONDITION_FAILED);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn every_mistake_is_pointed_out(db: PgPool) {
     let site = Site::new(db).await;
     let token = site.token("editor", &EDITOR, false).await;
@@ -135,7 +135,7 @@ async fn every_mistake_is_pointed_out(db: PgPool) {
     assert_eq!(pointers(wrong).await, ["/path", "/fields/seats", "/title"]);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn tokens_can_do_no_more_than_their_owner(db: PgPool) {
     let site = Site::new(db).await;
     site.add("One", State::published(), &[("seats", FieldValue::Int(1))])
@@ -159,7 +159,7 @@ async fn tokens_can_do_no_more_than_their_owner(db: PgPool) {
     assert_eq!(nobody.status, StatusCode::UNAUTHORIZED);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn moderation_applies_to_programs_too(db: PgPool) {
     let site = Site::new(db).await;
     site.add("Live", State::published(), &[]).await;
@@ -201,7 +201,7 @@ async fn moderation_applies_to_programs_too(db: PgPool) {
     assert_eq!((&waiting.body, waiting.etag), (&draft.body, draft.etag));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_contract_lists_the_states_of_the_workflow(db: PgPool) {
     let site = Site::new(db).await;
     let (_, before) = site.get("/openapi.json").await;

@@ -6,9 +6,9 @@ use axum::{
     http::{StatusCode, Uri},
     response::{IntoResponse, Redirect, Response},
 };
-use rustpal_core::{Access, CacheMetadata, Renderable};
-use rustpal_entity::{Error as EntityError, NODE_LIST_TAG};
-use rustpal_views::{ADMINISTER_VIEWS, Control, Display, Results, Table, View, Viewer};
+use drust_core::{Access, CacheMetadata, Renderable};
+use drust_entity::{Error as EntityError, NODE_LIST_TAG};
+use drust_views::{ADMINISTER_VIEWS, Control, Display, Results, Table, View, Viewer};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -32,7 +32,7 @@ impl Renderable for ViewPage {
     fn component(&self) -> &str {
         "View"
     }
-    fn props(&self) -> rustpal_core::Result<Value> {
+    fn props(&self) -> drust_core::Result<Value> {
         Ok(json!({
             "label": self.view.label,
             "nodes": self.results.nodes.iter().map(summary).collect::<Vec<_>>(),

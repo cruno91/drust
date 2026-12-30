@@ -1,6 +1,6 @@
 # Plan: closing the gaps with Drupal
 
-Rustpal covers most of Drupal core's content features, but several are thinner than Drupal's.
+drust covers most of Drupal core's content features, but several are thinner than Drupal's.
 This plan closes those gaps in seven workstreams, each done by one worker agent in its own Git
 worktree. A coordinator merges the results into `main`.
 
@@ -49,26 +49,26 @@ folder with another worker, both of you get confusing failures. Follow these ste
 
 ### 2.1 Your own Postgres server
 
-The site owner's real database runs in the Docker container `rustpal-db-1` on port 55433.
+The site owner's real database runs in the Docker container `drust-db-1` on port 55433.
 **Never connect to it, change it or stop it.** Start your own server on your port from the table
 (replace `<name>` and `<port>`):
 
 ```sh
-docker run -d --name rustpal-pg-<name> -e POSTGRES_USER=rustpal -e POSTGRES_PASSWORD=rustpal \
+docker run -d --name drust-pg-<name> -e POSTGRES_USER=drust -e POSTGRES_PASSWORD=drust \
   -p 127.0.0.1:<port>:5432 postgres:18
-docker exec rustpal-pg-<name> pg_isready -U rustpal   # repeat until it says "accepting connections"
+docker exec drust-pg-<name> pg_isready -U drust   # repeat until it says "accepting connections"
 ```
 
 Then create `.env` in the root of your worktree (it is ignored by Git; never commit it):
 
 ```sh
-DATABASE_URL=postgres://rustpal:rustpal@127.0.0.1:<port>/rustpal
+DATABASE_URL=postgres://drust:drust@127.0.0.1:<port>/drust
 INSECURE_COOKIES=1
 ```
 
 The SQL queries are checked against this database when compiling, and every test creates and
 removes its own database on this server. If a container with your name already exists (because
-you are continuing earlier work), start it with `docker start rustpal-pg-<name>` instead.
+you are continuing earlier work), start it with `docker start drust-pg-<name>` instead.
 
 ### 2.2 Never use the shared Compose project
 
@@ -93,7 +93,7 @@ it passes. While working, faster checks are fine:
 
 ```sh
 cargo check --workspace --tests           # after every edit
-cargo test -p rustpal-<crate>             # the crate you are working on
+cargo test -p drust-<crate>             # the crate you are working on
 SKIP_FRONTEND=1 scripts/check.sh          # everything except the frontend
 ```
 
@@ -105,7 +105,7 @@ is on your PATH) before compiling, because the query checks need the new tables.
 
 ## 3. How the code is organised
 
-Rustpal is a content management system in Rust, inspired by Drupal. It is a Cargo workspace in
+drust is a content management system in Rust, inspired by Drupal. It is a Cargo workspace in
 `crates/`, with a Svelte 5 frontend in `frontend/`. Postgres 18 stores everything.
 
 ### 3.1 Crates
@@ -122,7 +122,7 @@ Rustpal is a content management system in Rust, inspired by Drupal. It is a Carg
 | `layout` | Menus, blocks, site settings | `menu.rs`, `link.rs`, `block.rs`, `block_types.rs`, `site.rs`, `layout.rs` |
 | `transfer` | Export and import of configuration | `snapshot.rs`, `import.rs`, `references.rs` |
 | `api` | REST API with an OpenAPI 3.1 document | `content.rs`, `write.rs`, `openapi.rs`, `library.rs`, `caller.rs`, `problem.rs` |
-| `web` | Axum server, Inertia pages, the `rustpal` command | `lib.rs` (routes), `visitor.rs`, `middleware.rs`, `node.rs`, `admin.rs`, `layout.rs`, `media.rs`, `views.rs`, `taxonomy.rs`, `session.rs`, `account.rs`, `setup.rs`, `main.rs` |
+| `web` | Axum server, Inertia pages, the `drust` command | `lib.rs` (routes), `visitor.rs`, `middleware.rs`, `node.rs`, `admin.rs`, `layout.rs`, `media.rs`, `views.rs`, `taxonomy.rs`, `session.rs`, `account.rs`, `setup.rs`, `main.rs` |
 
 Dependencies point one way: `core` ← `cache`, `auth` ← `entity` ← `views`, `media` ← `layout` ←
 `transfer`, `api` ← `web`. Never add a dependency that points back up this chain.
@@ -150,23 +150,23 @@ pattern.
 ### 3.3 Patterns to reuse
 
 - **Configuration** (content types, views, menus, settings) is JSON in the `config` table, read and
-  written with `rustpal_entity::config::{list, get, create, update, put, delete}`. `update` refuses
+  written with `drust_entity::config::{list, get, create, update, put, delete}`. `update` refuses
   with `Error::Conflict` if the stored item is no longer the `original` the form started from. Forms
   that edit configuration send `{ "original": ..., "changed": ... }`; see
   `frontend/src/pages/AdminType.svelte` and `admin::update_type`.
-- **Validation** returns `rustpal_entity::Error::Invalid(BTreeMap<field, message>)`, built with
+- **Validation** returns `drust_entity::Error::Invalid(BTreeMap<field, message>)`, built with
   `Error::invalid(field, message)` for one field. Checks that do not need the database are plain
   functions or methods that take what they need, such as `ContentType::check(field_types,
   vocabularies)` and `View::errors(known, permissions)`. Keep it that way: `transfer::import` runs
   the same checks against configuration that is not saved yet.
-- **Access** returns `rustpal_core::Access`, which carries `CacheMetadata`. Combine checks with
+- **Access** returns `drust_core::Access`, which carries `CacheMetadata`. Combine checks with
   `.and()` and `.or()`. Check permissions with `visitor.permissions.check(&PERMISSION)` or
   `visitor.require(&PERMISSION)?`. New permissions are `PermissionId::new("lower case words")`
   constants plus a `permissions()` function in the crate. Every crate's `permissions()` is collected
   in `crates/transfer/src/import.rs` (`defined_permissions`): add yours there.
 - **Caching**: public pages are cached for anonymous visitors and invalidated by tags such as
   `node:5`, `view:news`, `menu:main`, `roles`, `site`. When you change data that a cached page shows,
-  call `rustpal_cache::invalidate(&mut tx, &[tags])` in the same transaction.
+  call `drust_cache::invalidate(&mut tx, &[tags])` in the same transaction.
 - **Plugins**: field types (`entity/src/field_types.rs`) and block types
   (`layout/src/block_types.rs`) are `Plugin` implementations in a `PluginRegistry`.
 - **SQL**: use `sqlx::query!`, `query_scalar!` and `query_as!` so queries are checked when
@@ -178,7 +178,7 @@ pattern.
 
 ### 3.4 Tests
 
-- Database tests use `#[sqlx::test(migrator = "rustpal_db::MIGRATOR")] async fn name(db: PgPool)`,
+- Database tests use `#[sqlx::test(migrator = "drust_db::MIGRATOR")] async fn name(db: PgPool)`,
   which gives each test an empty, migrated database. Integration tests go in `crates/<crate>/tests/`,
   start with `#![allow(clippy::unwrap_used)]`, and may use `unwrap()`.
 - HTTP tests are in `crates/web/tests/http.rs`. Its `Client` helper has `Client::site(&db)` (a site
@@ -210,7 +210,7 @@ pattern.
 - Check access on the server for every page and every change. The frontend hiding a button is not a
   check.
 - Treat everything from requests, the database and files as untrusted. HTML must go through
-  `rustpal_core::Html`, which removes anything unsafe.
+  `drust_core::Html`, which removes anything unsafe.
 - Never build links in emails or redirects from the request's `Host` header. Use the configured
   `SITE_URL` (workstream A adds it).
 - Store secrets (tokens, reset links) only as SHA-256 hashes, as `auth/src/user.rs` does for
@@ -265,7 +265,7 @@ When you finish, report:
    on), so the coordinator can merge them.
 6. Anything the coordinator should check by hand.
 
-Then stop your Postgres container: `docker stop rustpal-pg-<name>` (do not remove it).
+Then stop your Postgres container: `docker stop drust-pg-<name>` (do not remove it).
 
 ---
 
@@ -282,7 +282,7 @@ send email.
 
 **Design**
 
-1. **New crate `crates/mail`** (`rustpal-mail`), depending only on `lettre`, `tokio`, `thiserror`
+1. **New crate `crates/mail`** (`drust-mail`), depending only on `lettre`, `tokio`, `thiserror`
    and `tracing`. Add `lettre = { version = "0.11", default-features = false, features = ["builder",
    "smtp-transport", "tokio1", "tokio1-rustls", "rustls-platform-verifier"] }` to the workspace
    (check the exact feature names with `cargo info lettre`).
@@ -599,7 +599,7 @@ read, and has a status page that says whether everything is working.
 
 **Design**
 
-1. **New crate `crates/system`** (`rustpal-system`), depending on `core`, `auth`, `sqlx`, `tokio`,
+1. **New crate `crates/system`** (`drust-system`), depending on `core`, `auth`, `sqlx`, `tokio`,
    `tracing`, `tracing-subscriber`, `serde`, `serde_json`, `async-trait`, `thiserror`.
 
 2. **Migration `0016_system.sql`:**
@@ -837,7 +837,7 @@ the pre-migration shape into a database migrated up to `0016` and checks it afte
 can be added as Rust crates without editing lists in the existing crates.
 
 Installing modules while the site runs is not a goal. Modules are crates compiled into the
-`rustpal` program; that is a deliberate design choice.
+`drust` program; that is a deliberate design choice.
 
 **Design: themes**
 
@@ -856,7 +856,7 @@ Installing modules while the site runs is not a goal. Modules are crates compile
 
 **Design: module API**
 
-1. New crate `crates/extend` (`rustpal-extend`) with:
+1. New crate `crates/extend` (`drust-extend`) with:
 
    ```rust
    pub trait Module: Send + Sync {
@@ -873,7 +873,7 @@ Installing modules while the site runs is not a goal. Modules are crates compile
    ```
 
    `SiteDefinition` holds what permissions depend on (content types, vocabularies, workflows).
-2. Each existing crate exposes a module (`rustpal_entity::module()`, `rustpal_views::module()` and
+2. Each existing crate exposes a module (`drust_entity::module()`, `drust_views::module()` and
    so on). `web` builds `Modules` in one place. Replace the hard-coded lists with it:
    `transfer::defined_permissions`, the field types in `Content::new`, the block types in
    `Layout::new`, the status checks and scheduled tasks from workstream D, and the admin links.
@@ -908,4 +908,4 @@ existing tests still pass.
 5. Before F's migration reaches the owner's database, back it up and try the migration on a copy,
    as was done for `0012_moderation.sql`.
 6. Remove each worker's Postgres container once its branch is merged:
-   `docker rm -f rustpal-pg-<name>`.
+   `docker rm -f drust-pg-<name>`.

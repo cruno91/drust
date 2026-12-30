@@ -2,17 +2,17 @@
 
 use std::{io::Cursor, sync::Arc};
 
-use image::{ImageFormat, RgbImage};
-use object_store::memory::InMemory;
-use rustpal_auth::{
+use drust_auth::{
     Account, AccountPermissions, PermissionId, PermissionRegistry, Role, RoleId, Roles, UserId,
 };
-use rustpal_core::{EntityId, FieldValue};
-use rustpal_entity::{
+use drust_core::{EntityId, FieldValue};
+use drust_entity::{
     Content, ContentType, Error, FieldDefinition, ListOption, Node, State, Vocabulary, permissions,
 };
-use rustpal_media::{MediaLibrary, Upload};
-use rustpal_views::{Cell, Column, Display, Sort, SortBy, View, Viewer, Views};
+use drust_media::{MediaLibrary, Upload};
+use drust_views::{Cell, Column, Display, Sort, SortBy, View, Viewer, Views};
+use image::{ImageFormat, RgbImage};
+use object_store::memory::InMemory;
 use serde_json::json;
 use sqlx::PgPool;
 
@@ -188,7 +188,7 @@ fn photo() -> Upload {
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_view_saved_before_displays_shows_teasers(db: PgPool) {
     let saved = json!({
         "id": "events", "label": "Events", "path": "/events", "permission": null,
@@ -228,7 +228,7 @@ fn displays_are_saved_with_their_columns() {
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_table_shows_terms_media_dates_and_referenced_content(db: PgPool) {
     let site = Site::new(&db).await;
     let tags = site.content.vocabulary("tags").await.unwrap();
@@ -327,7 +327,7 @@ fn concert_url(cell: &Cell) -> String {
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn unpublished_referenced_content_is_not_shown_to_visitors(db: PgPool) {
     let site = Site::new(&db).await;
     let secret = site
@@ -363,7 +363,7 @@ async fn unpublished_referenced_content_is_not_shown_to_visitors(db: PgPool) {
     assert!(table.cache.tags.contains(&format!("node:{secret}")));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn results_are_grouped_by_the_value_next_to_each_other(db: PgPool) {
     let site = Site::new(&db).await;
     let note = |text: &str| [("note", FieldValue::Text(text.into()))];
@@ -394,7 +394,7 @@ async fn results_are_grouped_by_the_value_next_to_each_other(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn columns_that_do_not_exist_are_refused_with_a_message(db: PgPool) {
     let site = Site::new(&db).await;
     let defined = &PermissionRegistry::default();
@@ -440,7 +440,7 @@ async fn columns_that_do_not_exist_are_refused_with_a_message(db: PgPool) {
     assert!(errors(any).await.contains_key("columns.0"));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn addresses_and_documents_are_not_pages_and_unsafe_values_are_dropped(db: PgPool) {
     let site = Site::new(&db).await;
     let notes = Upload {
@@ -449,7 +449,7 @@ async fn addresses_and_documents_are_not_pages_and_unsafe_values_are_dropped(db:
         alt: String::new(),
     };
     let notes = site.media.upload(notes, None).await.unwrap();
-    let link = FieldValue::Link(rustpal_core::LinkValue {
+    let link = FieldValue::Link(drust_core::LinkValue {
         url: "https://example.com".into(),
         title: "Docs".into(),
     });
@@ -511,7 +511,7 @@ fn text_value(value: &str) -> FieldValue {
     FieldValue::Text(value.into())
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_thumbnail_style_made_later_changes_the_cached_table(db: PgPool) {
     let site = Site::new(&db).await;
     let style = site.media.style("thumbnail").await.unwrap().unwrap();

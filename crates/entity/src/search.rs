@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use rustpal_core::{EntityId, FieldType, FieldValue, PluginRegistry};
+use drust_core::{EntityId, FieldType, FieldValue, PluginRegistry};
 use serde::{Deserialize, Serialize};
 use sqlx::{Connection, PgConnection, PgPool, types::Json};
 

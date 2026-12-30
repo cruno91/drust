@@ -2,8 +2,8 @@
 
 use std::time::Duration;
 
-use rustpal_cache::{Cache, Snapshot, invalidate};
-use rustpal_core::CacheMetadata;
+use drust_cache::{Cache, Snapshot, invalidate};
+use drust_core::CacheMetadata;
 use sqlx::PgPool;
 
 fn tagged(tag: &str) -> CacheMetadata {
@@ -18,7 +18,7 @@ async fn filled(db: &PgPool) -> Cache<&'static str> {
     cache
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn invalidating_a_tag_affects_only_its_entries(db: PgPool) {
     let cache = filled(&db).await;
     invalidate(&mut db.acquire().await.unwrap(), &["node:1".into()])
@@ -32,7 +32,7 @@ async fn invalidating_a_tag_affects_only_its_entries(db: PgPool) {
     assert_eq!(cache.get("one").await.unwrap(), Some("new"));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn invalidation_takes_effect_on_commit(db: PgPool) {
     let cache = filled(&db).await;
     let mut tx = db.begin().await.unwrap();
@@ -42,7 +42,7 @@ async fn invalidation_takes_effect_on_commit(db: PgPool) {
     assert_eq!(cache.get("one").await.unwrap(), None);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_value_built_during_a_change_is_not_kept(db: PgPool) {
     let cache = Cache::new(db.clone(), 10);
     let mut tx = db.begin().await.unwrap();
@@ -59,7 +59,7 @@ async fn a_value_built_during_a_change_is_not_kept(db: PgPool) {
     assert_eq!(cache.get("one").await.unwrap(), None);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn lifetimes_are_respected(db: PgPool) {
     let cache = Cache::new(db.clone(), 10);
     let snapshot = Snapshot::take(&db).await.unwrap();

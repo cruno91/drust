@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
-use rustpal_core::FieldValue;
-use rustpal_entity::{
+use drust_core::FieldValue;
+use drust_entity::{
     Content, ContentType, FieldDefinition, ListOption, Node, SearchQuery, State, Vocabulary,
     config, enqueue_reindex, enqueue_reindex_if_idle, is_current_pass, search_counts,
 };
@@ -86,7 +86,7 @@ async fn find(content: &Content, text: &str) -> Vec<String> {
     page.hits.into_iter().map(|hit| hit.node.title).collect()
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn english_search_finds_other_forms_of_a_word(db: PgPool) {
     let content = content(&db, "english", false).await;
     content
@@ -97,7 +97,7 @@ async fn english_search_finds_other_forms_of_a_word(db: PgPool) {
     assert_eq!(find(&content, "walk").await, Vec::<String>::new());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn simple_search_does_not_cut_words_short(db: PgPool) {
     let content = content(&db, "simple", false).await;
     content
@@ -108,7 +108,7 @@ async fn simple_search_does_not_cut_words_short(db: PgPool) {
     assert_eq!(find(&content, "running").await, ["Morning"]);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn drafts_are_not_found(db: PgPool) {
     let content = content(&db, "english", false).await;
     let mut draft = node("Secret", "hidden words");
@@ -117,7 +117,7 @@ async fn drafts_are_not_found(db: PgPool) {
     assert!(find(&content, "hidden").await.is_empty());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_draft_beside_the_live_page_is_not_found_but_the_live_text_is(db: PgPool) {
     let content = content(&db, "english", true).await;
     let id = content.save(node("Live", "oldword"), None).await.unwrap();
@@ -133,7 +133,7 @@ async fn a_draft_beside_the_live_page_is_not_found_but_the_live_text_is(db: PgPo
     assert!(find(&content, "newword").await.is_empty());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn unpublishing_and_deleting_remove_the_hit(db: PgPool) {
     let content = content(&db, "english", true).await;
     let id = content.save(node("Live", "findme"), None).await.unwrap();
@@ -156,7 +156,7 @@ async fn unpublishing_and_deleting_remove_the_hit(db: PgPool) {
     assert_eq!(left, 0);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_stale_index_row_never_shows_content_that_is_offline(db: PgPool) {
     let content = content(&db, "english", false).await;
     content.save(node("Live", "findme"), None).await.unwrap();
@@ -168,7 +168,7 @@ async fn a_stale_index_row_never_shows_content_that_is_offline(db: PgPool) {
     assert!(find(&content, "findme").await.is_empty());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn term_names_and_list_labels_are_searchable_and_renaming_reindexes(db: PgPool) {
     let content = content(&db, "simple", false).await;
     let vocabulary = content.vocabulary("tags").await.unwrap();
@@ -200,7 +200,7 @@ async fn term_names_and_list_labels_are_searchable_and_renaming_reindexes(db: Pg
     assert_eq!(find(&content, "glacier").await, ["Trip"]);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn title_matches_rank_above_text_matches(db: PgPool) {
     let content = content(&db, "english", false).await;
     content
@@ -211,7 +211,7 @@ async fn title_matches_rank_above_text_matches(db: PgPool) {
     assert_eq!(find(&content, "zebra").await, ["Zebra", "Notes"]);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn phrases_and_excluded_words_work(db: PgPool) {
     let content = content(&db, "simple", false).await;
     content
@@ -226,7 +226,7 @@ async fn phrases_and_excluded_words_work(db: PgPool) {
     assert_eq!(find(&content, "apple -pie").await, ["Two"]);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn snippets_are_escaped_and_marked(db: PgPool) {
     let content = content(&db, "simple", false).await;
     let mut rich = node("Page", "");
@@ -249,7 +249,7 @@ async fn snippets_are_escaped_and_marked(db: PgPool) {
     assert!(!snippet.contains("<script>"), "{snippet}");
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_reindex_job_indexes_content_from_before_the_index(db: PgPool) {
     let content = content(&db, "english", false).await;
     for index in 0..3 {
@@ -269,7 +269,7 @@ async fn the_reindex_job_indexes_content_from_before_the_index(db: PgPool) {
     assert_eq!(search_counts(&db).await.unwrap(), (3, 3));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn searching_can_be_limited_to_types_and_paged(db: PgPool) {
     let content = content(&db, "simple", false).await;
     for index in 0..25 {
@@ -306,7 +306,7 @@ async fn passes(db: &PgPool) -> i64 {
         .unwrap()
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn only_changes_to_fields_and_workflows_ask_for_a_reindex(db: PgPool) {
     let content = content(&db, "simple", false).await;
     assert_eq!(passes(&db).await, 0);
@@ -324,7 +324,7 @@ async fn only_changes_to_fields_and_workflows_ask_for_a_reindex(db: PgPool) {
     assert_eq!(passes(&db).await, 1);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn only_one_pass_waits_or_runs_and_a_request_during_one_restarts_it(db: PgPool) {
     let content = content(&db, "simple", false).await;
     let ask = |idle: bool| {
@@ -353,7 +353,7 @@ async fn only_one_pass_waits_or_runs_and_a_request_during_one_restarts_it(db: Pg
         .execute(&db)
         .await
         .unwrap();
-    rustpal_entity::finish_reindex(&db, None).await.unwrap();
+    drust_entity::finish_reindex(&db, None).await.unwrap();
     let after: serde_json::Value =
         sqlx::query_scalar("SELECT payload FROM jobs WHERE kind = 'search.reindex'")
             .fetch_one(&db)
@@ -365,7 +365,7 @@ async fn only_one_pass_waits_or_runs_and_a_request_during_one_restarts_it(db: Pg
         .execute(&db)
         .await
         .unwrap();
-    rustpal_entity::finish_reindex(&db, None).await.unwrap();
+    drust_entity::finish_reindex(&db, None).await.unwrap();
     assert_eq!(passes(&db).await, 0);
     ask(true).await;
     assert_eq!(passes(&db).await, 1);
@@ -379,7 +379,7 @@ async fn only_one_pass_waits_or_runs_and_a_request_during_one_restarts_it(db: Pg
     let _ = content;
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_very_large_text_still_saves_and_can_be_found(db: PgPool) {
     let content = content(&db, "simple", false).await;
     // Many different two-character words, the worst case for the size of the index.
@@ -395,7 +395,7 @@ async fn a_very_large_text_still_saves_and_can_be_found(db: PgPool) {
     assert_eq!(find(&content, "large").await, ["Large page"]);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn words_that_say_nothing_are_told_apart_from_no_results(db: PgPool) {
     let content = content(&db, "english", false).await;
     content
@@ -424,7 +424,7 @@ async fn words_that_say_nothing_are_told_apart_from_no_results(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn snippets_come_from_the_text_and_do_not_repeat_the_title(db: PgPool) {
     let content = content(&db, "simple", false).await;
     content
@@ -451,7 +451,7 @@ async fn payloads(db: &PgPool) -> Vec<serde_json::Value> {
         .unwrap()
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn requests_on_plain_connections_at_the_same_moment_start_one_pass(db: PgPool) {
     let asks: Vec<_> = (0..8)
         .map(|_| {
@@ -468,7 +468,7 @@ async fn requests_on_plain_connections_at_the_same_moment_start_one_pass(db: PgP
     assert_eq!(passes(&db).await, 1);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_batch_of_an_old_pass_cannot_end_or_continue_the_current_one(db: PgPool) {
     let mut conn = db.acquire().await.unwrap();
     enqueue_reindex(&mut conn).await.unwrap();
@@ -477,14 +477,14 @@ async fn a_batch_of_an_old_pass_cannot_end_or_continue_the_current_one(db: PgPoo
     // A request during the pass, and the pass ends: a new one starts.
     enqueue_reindex(&mut conn).await.unwrap();
     sqlx::query("DELETE FROM jobs").execute(&db).await.unwrap();
-    rustpal_entity::finish_reindex(&db, Some(first))
+    drust_entity::finish_reindex(&db, Some(first))
         .await
         .unwrap();
     let second = pass_of(&payloads(&db).await[0]);
     assert_eq!(second, first + 1);
     // The first pass's last batch runs again, after a crash. It changes nothing.
     assert!(!is_current_pass(&db, Some(first)).await.unwrap());
-    rustpal_entity::finish_reindex(&db, Some(first))
+    drust_entity::finish_reindex(&db, Some(first))
         .await
         .unwrap();
     assert_eq!(payloads(&db).await.len(), 1);
@@ -495,7 +495,7 @@ async fn a_batch_of_an_old_pass_cannot_end_or_continue_the_current_one(db: PgPoo
     assert!(is_current_pass(&db, None).await.unwrap());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_save_waits_for_a_term_that_is_being_renamed(db: PgPool) {
     let content = std::sync::Arc::new(content(&db, "simple", false).await);
     let vocabulary = content.vocabulary("tags").await.unwrap();

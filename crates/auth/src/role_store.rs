@@ -96,7 +96,7 @@ impl Roles {
         )
         .execute(&mut *db)
         .await?;
-        rustpal_cache::invalidate(db, &[ROLES_TAG.to_owned()]).await?;
+        drust_cache::invalidate(db, &[ROLES_TAG.to_owned()]).await?;
         Ok(())
     }
 }

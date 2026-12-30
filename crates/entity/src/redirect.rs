@@ -1,6 +1,6 @@
-use rustpal_auth::UserId;
-use rustpal_cache::invalidate;
-use rustpal_core::{EntityId, is_safe_url};
+use drust_auth::UserId;
+use drust_cache::invalidate;
+use drust_core::{EntityId, is_safe_url};
 use sqlx::PgConnection;
 
 use crate::{Content, Error, Result};

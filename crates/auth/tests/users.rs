@@ -2,13 +2,13 @@
 
 use std::net::{IpAddr, Ipv4Addr};
 
-use rustpal_auth::{Error, Role, RoleId, Roles, User};
+use drust_auth::{Error, Role, RoleId, Roles, User};
 use sqlx::PgPool;
 
 const HOME: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
 const PASSWORD: &str = "correct horse";
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn sessions_start_at_login_and_end_at_logout(db: PgPool) {
     let editor = RoleId::new("editor").unwrap();
     Roles::update(&db, |roles| roles.add(Role::new(editor.clone(), "Editor")))
@@ -32,7 +32,7 @@ async fn sessions_start_at_login_and_end_at_logout(db: PgPool) {
     assert_eq!(User::from_session(&db, &token).await.unwrap(), None);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn wrong_credentials_are_refused(db: PgPool) {
     User::create(&db, "ada", PASSWORD, &[]).await.unwrap();
     assert_eq!(
@@ -48,7 +48,7 @@ async fn wrong_credentials_are_refused(db: PgPool) {
     assert_eq!(User::from_session(&db, "made up").await.unwrap(), None);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn blocked_users_and_expired_sessions_lose_access(db: PgPool) {
     User::create(&db, "ada", PASSWORD, &[]).await.unwrap();
     let token = User::log_in(&db, "ada", PASSWORD, HOME)
@@ -78,7 +78,7 @@ async fn blocked_users_and_expired_sessions_lose_access(db: PgPool) {
     assert_eq!(User::from_session(&db, &token).await.unwrap(), None);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn invalid_accounts_are_rejected(db: PgPool) {
     User::create(&db, "ada", PASSWORD, &[]).await.unwrap();
     let create = |name, password| User::create(&db, name, password, &[]);
@@ -93,7 +93,7 @@ async fn invalid_accounts_are_rejected(db: PgPool) {
     ));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn role_changes_apply_to_open_sessions(db: PgPool) {
     let editor = RoleId::new("editor").unwrap();
     Roles::update(&db, |roles| roles.add(Role::new(editor.clone(), "Editor")))
@@ -113,7 +113,7 @@ async fn role_changes_apply_to_open_sessions(db: PgPool) {
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn guessing_passwords_is_stopped(db: PgPool) {
     User::create(&db, "ada", PASSWORD, &[]).await.unwrap();
     User::create(&db, "grace", PASSWORD, &[]).await.unwrap();
@@ -165,7 +165,7 @@ async fn guessing_passwords_is_stopped(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn guesses_sent_at_once_are_all_counted(db: PgPool) {
     User::create(&db, "ada", PASSWORD, &[]).await.unwrap();
     let guesses: Vec<_> = (0..20)
@@ -181,7 +181,7 @@ async fn guesses_sent_at_once_are_all_counted(db: PgPool) {
     assert!(checked <= 5, "{checked} guesses were checked");
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn trying_many_names_is_stopped(db: PgPool) {
     sqlx::query(
         "INSERT INTO login_attempts (name, network)

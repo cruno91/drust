@@ -1,5 +1,5 @@
-use rustpal_auth::UserId;
-use rustpal_core::EntityId;
+use drust_auth::UserId;
+use drust_core::EntityId;
 use sqlx::{PgConnection, types::Json};
 
 use crate::{Fields, LANGCODE};

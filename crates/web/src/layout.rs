@@ -5,10 +5,10 @@ use axum::{
     extract::{Path, Query, State},
     response::{IntoResponse, Redirect, Response},
 };
-use rustpal_auth::Roles;
-use rustpal_core::EntityId;
-use rustpal_entity::{Error as EntityError, Operation};
-use rustpal_layout::{
+use drust_auth::Roles;
+use drust_core::EntityId;
+use drust_entity::{Error as EntityError, Operation};
+use drust_layout::{
     ADMINISTER_BLOCKS, ADMINISTER_MENUS, ADMINISTER_SITE, Block, Layout, LinkTarget, Menu, Site,
 };
 use serde::Deserialize;

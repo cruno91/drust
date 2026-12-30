@@ -3,8 +3,8 @@
 mod common;
 
 use axum::http::StatusCode;
-use rustpal_auth::{RoleId, User, UserId, totp};
-use rustpal_core::SecretKey;
+use drust_auth::{RoleId, User, UserId, totp};
+use drust_core::SecretKey;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -97,7 +97,7 @@ async fn require_two_factor(db: &PgPool, roles: Value) {
     .unwrap();
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn people_without_two_factor_log_in_with_the_password_alone(db: PgPool) {
     let site = Client::site(&db, true).await;
     person(&db, "ada", &[]).await;
@@ -105,7 +105,7 @@ async fn people_without_two_factor_log_in_with_the_password_alone(db: PgPool) {
     assert_eq!(ada.get("/user/account").await.status, StatusCode::OK);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_password_alone_starts_no_session_when_two_factor_is_on(db: PgPool) {
     let site = Client::site(&db, true).await;
     person(&db, "ada", &[]).await;
@@ -137,7 +137,7 @@ async fn a_password_alone_starts_no_session_when_two_factor_is_on(db: PgPool) {
     assert_eq!(waiting.get("/user/login/code").await.status, StatusCode::OK);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_right_code_logs_in_once_and_a_wrong_one_does_not(db: PgPool) {
     let site = Client::site(&db, true).await;
     person(&db, "ada", &[]).await;
@@ -184,7 +184,7 @@ async fn a_right_code_logs_in_once_and_a_wrong_one_does_not(db: PgPool) {
     assert_eq!(used.location.as_deref(), Some("/user/login"));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_recovery_code_logs_in_once(db: PgPool) {
     let site = Client::site(&db, true).await;
     person(&db, "ada", &[]).await;
@@ -208,7 +208,7 @@ async fn a_recovery_code_logs_in_once(db: PgPool) {
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn guessing_codes_is_stopped(db: PgPool) {
     let site = Client::site(&db, true).await;
     person(&db, "ada", &[]).await;
@@ -249,7 +249,7 @@ async fn guessing_codes_is_stopped(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn after_five_wrong_codes_the_right_one_does_not_log_in(db: PgPool) {
     let site = Client::site(&db, true).await;
     person(&db, "ada", &[]).await;
@@ -273,7 +273,7 @@ async fn after_five_wrong_codes_the_right_one_does_not_log_in(db: PgPool) {
     assert!(late.cookie("session").is_none());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_code_page_needs_a_challenge(db: PgPool) {
     let site = Client::site(&db, true).await;
     let reply = site.get("/user/login/code").await;
@@ -285,7 +285,7 @@ async fn the_code_page_needs_a_challenge(db: PgPool) {
     assert_eq!(reply.location.as_deref(), Some("/user/login"));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_role_that_must_use_two_factor_is_sent_to_set_it_up(db: PgPool) {
     add_role(&db, "editor", &["access content"]).await;
     let site = Client::site(&db, true).await;
@@ -323,7 +323,7 @@ async fn a_role_that_must_use_two_factor_is_sent_to_set_it_up(db: PgPool) {
     assert_eq!(ada.get("/user/account").await.status, StatusCode::OK);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_role_that_must_use_two_factor_cannot_turn_it_off(db: PgPool) {
     add_role(&db, "editor", &["access content"]).await;
     let site = Client::site(&db, true).await;
@@ -361,7 +361,7 @@ async fn a_role_that_must_use_two_factor_cannot_turn_it_off(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn setting_up_is_refused_without_a_secret_key(db: PgPool) {
     let site = Client::site(&db, false).await;
     person(&db, "ada", &[]).await;
@@ -382,7 +382,7 @@ async fn setting_up_is_refused_without_a_secret_key(db: PgPool) {
     assert_eq!(stored, 0);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn recovery_codes_are_shown_once(db: PgPool) {
     let site = Client::site(&db, true).await;
     person(&db, "ada", &[]).await;
@@ -394,7 +394,7 @@ async fn recovery_codes_are_shown_once(db: PgPool) {
     assert!(!page.to_string().contains(&codes[0]));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn administrators_can_remove_two_factor_login_and_others_cannot(db: PgPool) {
     add_role(&db, "helper", &["access content", "administer users"]).await;
     add_role(&db, "editor", &["access content"]).await;
@@ -433,7 +433,7 @@ async fn administrators_can_remove_two_factor_login_and_others_cannot(db: PgPool
     site.log_in("ada").await;
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn requiring_two_factor_needs_a_secret_key_and_real_roles(db: PgPool) {
     let without = Client::site(&db, false).await;
     let admin = without.log_in("admin").await;
@@ -461,7 +461,7 @@ async fn requiring_two_factor_needs_a_secret_key_and_real_roles(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn requiring_two_factor_for_a_role_that_does_not_exist_is_refused(db: PgPool) {
     let site = Client::site(&db, true).await;
     let admin = site.log_in("admin").await;
@@ -486,7 +486,7 @@ async fn requiring_two_factor_for_a_role_that_does_not_exist_is_refused(db: PgPo
     assert_eq!(reply.status, StatusCode::SEE_OTHER);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_password_reset_still_leads_to_the_code(db: PgPool) {
     let site = Client::site(&db, true).await;
     let id = person(&db, "ada", &[]).await;
@@ -504,7 +504,7 @@ async fn a_password_reset_still_leads_to_the_code(db: PgPool) {
     assert!(reply.cookie("session").is_none());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_status_page_warns_when_there_is_no_secret_key(db: PgPool) {
     let site = Client::site(&db, false).await;
     let admin = site.log_in("admin").await;
@@ -512,7 +512,7 @@ async fn the_status_page_warns_when_there_is_no_secret_key(db: PgPool) {
     assert!(checks.contains("SECRET_KEY is not set"), "{checks}");
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn setting_up_needs_the_password_and_nothing_is_stored_without_it(db: PgPool) {
     let site = Client::site(&db, true).await;
     person(&db, "ada", &[]).await;
@@ -531,7 +531,7 @@ async fn setting_up_needs_the_password_and_nothing_is_stored_without_it(db: PgPo
     assert_eq!(stored, 0);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_two_factor_pages_are_never_cached(db: PgPool) {
     let site = Client::site(&db, true).await;
     person(&db, "ada", &[]).await;
@@ -557,7 +557,7 @@ async fn the_two_factor_pages_are_never_cached(db: PgPool) {
     assert_eq!(confirm.cache_control.as_deref(), Some("no-store"));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_required_role_does_not_lock_anyone_out_on_a_site_without_a_key(db: PgPool) {
     add_role(&db, "editor", &["access content"]).await;
     let keyed = Client::site(&db, true).await;
@@ -596,7 +596,7 @@ async fn a_required_role_does_not_lock_anyone_out_on_a_site_without_a_key(db: Pg
     assert_eq!(key["severity"], "problem");
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn without_a_required_role_a_missing_key_is_only_a_warning(db: PgPool) {
     let site = Client::site(&db, false).await;
     let admin = site.log_in("admin").await;
@@ -610,7 +610,7 @@ async fn without_a_required_role_a_missing_key_is_only_a_warning(db: PgPool) {
     assert_eq!(key["severity"], "warning");
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn new_recovery_codes_need_the_password_and_a_code(db: PgPool) {
     let site = Client::site(&db, true).await;
     person(&db, "ada", &[]).await;

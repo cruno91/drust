@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
-use rustpal_auth::{Permission, PermissionId, PermissionRegistry};
-use rustpal_cache::invalidate;
-use rustpal_entity::{Content, Error, Result, config};
+use drust_auth::{Permission, PermissionId, PermissionRegistry};
+use drust_cache::invalidate;
+use drust_entity::{Content, Error, Result, config};
 use sqlx::PgPool;
 
 use crate::{ExposedKind, Known, View};

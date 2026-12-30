@@ -7,11 +7,11 @@ mod common {
 }
 
 use common::mock_oidc::{CLIENT_ID, CLIENT_SECRET, Identity, Mock, Tricks};
-use rustpal_auth::{
+use drust_auth::{
     Error, NewUser, User, UserId,
     oidc::{self, Answer, NewAccounts, Provider, ProviderSettings, SignedIn},
 };
-use rustpal_core::SecretKey;
+use drust_core::SecretKey;
 use sqlx::PgPool;
 
 const KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
@@ -102,7 +102,7 @@ async fn count(db: &PgPool, table: &str) -> i64 {
     .unwrap()
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_verified_email_links_to_the_account_that_has_it(db: PgPool) {
     let mock = Mock::start().await;
     provider(&db, &mock).await;
@@ -124,7 +124,7 @@ async fn a_verified_email_links_to_the_account_that_has_it(db: PgPool) {
     assert_eq!(again, SignedIn::User(id));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn an_unverified_email_creates_and_links_nothing(db: PgPool) {
     let mock = Mock::start().await;
     provider(&db, &mock).await;
@@ -145,7 +145,7 @@ async fn an_unverified_email_creates_and_links_nothing(db: PgPool) {
     assert_eq!(count(&db, "users").await, 1);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn blocked_and_unconfirmed_accounts_are_not_linked_by_email(db: PgPool) {
     let mock = Mock::start().await;
     provider(&db, &mock).await;
@@ -171,7 +171,7 @@ async fn blocked_and_unconfirmed_accounts_are_not_linked_by_email(db: PgPool) {
     assert_eq!(count(&db, "identity").await, 0);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_linked_account_that_was_blocked_cannot_sign_in(db: PgPool) {
     let mock = Mock::start().await;
     provider(&db, &mock).await;
@@ -186,7 +186,7 @@ async fn a_linked_account_that_was_blocked_cannot_sign_in(db: PgPool) {
     ));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn new_accounts_follow_the_registration_setting(db: PgPool) {
     let mock = Mock::start().await;
     provider(&db, &mock).await;
@@ -231,7 +231,7 @@ async fn new_accounts_follow_the_registration_setting(db: PgPool) {
     assert_eq!(count(&db, "users").await, 2);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn accounts_that_need_approval_wait_for_it(db: PgPool) {
     let mock = Mock::start().await;
     provider(&db, &mock).await;
@@ -249,7 +249,7 @@ async fn accounts_that_need_approval_wait_for_it(db: PgPool) {
     ));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_state_that_does_not_match_the_browser_is_refused(db: PgPool) {
     let mock = Mock::start().await;
     provider(&db, &mock).await;
@@ -295,7 +295,7 @@ async fn a_state_that_does_not_match_the_browser_is_refused(db: PgPool) {
     assert_eq!(count(&db, "users").await, 0);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn an_answer_can_be_used_once(db: PgPool) {
     let mock = Mock::start().await;
     provider(&db, &mock).await;
@@ -332,7 +332,7 @@ async fn an_answer_can_be_used_once(db: PgPool) {
     assert!(matches!(second, Err(Error::SignIn(_))));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn an_id_token_with_another_nonce_or_audience_is_refused(db: PgPool) {
     let mock = Mock::start().await;
     provider(&db, &mock).await;
@@ -359,7 +359,7 @@ async fn an_id_token_with_another_nonce_or_audience_is_refused(db: PgPool) {
     assert_eq!(count(&db, "users").await, 0);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn people_link_a_provider_to_their_own_account_themselves(db: PgPool) {
     let mock = Mock::start().await;
     provider(&db, &mock).await;
@@ -425,7 +425,7 @@ async fn people_link_a_provider_to_their_own_account_themselves(db: PgPool) {
     assert!(oidc::identities(&db, ada_id).await.unwrap().is_empty());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn linking_must_be_finished_by_the_person_who_started_it(db: PgPool) {
     let mock = Mock::start().await;
     provider(&db, &mock).await;
@@ -466,7 +466,7 @@ async fn linking_must_be_finished_by_the_person_who_started_it(db: PgPool) {
     assert_eq!(count(&db, "identity").await, 0);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn every_failure_looks_the_same_to_the_person(db: PgPool) {
     let mock = Mock::start().await;
     provider(&db, &mock).await;
@@ -493,7 +493,7 @@ async fn every_failure_looks_the_same_to_the_person(db: PgPool) {
     assert!(!messages[0].contains("ada"));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_client_secret_is_sealed_and_never_listed(db: PgPool) {
     let mock = Mock::start().await;
     provider(&db, &mock).await;
@@ -526,7 +526,7 @@ async fn the_client_secret_is_sealed_and_never_listed(db: PgPool) {
         .unwrap();
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_state_is_stored_only_as_a_hash(db: PgPool) {
     let mock = Mock::start().await;
     provider(&db, &mock).await;
@@ -541,7 +541,7 @@ async fn the_state_is_stored_only_as_a_hash(db: PgPool) {
     assert_eq!(stored.len(), 32);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn providers_that_are_off_or_unreachable_fail_like_everything_else(db: PgPool) {
     let mock = Mock::start().await;
     provider(&db, &mock).await;
@@ -565,7 +565,7 @@ async fn providers_that_are_off_or_unreachable_fail_like_everything_else(db: PgP
     ));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn providers_are_checked_when_saved(db: PgPool) {
     let bad = |id: &'static str, issuer: &'static str, client_id: &'static str| ProviderSettings {
         id,
@@ -588,7 +588,7 @@ async fn providers_are_checked_when_saved(db: PgPool) {
     assert!(Provider::list(&db).await.unwrap().is_empty());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn deleting_a_user_removes_their_links_to_providers(db: PgPool) {
     let mock = Mock::start().await;
     provider(&db, &mock).await;
@@ -614,7 +614,7 @@ async fn deleting_a_user_removes_their_links_to_providers(db: PgPool) {
     assert_eq!(waiting, 0);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn many_sign_ins_can_start_from_one_address(db: PgPool) {
     let mock = Mock::start().await;
     provider(&db, &mock).await;
@@ -625,7 +625,7 @@ async fn many_sign_ins_can_start_from_one_address(db: PgPool) {
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn an_account_with_two_factor_login_is_not_linked_by_email(db: PgPool) {
     let mock = Mock::start().await;
     provider(&db, &mock).await;
@@ -654,7 +654,7 @@ async fn an_account_with_two_factor_login_is_not_linked_by_email(db: PgPool) {
     assert_eq!(linked, SignedIn::Linked(id));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn an_account_with_roles_is_not_linked_by_email_when_someone_changed_its_address(db: PgPool) {
     let mock = Mock::start().await;
     provider(&db, &mock).await;
@@ -686,7 +686,7 @@ async fn an_account_with_roles_is_not_linked_by_email_when_someone_changed_its_a
     assert_eq!(count(&db, "users").await, 1);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn changing_the_issuer_forgets_who_was_linked_through_the_old_one(db: PgPool) {
     let mock = Mock::start().await;
     provider(&db, &mock).await;
@@ -706,7 +706,7 @@ async fn changing_the_issuer_forgets_who_was_linked_through_the_old_one(db: PgPo
     assert!(oidc::identities(&db, id).await.unwrap().is_empty());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_provider_with_a_token_address_without_https_is_refused(db: PgPool) {
     let mock = Mock::start().await;
     provider(&db, &mock).await;
@@ -715,7 +715,7 @@ async fn a_provider_with_a_token_address_without_https_is_refused(db: PgPool) {
     assert!(matches!(result, Err(Error::SignIn(_))));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn an_account_has_one_identity_at_a_provider_even_when_links_race(db: PgPool) {
     let mock = Mock::start().await;
     provider(&db, &mock).await;
@@ -736,7 +736,7 @@ async fn an_account_has_one_identity_at_a_provider_even_when_links_race(db: PgPo
     assert!(insert("two").await.is_err());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_provider_that_may_not_link_by_email_never_links_an_existing_account(db: PgPool) {
     let mock = Mock::start().await;
     provider_linking(&db, &mock, false).await;
@@ -750,7 +750,7 @@ async fn a_provider_that_may_not_link_by_email_never_links_an_existing_account(d
     assert_eq!(count(&db, "users").await, 1);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_provider_that_may_not_link_by_email_still_makes_new_accounts_and_known_links_work(
     db: PgPool,
 ) {
@@ -773,7 +773,7 @@ async fn a_provider_that_may_not_link_by_email_still_makes_new_accounts_and_know
     assert_eq!(first, again);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_owner_can_link_explicitly_when_the_provider_may_not_link_by_email(db: PgPool) {
     let mock = Mock::start().await;
     provider_linking(&db, &mock, false).await;
@@ -791,7 +791,7 @@ async fn the_owner_can_link_explicitly_when_the_provider_may_not_link_by_email(d
     assert_eq!(linked, SignedIn::Linked(id));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn new_providers_do_not_link_by_email_until_an_administrator_says_so(db: PgPool) {
     let mock = Mock::start().await;
     provider_linking(&db, &mock, false).await;
@@ -813,7 +813,7 @@ async fn open_sign_ins(db: &PgPool, from: IpAddr, count: usize) -> Vec<Result<()
     results
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn one_network_cannot_keep_more_than_twenty_sign_ins_open(db: PgPool) {
     let mock = Mock::start().await;
     provider(&db, &mock).await;
@@ -822,7 +822,7 @@ async fn one_network_cannot_keep_more_than_twenty_sign_ins_open(db: PgPool) {
     assert!(matches!(results[20], Err(Error::TooManyAttempts)));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn one_network_filling_its_share_does_not_block_another(db: PgPool) {
     let mock = Mock::start().await;
     provider(&db, &mock).await;
@@ -836,7 +836,7 @@ async fn one_network_filling_its_share_does_not_block_another(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn ipv6_addresses_in_one_64_share_the_limit(db: PgPool) {
     let mock = Mock::start().await;
     provider(&db, &mock).await;
@@ -856,7 +856,7 @@ async fn ipv6_addresses_in_one_64_share_the_limit(db: PgPool) {
     assert!(open_sign_ins(&db, another_64, 1).await[0].is_ok());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn expired_sign_ins_do_not_count_toward_the_limit(db: PgPool) {
     let mock = Mock::start().await;
     provider(&db, &mock).await;
@@ -872,7 +872,7 @@ async fn expired_sign_ins_do_not_count_toward_the_limit(db: PgPool) {
     assert!(open_sign_ins(&db, HOME, 20).await.iter().all(Result::is_ok));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn starting_sign_ins_at_the_same_moment_cannot_pass_the_limit(db: PgPool) {
     let mock = Mock::start().await;
     provider(&db, &mock).await;

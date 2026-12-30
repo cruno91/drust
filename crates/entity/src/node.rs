@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
-use rustpal_auth::UserId;
-use rustpal_core::{Entity, EntityId, FieldValue};
+use drust_auth::UserId;
+use drust_core::{Entity, EntityId, FieldValue};
 
 use crate::State;
 

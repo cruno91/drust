@@ -6,14 +6,14 @@ use axum::{
     http::{HeaderValue, Method, StatusCode, Uri, header},
     response::{IntoResponse, Redirect, Response},
 };
-use rustpal_core::{Access, CacheMetadata, Entity, EntityId, FieldValue, Renderable};
-use rustpal_entity::{
+use drust_core::{Access, CacheMetadata, Entity, EntityId, FieldValue, Renderable};
+use drust_entity::{
     ACCESS_CONTENT, ContentType, Error as EntityError, Fields, Head, NODE_LIST_TAG, Node,
     Operation, References, Resolved, Revision, State as ContentState, Term, Workflow, image_of,
     referenced_ids,
 };
-use rustpal_layout::LinkTarget;
-use rustpal_media::{ImageStyle, Media};
+use drust_layout::LinkTarget;
+use drust_media::{ImageStyle, Media};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -40,7 +40,7 @@ impl Renderable for Home {
     fn component(&self) -> &str {
         "Home"
     }
-    fn props(&self) -> rustpal_core::Result<Value> {
+    fn props(&self) -> drust_core::Result<Value> {
         Ok(json!({ "nodes": self.nodes.iter().map(summary).collect::<Vec<_>>() }))
     }
     fn cache_metadata(&self) -> CacheMetadata {
@@ -98,7 +98,7 @@ impl Renderable for NodePage {
     fn component(&self) -> &str {
         "Node"
     }
-    fn props(&self) -> rustpal_core::Result<Value> {
+    fn props(&self) -> drust_core::Result<Value> {
         Ok(json!({
             "node": summary(&self.node),
             "fields": self.fields,
@@ -146,7 +146,7 @@ pub(crate) async fn field_props(
         }
     }
     let styles = app.media.styles().await?;
-    let style_of = |field: &rustpal_entity::FieldDefinition| {
+    let style_of = |field: &drust_entity::FieldDefinition| {
         let id = field.image_style.as_deref()?;
         styles.iter().find(|style| style.id == id)
     };

@@ -1,4 +1,4 @@
-use rustpal_auth::{Permission, PermissionId};
+use drust_auth::{Permission, PermissionId};
 
 pub const ADMINISTER_WEBHOOKS: PermissionId = PermissionId::new("administer webhooks");
 

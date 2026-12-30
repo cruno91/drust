@@ -4,7 +4,7 @@
 
 use sqlx::PgConnection;
 
-use rustpal_cache::invalidate;
+use drust_cache::invalidate;
 
 use crate::{
     Content, Error, NODE_LIST_TAG, Result, access::type_permission, taxonomy::manage_terms,

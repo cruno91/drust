@@ -229,7 +229,7 @@ impl LogWriter {
         if skipped > 0 {
             batch.push(Entry {
                 level: "WARN",
-                target: "rustpal_system::log".into(),
+                target: "drust_system::log".into(),
                 message: format!("{skipped} more database warnings were left out of the log"),
                 fields: json!({ "skipped": skipped }),
             });
@@ -238,7 +238,7 @@ impl LogWriter {
         if dropped > 0 {
             batch.push(Entry {
                 level: "WARN",
-                target: "rustpal_system::log".into(),
+                target: "drust_system::log".into(),
                 message: format!("{dropped} log entries were lost because the log was too busy"),
                 fields: json!({ "dropped": dropped }),
             });

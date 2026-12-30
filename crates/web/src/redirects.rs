@@ -3,7 +3,7 @@ use axum::{
     extract::{Query, State},
     response::{IntoResponse, Redirect, Response},
 };
-use rustpal_entity::{ADMINISTER_REDIRECTS, Error as EntityError, is_own_path, normalize_path};
+use drust_entity::{ADMINISTER_REDIRECTS, Error as EntityError, is_own_path, normalize_path};
 use serde::Deserialize;
 use serde_json::{Value, json};
 

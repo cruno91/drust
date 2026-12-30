@@ -5,10 +5,10 @@ use axum::{
     http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
-use rustpal_auth::{Account, AccountPermissions, Roles};
-use rustpal_core::CacheMetadata;
-use rustpal_entity::{ACCESS_CONTENT, Head, NODE_LIST_TAG};
-use rustpal_layout::Site;
+use drust_auth::{Account, AccountPermissions, Roles};
+use drust_core::CacheMetadata;
+use drust_entity::{ACCESS_CONTENT, Head, NODE_LIST_TAG};
+use drust_layout::Site;
 use serde_json::{Value, json};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 

@@ -2,11 +2,9 @@
 
 use std::sync::{Arc, Mutex};
 
-use rustpal_core::{ContentEvent, ContentEventKind, ContentSubscriber, EntityId, SecretKey};
-use rustpal_system::{JobHandler, ScheduledTask, Severity, StatusCheck};
-use rustpal_webhooks::{
-    Deliver, Error, Form, Key, Prune, Subscriber, WebhookStatus, Webhooks, sign,
-};
+use drust_core::{ContentEvent, ContentEventKind, ContentSubscriber, EntityId, SecretKey};
+use drust_system::{JobHandler, ScheduledTask, Severity, StatusCheck};
+use drust_webhooks::{Deliver, Error, Form, Key, Prune, Subscriber, WebhookStatus, Webhooks, sign};
 use sqlx::PgPool;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -108,7 +106,7 @@ async fn queue(db: &PgPool, hooks: &Webhooks, event: &ContentEvent) -> Vec<serde
         .unwrap()
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_request_is_signed_and_has_no_field_values(db: PgPool) {
     let site = receiver(OK).await;
     let hooks = hooks(&db);
@@ -141,7 +139,7 @@ async fn a_request_is_signed_and_has_no_field_values(db: PgPool) {
     assert_eq!(tries[0].status, Some(200));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_redirect_is_not_followed(db: PgPool) {
     let target = receiver(OK).await;
     let answer: &'static str = Box::leak(
@@ -163,7 +161,7 @@ async fn a_redirect_is_not_followed(db: PgPool) {
     assert!(tries[0].error.as_deref().unwrap().contains("Redirects"));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_failed_request_is_recorded_and_the_job_fails_so_that_it_is_tried_again(db: PgPool) {
     let site = receiver(BROKEN).await;
     let hooks = hooks(&db);
@@ -171,7 +169,7 @@ async fn a_failed_request_is_recorded_and_the_job_fails_so_that_it_is_tried_agai
     queue(&db, &hooks, &event(ContentEventKind::Deleted, "page")).await;
 
     // Through the job queue, which tries again with a delay.
-    let mut system = rustpal_system::System::new(db.clone());
+    let mut system = drust_system::System::new(db.clone());
     system.register_job(Deliver::handler(&hooks)).unwrap();
     system.tick().await.unwrap();
     let job = sqlx::query!("SELECT attempts, last_error FROM jobs WHERE kind = 'webhook.deliver'")
@@ -187,7 +185,7 @@ async fn a_failed_request_is_recorded_and_the_job_fails_so_that_it_is_tried_agai
     assert_eq!(check[0].severity, Severity::Fine);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn private_addresses_are_refused_when_saving_and_when_sending(db: PgPool) {
     let strict = Webhooks::new(db.clone(), key(), false);
     for url in [
@@ -221,7 +219,7 @@ async fn private_addresses_are_refused_when_saving_and_when_sending(db: PgPool) 
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn without_a_key_webhooks_are_off(db: PgPool) {
     for key in [Key::Missing, Key::Invalid] {
         let off = Webhooks::new(db.clone(), key, true);
@@ -236,7 +234,7 @@ async fn without_a_key_webhooks_are_off(db: PgPool) {
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_secret_is_stored_encrypted_and_shown_only_when_it_is_made(db: PgPool) {
     let hooks = hooks(&db);
     let (webhook, secret) = hooks.create(&form("http://127.0.0.1:9/")).await.unwrap();
@@ -253,7 +251,7 @@ async fn the_secret_is_stored_encrypted_and_shown_only_when_it_is_made(db: PgPoo
     assert_ne!(newer, secret);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_webhook_gets_only_the_events_and_types_it_chose(db: PgPool) {
     let hooks = hooks(&db);
     let mut only_articles = form("http://127.0.0.1:9/a");
@@ -283,7 +281,7 @@ async fn a_webhook_gets_only_the_events_and_types_it_chose(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn only_the_last_hundred_deliveries_are_kept(db: PgPool) {
     let hooks = hooks(&db);
     let (webhook, _) = hooks.create(&form("http://127.0.0.1:9/")).await.unwrap();
@@ -299,7 +297,7 @@ async fn only_the_last_hundred_deliveries_are_kept(db: PgPool) {
     assert_eq!(hooks.deliveries(webhook.id, 500).await.unwrap().len(), 100);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn five_failures_in_a_row_make_the_status_page_warn(db: PgPool) {
     let hooks = hooks(&db);
     let (webhook, _) = hooks.create(&form("http://127.0.0.1:9/")).await.unwrap();
@@ -316,7 +314,7 @@ async fn five_failures_in_a_row_make_the_status_page_warn(db: PgPool) {
     assert!(check[0].message.contains("Rebuild"));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn handling_an_event_again_gives_the_same_message_id_and_other_events_another(db: PgPool) {
     let hooks = hooks(&db);
     hooks.create(&form("http://127.0.0.1:9/")).await.unwrap();
@@ -338,7 +336,7 @@ async fn handling_an_event_again_gives_the_same_message_id_and_other_events_anot
     assert_ne!(ids(&queue(&db, &hooks, &other).await), ids(&first));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_status_page_warns_while_private_addresses_are_allowed(db: PgPool) {
     let on = WebhookStatus(Webhooks::new(db.clone(), key(), true))
         .check()

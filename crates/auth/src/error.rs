@@ -54,7 +54,7 @@ pub enum Error {
     #[error("Two-factor login needs SECRET_KEY to be set.")]
     NoSecretKey,
     #[error("a stored secret could not be read")]
-    Secret(#[from] rustpal_core::SecretError),
+    Secret(#[from] drust_core::SecretError),
     #[error("could not process the password")]
     Password(#[from] argon2::password_hash::Error),
     #[error("password task failed")]

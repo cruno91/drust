@@ -3,8 +3,8 @@ use axum::{
     extract::{Path, State},
     response::{IntoResponse, Redirect, Response},
 };
+use drust_system::{CheckResult, JobDescription, Severity, StatusCheck, VIEW_SITE_REPORTS};
 use object_store::{ObjectStore, ObjectStoreExt, path};
-use rustpal_system::{CheckResult, JobDescription, Severity, StatusCheck, VIEW_SITE_REPORTS};
 use serde_json::json;
 
 use crate::{App, Error, Result, visitor::Visitor};
@@ -104,7 +104,7 @@ impl StatusCheck for Settings {
 }
 
 /// How a job is shown. Jobs of a kind that no handler knows are shown by kind.
-fn describe_job(app: &App, job: &rustpal_system::JobSummary) -> JobDescription {
+fn describe_job(app: &App, job: &drust_system::JobSummary) -> JobDescription {
     app.modules
         .job_handlers()
         .iter()
@@ -118,7 +118,7 @@ fn describe_job(app: &App, job: &rustpal_system::JobSummary) -> JobDescription {
 }
 
 async fn status_props(app: &App) -> Result<serde_json::Value> {
-    let jobs: Vec<_> = rustpal_system::failed_jobs(&app.db)
+    let jobs: Vec<_> = drust_system::failed_jobs(&app.db)
         .await?
         .iter()
         .map(|job| {
@@ -153,13 +153,13 @@ pub(crate) async fn retry_job(
     Path(id): Path<i64>,
 ) -> Result<Response> {
     visitor.require(&VIEW_SITE_REPORTS)?;
-    let job = rustpal_system::failed_job(&app.db, id)
+    let job = drust_system::failed_job(&app.db, id)
         .await?
         .ok_or(Error::NotFound)?;
     if !describe_job(&app, &job).retryable {
         return Err(Error::NotRetryable);
     }
-    if !rustpal_system::retry(&app.db, id).await? {
+    if !drust_system::retry(&app.db, id).await? {
         return Err(Error::NotFound);
     }
     Ok(Redirect::to("/admin/reports/status").into_response())
@@ -171,7 +171,7 @@ pub(crate) async fn delete_job(
     Path(id): Path<i64>,
 ) -> Result<Response> {
     visitor.require(&VIEW_SITE_REPORTS)?;
-    if !rustpal_system::delete_failed(&app.db, id).await? {
+    if !drust_system::delete_failed(&app.db, id).await? {
         return Err(Error::NotFound);
     }
     Ok(Redirect::to("/admin/reports/status").into_response())

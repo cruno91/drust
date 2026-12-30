@@ -1,10 +1,10 @@
 #![allow(clippy::unwrap_used)]
 
-use rustpal_auth::{
+use drust_auth::{
     Account, AccountPermissions, PermissionId, PermissionRegistry, Role, RoleId, Roles, User,
 };
-use rustpal_core::{FieldValue, ReservedPaths};
-use rustpal_entity::{Content, ContentType, FieldDefinition, Node, permissions};
+use drust_core::{FieldValue, ReservedPaths};
+use drust_entity::{Content, ContentType, FieldDefinition, Node, permissions};
 use sqlx::PgPool;
 
 async fn content(db: &PgPool) -> Content {
@@ -43,7 +43,7 @@ async fn move_to(content: &Content, path: &str, alias: &str) {
     content.save(node, None).await.unwrap();
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_changed_path_leaves_a_permanent_redirect_from_the_old_one(db: PgPool) {
     let content = content(&db).await;
     content.save(node("A", "/a"), None).await.unwrap();
@@ -53,7 +53,7 @@ async fn a_changed_path_leaves_a_permanent_redirect_from_the_old_one(db: PgPool)
     assert_eq!(content.redirect_at("/b").await.unwrap(), None);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_oldest_path_leads_straight_to_the_current_one(db: PgPool) {
     let content = content(&db).await;
     content.save(node("A", "/a"), None).await.unwrap();
@@ -67,7 +67,7 @@ async fn the_oldest_path_leads_straight_to_the_current_one(db: PgPool) {
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn going_back_to_an_old_path_ends_its_redirect(db: PgPool) {
     let content = content(&db).await;
     content.save(node("A", "/a"), None).await.unwrap();
@@ -80,7 +80,7 @@ async fn going_back_to_an_old_path_ends_its_redirect(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn new_content_cannot_take_the_old_path_of_other_content(db: PgPool) {
     let content = content(&db).await;
     content.save(node("A", "/a"), None).await.unwrap();
@@ -120,7 +120,7 @@ async fn account_for(db: &PgPool, granted: &[&'static str]) -> (Account, Account
     (account, permissions)
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn an_editor_cannot_take_a_path_that_a_redirect_uses(db: PgPool) {
     let content = content(&db).await;
     content
@@ -152,7 +152,7 @@ async fn an_editor_cannot_take_a_path_that_a_redirect_uses(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn an_editor_cannot_take_the_old_path_of_other_content(db: PgPool) {
     let content = content(&db).await;
     content.save(node("A", "/a"), None).await.unwrap();
@@ -167,7 +167,7 @@ async fn an_editor_cannot_take_the_old_path_of_other_content(db: PgPool) {
     assert!(content.redirect_at("/a").await.unwrap().is_some());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn someone_who_manages_redirects_may_replace_one_with_content(db: PgPool) {
     let content = content(&db).await;
     content
@@ -183,7 +183,7 @@ async fn someone_who_manages_redirects_may_replace_one_with_content(db: PgPool) 
     assert!(content.load_by_alias("/partner").await.unwrap().is_some());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn deleting_content_removes_its_redirects(db: PgPool) {
     let content = content(&db).await;
     let id = content.save(node("A", "/a"), None).await.unwrap();
@@ -193,7 +193,7 @@ async fn deleting_content_removes_its_redirects(db: PgPool) {
     assert_eq!(content.redirect_at("/a").await.unwrap(), None);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn redirects_by_hand_follow_the_content_when_its_path_changes(db: PgPool) {
     let content = content(&db).await;
     content.save(node("A", "/a"), None).await.unwrap();
@@ -208,7 +208,7 @@ async fn redirects_by_hand_follow_the_content_when_its_path_changes(db: PgPool) 
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_redirect_cannot_hide_a_page_of_the_site_or_content(db: PgPool) {
     let content = content(&db).await;
     content.save(node("A", "/a"), None).await.unwrap();
@@ -220,7 +220,7 @@ async fn a_redirect_cannot_hide_a_page_of_the_site_or_content(db: PgPool) {
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn loops_and_chains_are_refused(db: PgPool) {
     let content = content(&db).await;
     assert!(
@@ -256,13 +256,13 @@ async fn loops_and_chains_are_refused(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn other_sites_need_permission_and_https(db: PgPool) {
     let content = content(&db).await;
     let denied = content
         .add_redirect("/a", "https://example.com/", 301, None, false)
         .await;
-    assert!(matches!(denied, Err(rustpal_entity::Error::Denied)));
+    assert!(matches!(denied, Err(drust_entity::Error::Denied)));
     for target in [
         "http://example.com/",
         "//example.com",
@@ -287,7 +287,7 @@ async fn other_sites_need_permission_and_https(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn redirects_are_listed_with_paging(db: PgPool) {
     let content = content(&db).await;
     for index in 0..3 {
@@ -300,9 +300,9 @@ async fn redirects_are_listed_with_paging(db: PgPool) {
     assert_eq!((page.len(), total), (2, 3));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_waiting_draft_keeps_the_redirect_until_its_path_goes_live(db: PgPool) {
-    use rustpal_entity::{State, Transition, Workflow, WorkflowState};
+    use drust_entity::{State, Transition, Workflow, WorkflowState};
     let state = |id: &str, published: bool| WorkflowState {
         id: id.into(),
         label: id.into(),

@@ -1,4 +1,4 @@
-use rustpal_entity::{Error, LANGCODE, Node, Result, SearchLanguage};
+use drust_entity::{Error, LANGCODE, Node, Result, SearchLanguage};
 use sqlx::{Postgres, QueryBuilder, types::Json};
 
 use crate::{Bound, Filter, Sort, SortBy, View, Views};

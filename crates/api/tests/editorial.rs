@@ -4,9 +4,9 @@ mod common;
 
 use axum::http::{Method, StatusCode, header};
 use common::Site;
-use rustpal_auth::{ApiToken, Roles};
-use rustpal_core::EntityId;
-use rustpal_entity::{Node, PreviewKind, State};
+use drust_auth::{ApiToken, Roles};
+use drust_core::EntityId;
+use drust_entity::{Node, PreviewKind, State};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -52,7 +52,7 @@ fn soon() -> String {
         .unwrap()
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_preview_link_shows_the_draft_without_a_token_and_is_never_kept(db: PgPool) {
     let site = Site::new(db).await;
     let (id, token, uuid) = draft(&site).await;
@@ -84,7 +84,7 @@ async fn a_preview_link_shows_the_draft_without_a_token_and_is_never_kept(db: Pg
     assert!(shown.headers.get("cache-tag").is_none());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn unknown_expired_and_stopped_preview_links_all_look_the_same(db: PgPool) {
     let site = Site::new(db.clone()).await;
     let (id, token, _) = draft(&site).await;
@@ -107,7 +107,7 @@ async fn unknown_expired_and_stopped_preview_links_all_look_the_same(db: PgPool)
     assert!(seen.windows(2).all(|pair| pair[0] == pair[1]));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_preview_link_stops_when_its_maker_is_blocked(db: PgPool) {
     let site = Site::new(db.clone()).await;
     let (id, token, _) = draft(&site).await;
@@ -124,7 +124,7 @@ async fn a_preview_link_stops_when_its_maker_is_blocked(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_change_can_be_planned_listed_cancelled_and_is_made_on_time(db: PgPool) {
     let site = Site::new(db.clone()).await;
     let (id, token, uuid) = draft(&site).await;
@@ -173,7 +173,7 @@ async fn a_change_can_be_planned_listed_cancelled_and_is_made_on_time(db: PgPool
     let _ = id;
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn planning_a_change_checks_the_request_and_the_callers_rights(db: PgPool) {
     let site = Site::new(db).await;
     let (_, token, uuid) = draft(&site).await;
@@ -231,7 +231,7 @@ async fn planning_a_change_checks_the_request_and_the_callers_rights(db: PgPool)
     assert!(seen.body.get("schedules").is_none());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn the_document_describes_previews_and_planned_changes(db: PgPool) {
     let site = Site::new(db).await;
     let (_, document) = site.get("/openapi.json").await;

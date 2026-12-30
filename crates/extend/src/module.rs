@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
-use rustpal_auth::Permission;
-use rustpal_core::{ContentSubscriber, FieldType};
-use rustpal_layout::BlockType;
-use rustpal_system::{JobHandler, ScheduledTask, StatusCheck};
+use drust_auth::Permission;
+use drust_core::{ContentSubscriber, FieldType};
+use drust_layout::BlockType;
+use drust_system::{JobHandler, ScheduledTask, StatusCheck};
 
 use crate::{AdminLink, Route, SiteDefinition};
 

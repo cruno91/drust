@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use rustpal_core::{Access, CacheMetadata};
+use drust_core::{Access, CacheMetadata};
 
 use crate::{Grants, PermissionId, RoleId};
 
@@ -94,7 +94,7 @@ impl AccountPermissions {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustpal_core::AccessResult;
+    use drust_core::AccessResult;
 
     const VIEW: PermissionId = PermissionId::new("access content");
     const EDIT: PermissionId = PermissionId::new("edit any article content");

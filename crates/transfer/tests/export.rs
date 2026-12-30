@@ -1,8 +1,8 @@
 #![allow(clippy::unwrap_used)]
 
-use rustpal_core::EntityId;
-use rustpal_entity::{Content, Vocabulary};
-use rustpal_transfer::{Items, Snapshot, read_folder, write_folder};
+use drust_core::EntityId;
+use drust_entity::{Content, Vocabulary};
+use drust_transfer::{Items, Snapshot, read_folder, write_folder};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -21,7 +21,7 @@ async fn snapshot(db: &PgPool) -> Snapshot {
         .unwrap()
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn terms_are_exported_by_name(db: PgPool) {
     let content = Content::new(db.clone()).unwrap();
     let tags = Vocabulary {
@@ -62,7 +62,7 @@ fn folders_follow_the_site_and_keep_other_files() {
     assert_eq!(names, ["package", "site", "view.new"]);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn webhooks_and_their_secrets_are_not_exported(db: PgPool) {
     sqlx::query(
         "INSERT INTO webhook (label, url, events, secret)

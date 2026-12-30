@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
-use rustpal_core::{ContentEvent, ContentEventKind as Kind};
-use rustpal_entity::{
+use drust_core::{ContentEvent, ContentEventKind as Kind};
+use drust_entity::{
     CONTENT_EVENT_JOB, Content, ContentType, Error, Node, State, Transition, Workflow,
     WorkflowState,
 };
@@ -54,7 +54,7 @@ async fn kinds(db: &PgPool) -> Vec<(Kind, bool)> {
         .collect()
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_save_that_is_rolled_back_emits_nothing(db: PgPool) {
     let content = site(&db).await;
     let id = content
@@ -73,7 +73,7 @@ async fn a_save_that_is_rolled_back_emits_nothing(db: PgPool) {
     assert_eq!(events(&db).await.len(), before + 1);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn saving_publishing_and_unpublishing_emit_their_kinds(db: PgPool) {
     let content = site(&db).await;
     let id = content.save(node("A", State::draft()), None).await.unwrap();
@@ -110,7 +110,7 @@ async fn saving_publishing_and_unpublishing_emit_their_kinds(db: PgPool) {
     assert!(all.iter().all(|event| event.revision.is_some()));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_draft_beside_the_live_version_is_an_update_that_is_not_live(db: PgPool) {
     let state = |id: &str, published, live| WorkflowState {
         id: id.into(),
@@ -167,7 +167,7 @@ async fn a_draft_beside_the_live_version_is_an_update_that_is_not_live(db: PgPoo
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn deleting_emits_the_uuid_and_deleting_nothing_emits_nothing(db: PgPool) {
     let content = site(&db).await;
     let id = content

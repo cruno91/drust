@@ -3,7 +3,7 @@
 `deploy/compose.yaml` runs a whole site on one server:
 
 - **Postgres**, the database,
-- **Rustpal**, the program, with the frontend built in,
+- **drust**, the program, with the frontend built in,
 - **the page renderer**, for server-side rendering,
 - **[Caddy](https://caddyserver.com)**, which takes the traffic and gets a TLS certificate from
   Let's Encrypt automatically.
@@ -22,7 +22,7 @@ development.
 cp deploy/.env.example deploy/.env    # then edit it: domain, passwords, SECRET_KEY, email
 alias site='docker compose -f deploy/compose.yaml --env-file deploy/.env'
 site up -d --build
-site run --rm rustpal setup admin     # asks for a password
+site run --rm drust setup admin     # asks for a password
 ```
 
 > **Never commit `deploy/.env`.** It holds your database password and `SECRET_KEY`.

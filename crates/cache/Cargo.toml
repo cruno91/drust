@@ -1,5 +1,5 @@
 [package]
-name = "rustpal-cache"
+name = "drust-cache"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -7,11 +7,11 @@ publish.workspace = true
 
 [dependencies]
 moka.workspace = true
-rustpal-core.workspace = true
+drust-core.workspace = true
 sqlx.workspace = true
 
 [dev-dependencies]
-rustpal-db.workspace = true
+drust-db.workspace = true
 
 [lints]
 workspace = true

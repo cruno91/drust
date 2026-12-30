@@ -9,12 +9,12 @@ use axum::{
     http::{HeaderValue, header},
     response::{IntoResponse, Redirect, Response},
 };
-use rustpal_core::EntityId;
-use rustpal_entity::{
+use drust_core::EntityId;
+use drust_entity::{
     Content, Error as EntityError, Node, Operation, PreviewKind, ScheduleState, compare,
     preview_address, referenced_ids,
 };
-use rustpal_system::{Result as TaskResult, ScheduledTask};
+use drust_system::{Result as TaskResult, ScheduledTask};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -31,10 +31,10 @@ const EVERY: Duration = Duration::from_secs(30);
 const PER_RUN: i64 = 50;
 
 /// Hands an error to the task runner, which records it on the status page.
-fn failed(error: EntityError) -> rustpal_system::Error {
+fn failed(error: EntityError) -> drust_system::Error {
     match error {
         EntityError::Database(error) => error.into(),
-        other => rustpal_core::Error::Listener(Box::new(other)).into(),
+        other => drust_core::Error::Listener(Box::new(other)).into(),
     }
 }
 

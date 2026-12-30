@@ -4,7 +4,7 @@
 
 use std::env;
 
-use rustpal_mail::{Mailer, Message};
+use drust_mail::{Mailer, Message};
 use serde_json::Value;
 
 // Longer than a line of email can be, so that it has to be wrapped on the way.

@@ -1,11 +1,11 @@
 #![allow(clippy::unwrap_used)]
 
-use rustpal_auth::{
+use drust_auth::{
     Account, AccountPermissions, PermissionId, PermissionRegistry, Role, RoleId, Roles, User,
     UserId,
 };
-use rustpal_core::EntityId;
-use rustpal_entity::{
+use drust_core::EntityId;
+use drust_entity::{
     Content, ContentType, Error, Node, State, Transition, Workflow, WorkflowState, permissions,
     workflow_permissions,
 };
@@ -104,7 +104,7 @@ fn account_for(
     (account, permissions)
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_custom_state_works_from_start_to_finish(db: PgPool) {
     let content = site(&db).await;
     let mut node = Node::new("page", None);
@@ -147,7 +147,7 @@ async fn a_custom_state_works_from_start_to_finish(db: PgPool) {
     assert_eq!((live.title.as_str(), live.draft), ("Terms 2", None));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn states_the_workflow_does_not_have_are_refused(db: PgPool) {
     let content = site(&db).await;
     let mut node = Node::new("page", None);
@@ -157,7 +157,7 @@ async fn states_the_workflow_does_not_have_are_refused(db: PgPool) {
     assert!(matches!(result, Err(Error::Invalid(errors)) if errors.contains_key("state")));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_transition_is_refused_without_its_permission(db: PgPool) {
     let content = site(&db).await;
     let workflows = [legal()];
@@ -201,7 +201,7 @@ async fn a_transition_is_refused_without_its_permission(db: PgPool) {
         .unwrap();
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_state_in_use_cannot_be_removed(db: PgPool) {
     let content = site(&db).await;
     let mut node = Node::new("page", None);
@@ -226,7 +226,7 @@ async fn a_state_in_use_cannot_be_removed(db: PgPool) {
     assert!(content.update_workflow(&original, &changed).await.is_err());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_workflow_in_use_cannot_be_deleted(db: PgPool) {
     let content = site(&db).await;
     let result = content.delete_workflow("legal").await;
@@ -239,7 +239,7 @@ async fn a_workflow_in_use_cannot_be_deleted(db: PgPool) {
     assert!(content.workflow("legal").await.unwrap().is_none());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn workflows_are_checked(db: PgPool) {
     let content = Content::new(db).unwrap();
     let mut broken = legal();
@@ -268,14 +268,14 @@ async fn workflows_are_checked(db: PgPool) {
     assert!(errors.contains_key("states"));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn content_types_need_a_workflow_that_exists(db: PgPool) {
     let content = Content::new(db).unwrap();
     let result = content.create_type(&page(Some("missing"))).await;
     assert!(matches!(result, Err(Error::Invalid(errors)) if errors.contains_key("workflow")));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn content_types_keep_the_states_their_content_is_in(db: PgPool) {
     let content = site(&db).await;
     let mut node = Node::new("page", None);
@@ -294,7 +294,7 @@ async fn content_types_keep_the_states_their_content_is_in(db: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn what_a_state_means_cannot_change_while_versions_are_in_it(db: PgPool) {
     let content = site(&db).await;
     let mut node = Node::new("page", None);
@@ -324,7 +324,7 @@ async fn what_a_state_means_cannot_change_while_versions_are_in_it(db: PgPool) {
     content.update_workflow(&changed, &flipped).await.unwrap();
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_draft_cannot_skip_review_through_a_transition_of_the_live_page(db: PgPool) {
     // `fix_typo` publishes small changes to a published page, but a draft has
     // to be reviewed before it is published.
@@ -385,7 +385,7 @@ async fn a_draft_cannot_skip_review_through_a_transition_of_the_live_page(db: Pg
     assert_eq!(live.title, "Terms");
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn old_content_types_with_moderation_use_the_editorial_workflow(db: PgPool) {
     let old = json!({ "id": "news", "label": "News", "moderated": true, "fields": [] });
     let unmoderated = json!({ "id": "page", "label": "Page", "moderated": false, "fields": [] });

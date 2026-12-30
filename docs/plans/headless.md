@@ -12,7 +12,7 @@ that design are marked **Changed**.
 
 ## 1. Content events (for W and U to use)
 
-`crates/core/src/content_event.rs`, exported from `rustpal_core`, so subscribers need no
+`crates/core/src/content_event.rs`, exported from `drust_core`, so subscribers need no
 dependency on `entity`:
 
 ```rust
@@ -47,7 +47,7 @@ pub struct SubscriberError(pub String);
   waiting beside a live version is `Updated` with `live: false`. A new node that is published at
   once emits `Created` only; receivers read `live` and the API for the state. Delete is `Deleted`.
 - **Outbox:** `Content::store` and `Content::delete` call
-  `rustpal_system::enqueue(&mut tx, "content.event", &event, None)` just before `tx.commit()`.
+  `drust_system::enqueue(&mut tx, "content.event", &event, None)` just before `tx.commit()`.
   `entity` gains a dependency on `system` (`system` depends on `core`, `auth`, `db` only, so no
   cycle). One call at the end of each; both are additive. The actor for `store` is `author`; for
   `delete` there is no argument today, so I add `Content::delete_as(node, actor)` and keep `delete`
@@ -64,7 +64,7 @@ pub struct SubscriberError(pub String);
 
 ## 2. Webhooks
 
-- **New crate `crates/webhooks`** (`rustpal-webhooks`): depends on `core`, `system`, `reqwest`
+- **New crate `crates/webhooks`** (`drust-webhooks`): depends on `core`, `system`, `reqwest`
   (rustls, no redirects), `hmac`, `sha2`, `aes-gcm`, `base64`, `sqlx`. It is a crate of its own
   because HTTP and crypto do not belong in `system`. It is below `extend` in the chain; the module
   and its admin pages are in `crates/extend/src/webhooks.rs` (routes use the module-routes API),
@@ -80,7 +80,7 @@ pub struct SubscriberError(pub String);
   The secret is 32 random bytes shown as `whsec_<base64>` exactly once, on the page that makes the
   webhook (and again on "Make a new secret"). It is never in a list or edit page, the log, a job
   payload or an error. The deliver job carries only `{webhook, event}`, and the secret is decrypted
-  while sending. The associated data of the encryption is the constant `rustpal webhook v1`.
+  while sending. The associated data of the encryption is the constant `drust webhook v1`.
 - **Delivery** is the `ContentSubscriber` of the module: `handle` enqueues one `webhook.deliver`
   job per active matching webhook (filters: event kinds `events`, optional `content_types`). The
   `webhook.deliver` handler (`JobHandler`) sends
@@ -108,7 +108,7 @@ pub struct SubscriberError(pub String);
 
 Typed parsing in `crates/api/src/query.rs` as designed: `filter[field][eq|gte|lte|contains]`,
 `sort=-created,title`, `fields=`, `include=`, `page[offset]`; unknown or bad input is a 400
-problem naming the parameter (e.g. `filter[x]`). Reuses `rustpal_views::Filter` and its
+problem naming the parameter (e.g. `filter[x]`). Reuses `drust_views::Filter` and its
 checks; `api` gains dependencies on `views` and `layout`.
 
 - `Views::matching(&Selection) -> QueryBuilder` refactor of `push_matches` (after S); `Views::run`

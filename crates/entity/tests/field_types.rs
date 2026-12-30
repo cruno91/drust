@@ -1,10 +1,10 @@
 #![allow(clippy::unwrap_used)]
 
-use rustpal_auth::{
+use drust_auth::{
     Account, AccountPermissions, PermissionId, PermissionRegistry, Role, RoleId, Roles, UserId,
 };
-use rustpal_core::{EntityId, FieldValue, LinkValue};
-use rustpal_entity::{
+use drust_core::{EntityId, FieldValue, LinkValue};
+use drust_entity::{
     Content, ContentType, Error, FieldDefinition, ListOption, Node, State, TypeContext, permissions,
 };
 use sqlx::PgPool;
@@ -106,7 +106,7 @@ async fn refused(content: &Content, node: Node, field: &str) {
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn every_new_field_type_accepts_good_values(db: PgPool) {
     let content = content(&db).await;
     let other = content.save(titled("page", "Other"), None).await.unwrap();
@@ -136,7 +136,7 @@ fn node_with(field: &str, value: FieldValue) -> Node {
     node("event", field, value)
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn every_new_field_type_refuses_bad_values(db: PgPool) {
     let content = content(&db).await;
     for (name, value) in [
@@ -165,7 +165,7 @@ async fn every_new_field_type_refuses_bad_values(db: PgPool) {
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn content_references_keep_to_the_allowed_types_and_not_to_themselves(db: PgPool) {
     let content = content(&db).await;
     let page = content.save(titled("page", "A page"), None).await.unwrap();
@@ -191,7 +191,7 @@ async fn content_references_keep_to_the_allowed_types_and_not_to_themselves(db: 
     refused(&content, itself, "any").await;
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn content_references_are_indexed(db: PgPool) {
     let content = content(&db).await;
     let page = content.save(titled("page", "A page"), None).await.unwrap();
@@ -216,7 +216,7 @@ async fn content_references_are_indexed(db: PgPool) {
     assert!(fields["any"].is_empty());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn removing_a_list_option_drops_the_values_that_used_it(db: PgPool) {
     let content = content(&db).await;
     let mut both = node("event", "size", text("small"));
@@ -235,7 +235,7 @@ async fn removing_a_list_option_drops_the_values_that_used_it(db: PgPool) {
     assert_eq!(fields["size"], [text("large")]);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn list_options_and_content_types_are_checked(db: PgPool) {
     let content = content(&db).await;
     let check = |change: fn(&mut ContentType)| {
@@ -299,7 +299,7 @@ fn errors_of(result: Result<EntityId, Error>) -> std::collections::BTreeMap<Stri
     errors
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_reference_of_the_wrong_type_says_which_types_are_allowed(db: PgPool) {
     let content = content(&db).await;
     let page = content.save(titled("page", "A page"), None).await.unwrap();
@@ -318,7 +318,7 @@ async fn a_reference_of_the_wrong_type_says_which_types_are_allowed(db: PgPool) 
     assert!(errors["fields.any"].contains("no longer exists"));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn searching_can_be_limited_to_content_types(db: PgPool) {
     let content = content(&db).await;
     content
@@ -361,7 +361,7 @@ fn account(user: UserId, granted: &[&'static str]) -> (Account, AccountPermissio
     (account, permissions)
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn people_cannot_add_references_to_content_they_cannot_view(db: PgPool) {
     let content = content(&db).await;
     let mut hidden = titled("page", "Hidden");
@@ -373,7 +373,7 @@ async fn people_cannot_add_references_to_content_they_cannot_view(db: PgPool) {
     let mut other_hidden = titled("page", "Other hidden");
     other_hidden.state = State::draft();
     let other_hidden = content.save(other_hidden, None).await.unwrap();
-    let user = rustpal_auth::User::create(&db, "ada", "correct horse", &[])
+    let user = drust_auth::User::create(&db, "ada", "correct horse", &[])
         .await
         .unwrap();
     let (me, mine) = account(

@@ -1,9 +1,9 @@
 use std::collections::{BTreeMap, HashMap};
 
-use rustpal_auth::{Grants, PermissionId, Roles};
-use rustpal_entity::{ContentType, LANGCODE};
-use rustpal_layout::Site;
-use rustpal_views::View;
+use drust_auth::{Grants, PermissionId, Roles};
+use drust_entity::{ContentType, LANGCODE};
+use drust_layout::Site;
+use drust_views::View;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 

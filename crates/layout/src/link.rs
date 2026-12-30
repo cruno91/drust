@@ -1,6 +1,6 @@
-use rustpal_core::{CacheMetadata, EntityId, is_safe_url};
-use rustpal_entity::{ACCESS_CONTENT, Node, Operation, Result, Term};
-use rustpal_views::View;
+use drust_core::{CacheMetadata, EntityId, is_safe_url};
+use drust_entity::{ACCESS_CONTENT, Node, Operation, Result, Term};
+use drust_views::View;
 use serde::{Deserialize, Serialize};
 
 use crate::{Layout, Viewer};

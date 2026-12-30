@@ -1,11 +1,11 @@
 #![allow(clippy::unwrap_used)]
 
-use rustpal_extend::{
+use drust_extend::{
     Module,
     mail::{MailModule, send_later},
 };
-use rustpal_mail::{Mailer, Message};
-use rustpal_system::{System, failed_jobs as failed, job_counts};
+use drust_mail::{Mailer, Message};
+use drust_system::{System, failed_jobs as failed, job_counts};
 use sqlx::PgPool;
 
 const LINK: &str = "https://example.com/user/reset/SECRET-TOKEN-1234";
@@ -44,7 +44,7 @@ fn broken() -> Mailer {
     Mailer::smtp("smtp://127.0.0.1:1", "site@example.com").unwrap()
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_message_is_sent_through_the_queue(db: PgPool) {
     let (mailer, outbox) = Mailer::memory();
     let system = system(&db, mailer);
@@ -56,7 +56,7 @@ async fn a_message_is_sent_through_the_queue(db: PgPool) {
     assert_eq!(outbox.messages(), vec![message()]);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_sent_message_leaves_no_row_with_the_link(db: PgPool) {
     let (mailer, _) = Mailer::memory();
     let system = system(&db, mailer);
@@ -70,7 +70,7 @@ async fn a_sent_message_leaves_no_row_with_the_link(db: PgPool) {
     assert_eq!(all, 0);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_message_that_cannot_be_sent_is_tried_again(db: PgPool) {
     let system = system(&db, broken());
     queue(&db).await;
@@ -81,7 +81,7 @@ async fn a_message_that_cannot_be_sent_is_tried_again(db: PgPool) {
     assert_eq!(rows_with_link(&db).await, 1);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_message_that_failed_for_good_loses_its_text(db: PgPool) {
     let system = system(&db, broken());
     queue(&db).await;
@@ -109,7 +109,7 @@ async fn a_message_that_failed_for_good_loses_its_text(db: PgPool) {
     assert_eq!(payload["text"], "");
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_retry_of_a_message_without_text_fails_instead_of_sending_nothing(db: PgPool) {
     let (mailer, outbox) = Mailer::memory();
     let system = system(&db, mailer);
@@ -128,7 +128,7 @@ async fn a_retry_of_a_message_without_text_fails_instead_of_sending_nothing(db: 
     assert!(error.unwrap().contains("removed"));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_job_abandoned_during_its_last_try_loses_the_text_too(db: PgPool) {
     let system = system(&db, broken());
     queue(&db).await;
@@ -144,7 +144,7 @@ async fn a_job_abandoned_during_its_last_try_loses_the_text_too(db: PgPool) {
     assert_eq!(failed(&db).await.unwrap().len(), 1);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_retry_of_a_blanked_message_still_reports_the_original_error(db: PgPool) {
     let system = system(&db, broken());
     let id = queue(&db).await;
@@ -156,7 +156,7 @@ async fn a_retry_of_a_blanked_message_still_reports_the_original_error(db: PgPoo
         system.tick().await.unwrap();
     }
     let first = failed(&db).await.unwrap()[0].last_error.clone().unwrap();
-    rustpal_system::retry(&db, id).await.unwrap();
+    drust_system::retry(&db, id).await.unwrap();
     system.tick().await.unwrap();
     let error: String = sqlx::query_scalar("SELECT last_error FROM jobs WHERE id = $1")
         .bind(id)
@@ -169,7 +169,7 @@ async fn a_retry_of_a_blanked_message_still_reports_the_original_error(db: PgPoo
     );
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_job_of_an_unknown_kind_loses_its_data_after_its_last_try(db: PgPool) {
     // No handler is registered for the kind, as on a server that is older.
     let system = System::new(db.clone());

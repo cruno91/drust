@@ -1,7 +1,7 @@
 //! Links that show the newest version of a node to people outside the site.
 
-use rustpal_auth::{Account, AccountPermissions, Roles, User, UserId, hash_token, new_token};
-use rustpal_core::EntityId;
+use drust_auth::{Account, AccountPermissions, Roles, User, UserId, hash_token, new_token};
+use drust_core::EntityId;
 
 use crate::{Content, Error, Node, Operation, Result};
 

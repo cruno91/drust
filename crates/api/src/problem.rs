@@ -6,9 +6,9 @@ use axum::{
     http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
-use rustpal_auth::Error as AuthError;
-use rustpal_entity::Error as EntityError;
-use rustpal_media::Error as MediaError;
+use drust_auth::Error as AuthError;
+use drust_entity::Error as EntityError;
+use drust_media::Error as MediaError;
 use serde::Serialize;
 
 pub(crate) type Result<T, E = Problem> = std::result::Result<T, E>;

@@ -1,6 +1,6 @@
 # Email
 
-Rustpal sends email to confirm addresses, reset passwords and tell people their password changed.
+drust sends email to confirm addresses, reset passwords and tell people their password changed.
 
 Set `SMTP_URL` and `MAIL_FROM` (see [Configuration](configuration.md)). Without `SMTP_URL`, every
 message is written to the log in full, links included. That's handy while developing but must never

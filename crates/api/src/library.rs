@@ -2,9 +2,9 @@ use axum::{
     Json,
     extract::{Path, Query, State, rejection::QueryRejection},
 };
-use rustpal_core::EntityId;
-use rustpal_entity::ACCESS_CONTENT;
-use rustpal_media::{ImageStyle, Media, MediaFile, can_browse};
+use drust_core::EntityId;
+use drust_entity::ACCESS_CONTENT;
+use drust_media::{ImageStyle, Media, MediaFile, can_browse};
 use serde_json::{Value, json};
 
 use crate::{

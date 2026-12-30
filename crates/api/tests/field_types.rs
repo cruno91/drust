@@ -4,7 +4,7 @@ mod common;
 
 use axum::http::{Method, StatusCode};
 use common::Site;
-use rustpal_entity::{ContentType, FieldDefinition, ListOption};
+use drust_entity::{ContentType, FieldDefinition, ListOption};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -50,12 +50,12 @@ fn event() -> ContentType {
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn every_new_field_type_survives_a_round_trip(db: PgPool) {
     let site = Site::new(db).await;
     site.content.create_type(&event()).await.unwrap();
     let token = site.token("editor", &EDITOR, false).await;
-    site.add("Other", rustpal_entity::State::published(), &[])
+    site.add("Other", drust_entity::State::published(), &[])
         .await;
     let other = site.get("/content/article").await.1["data"][0]["id"].take();
 
@@ -110,7 +110,7 @@ async fn every_new_field_type_survives_a_round_trip(db: PgPool) {
     site.check("/content/event/{id}", &cleared.body).await;
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn bad_values_for_the_new_field_types_are_refused(db: PgPool) {
     let site = Site::new(db).await;
     site.content.create_type(&event()).await.unwrap();

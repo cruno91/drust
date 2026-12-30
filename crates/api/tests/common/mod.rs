@@ -7,15 +7,15 @@ use axum::{
     body::{Body, to_bytes},
     http::{Method, Request, StatusCode, header},
 };
-use object_store::memory::InMemory;
-use rustpal_api::{Api, ClientAddress};
-use rustpal_auth::{ApiToken, PermissionId, PermissionRegistry, Role, RoleId, Roles, User};
-use rustpal_core::FieldValue;
-use rustpal_entity::{
+use drust_api::{Api, ClientAddress};
+use drust_auth::{ApiToken, PermissionId, PermissionRegistry, Role, RoleId, Roles, User};
+use drust_core::FieldValue;
+use drust_entity::{
     ACCESS_CONTENT, Content, ContentType, FieldDefinition, Node, State, Vocabulary, permissions,
     workflow_permissions,
 };
-use rustpal_media::{MediaLibrary, Upload};
+use drust_media::{MediaLibrary, Upload};
+use object_store::memory::InMemory;
 use serde_json::Value;
 use sqlx::PgPool;
 use tower::ServiceExt;
@@ -186,7 +186,7 @@ impl Site {
     }
 
     /// The UUID of a node.
-    pub async fn uuid(&self, id: rustpal_core::EntityId) -> String {
+    pub async fn uuid(&self, id: drust_core::EntityId) -> String {
         sqlx::query_scalar("SELECT uuid::text FROM entity WHERE id = $1")
             .bind(id.0)
             .fetch_one(&self.db)
@@ -221,7 +221,7 @@ impl Site {
         for permission in permissions(&types, &[])
             .into_iter()
             .chain(workflow_permissions(&workflows))
-            .chain(rustpal_views::permissions())
+            .chain(drust_views::permissions())
         {
             defined.register(permission).unwrap();
         }

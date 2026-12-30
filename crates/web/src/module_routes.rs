@@ -10,9 +10,9 @@ use axum::{
     response::{IntoResponse, Redirect, Response},
     routing::{MethodRouter, get, post},
 };
-use rustpal_auth::AccountPermissions;
-use rustpal_core::{PathError, ReservedPaths};
-use rustpal_extend::{Method, Reply, Request, Route, is_same_site_path};
+use drust_auth::AccountPermissions;
+use drust_core::{PathError, ReservedPaths};
+use drust_extend::{Method, Reply, Request, Route, is_same_site_path};
 use serde_json::{Value, json};
 
 use crate::{App, Error, Result, visitor::Visitor};
@@ -58,9 +58,7 @@ impl Routes {
                     .insert(&route.path)
                     .map_err(|error| match error {
                         PathError::Conflict(path) => Error::RouteTaken(path),
-                        PathError::Invalid(path) => {
-                            rustpal_extend::Error::InvalidRoute(path).into()
-                        }
+                        PathError::Invalid(path) => drust_extend::Error::InvalidRoute(path).into(),
                     })?;
             }
             let path = route.path.clone();

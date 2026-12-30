@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use rustpal_core::{CacheMetadata, Html, Plugin};
-use rustpal_entity::{Error, NODE_LIST_TAG, Result};
-use rustpal_media::Media;
+use drust_core::{CacheMetadata, Html, Plugin};
+use drust_entity::{Error, NODE_LIST_TAG, Result};
+use drust_media::Media;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
@@ -24,7 +24,7 @@ fn parse<T: DeserializeOwned>(settings: Value) -> Result<T> {
 }
 
 fn store(settings: &impl Serialize) -> Result<Value> {
-    Ok(serde_json::to_value(settings).map_err(rustpal_core::Error::from)?)
+    Ok(serde_json::to_value(settings).map_err(drust_core::Error::from)?)
 }
 
 struct MenuBlock;
@@ -176,8 +176,8 @@ impl BlockType for TextBlock {
             .by_ids(&ids)
             .await
             .map_err(|error| match error {
-                rustpal_media::Error::Entity(error) => error,
-                error => rustpal_core::Error::Listener(error.into()).into(),
+                drust_media::Error::Entity(error) => error,
+                error => drust_core::Error::Listener(error.into()).into(),
             })?;
         let html = text.fill_images(|id| media.iter().find(|item| item.id == id)?.html());
         let tags = media.iter().map(Media::cache_tag).collect();

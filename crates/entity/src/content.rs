@@ -1,6 +1,6 @@
-use rustpal_auth::{Account, AccountPermissions, UserId};
-use rustpal_cache::invalidate;
-use rustpal_core::{
+use drust_auth::{Account, AccountPermissions, UserId};
+use drust_cache::invalidate;
+use drust_core::{
     ContentEvent, ContentEventKind, Dispatcher, Entity, EntityId, FieldType, FieldValue,
     PluginRegistry, ReservedPaths,
 };
@@ -988,12 +988,12 @@ impl Content {
 /// Queues the event in the transaction of the change. Modules read it from
 /// the job queue once the change is saved.
 pub(crate) async fn emit(tx: &mut PgConnection, event: &ContentEvent) -> Result<()> {
-    rustpal_system::enqueue(tx, CONTENT_EVENT_JOB, event, None)
+    drust_system::enqueue(tx, CONTENT_EVENT_JOB, event, None)
         .await
         .map_err(|error| match error {
-            rustpal_system::Error::Database(error) => Error::Database(error),
-            rustpal_system::Error::Json(error) => Error::Core(error.into()),
-            rustpal_system::Error::Core(error) => Error::Core(error),
+            drust_system::Error::Database(error) => Error::Database(error),
+            drust_system::Error::Json(error) => Error::Core(error.into()),
+            drust_system::Error::Core(error) => Error::Core(error),
         })?;
     Ok(())
 }

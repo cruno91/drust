@@ -2,9 +2,9 @@
 
 use std::sync::Arc;
 
-use rustpal_core::FieldValue;
-use rustpal_entity::{Content, ContentType, FieldDefinition, ListOption, Node, State};
-use rustpal_views::{Bound, Filter, Known, Sort, SortBy, View, Views};
+use drust_core::FieldValue;
+use drust_entity::{Content, ContentType, FieldDefinition, ListOption, Node, State};
+use drust_views::{Bound, Filter, Known, Sort, SortBy, View, Views};
 use sqlx::PgPool;
 
 fn gig() -> ContentType {
@@ -96,7 +96,7 @@ fn text(text: &str) -> Bound {
     Bound::Text(text.into())
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_date_range_and_a_list_value_filter_the_list(db: PgPool) {
     let site = site(&db).await;
     let range = view(
@@ -146,7 +146,7 @@ async fn a_date_range_and_a_list_value_filter_the_list(db: PgPool) {
     assert_eq!(titles(&site, &on_the_day).await, ["Middle"]);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn decimals_and_times_are_compared_and_sorted(db: PgPool) {
     let site = site(&db).await;
     let from_ten = view(
@@ -186,7 +186,7 @@ async fn decimals_and_times_are_compared_and_sorted(db: PgPool) {
     }
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn limits_have_to_suit_the_field(db: PgPool) {
     let site = site(&db).await;
     let types = [gig()];
@@ -194,7 +194,7 @@ async fn limits_have_to_suit_the_field(db: PgPool) {
         field_types: &site.content.field_types,
         types: &types,
         terms: &[],
-        reserved_paths: &rustpal_core::ReservedPaths::default(),
+        reserved_paths: &drust_core::ReservedPaths::default(),
     };
     let bad = |field: &str, value: Bound| {
         let at_least = Filter::AtLeast {

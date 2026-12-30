@@ -745,6 +745,310 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1aaf95b3e5c8f23aa320147307562d361db0ae0d51242340f558153b4eb2439b"
 
 [[package]]
+name = "drust-api"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "drust-auth",
+ "drust-core",
+ "drust-db",
+ "drust-entity",
+ "drust-layout",
+ "drust-media",
+ "drust-views",
+ "image",
+ "jsonschema",
+ "moka",
+ "object_store",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "sqlx",
+ "time",
+ "tokio",
+ "tower",
+ "tower-http 0.7.1",
+ "tracing",
+ "url",
+]
+
+[[package]]
+name = "drust-auth"
+version = "0.1.0"
+dependencies = [
+ "argon2",
+ "axum",
+ "drust-cache",
+ "drust-core",
+ "drust-db",
+ "hmac",
+ "openidconnect",
+ "rand 0.10.4",
+ "serde",
+ "serde_json",
+ "sha1",
+ "sha2 0.11.3",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "drust-cache"
+version = "0.1.0"
+dependencies = [
+ "drust-core",
+ "drust-db",
+ "moka",
+ "sqlx",
+]
+
+[[package]]
+name = "drust-core"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm",
+ "ammonia",
+ "async-trait",
+ "base64 0.23.1",
+ "matchit",
+ "rand 0.10.4",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+]
+
+[[package]]
+name = "drust-db"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "sqlx",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "drust-entity"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "deunicode",
+ "drust-auth",
+ "drust-cache",
+ "drust-core",
+ "drust-db",
+ "drust-system",
+ "serde",
+ "serde_json",
+ "similar",
+ "sqlx",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "drust-extend"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "drust-auth",
+ "drust-core",
+ "drust-db",
+ "drust-entity",
+ "drust-layout",
+ "drust-mail",
+ "drust-media",
+ "drust-system",
+ "drust-views",
+ "drust-webhooks",
+ "object_store",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "drust-layout"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "drust-auth",
+ "drust-cache",
+ "drust-core",
+ "drust-db",
+ "drust-entity",
+ "drust-media",
+ "drust-views",
+ "object_store",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tracing",
+]
+
+[[package]]
+name = "drust-mail"
+version = "0.1.0"
+dependencies = [
+ "lettre",
+ "reqwest 0.13.5",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
+name = "drust-media"
+version = "0.1.0"
+dependencies = [
+ "drust-auth",
+ "drust-cache",
+ "drust-core",
+ "drust-db",
+ "drust-entity",
+ "image",
+ "object_store",
+ "rand 0.10.4",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "drust-system"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "drust-auth",
+ "drust-core",
+ "drust-db",
+ "log",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "drust-transfer"
+version = "0.1.0"
+dependencies = [
+ "drust-auth",
+ "drust-cache",
+ "drust-core",
+ "drust-db",
+ "drust-entity",
+ "drust-extend",
+ "drust-layout",
+ "drust-media",
+ "drust-system",
+ "drust-views",
+ "object_store",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "drust-views"
+version = "0.1.0"
+dependencies = [
+ "drust-auth",
+ "drust-cache",
+ "drust-core",
+ "drust-db",
+ "drust-entity",
+ "drust-media",
+ "image",
+ "object_store",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "time",
+]
+
+[[package]]
+name = "drust-web"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "axum",
+ "dotenvy",
+ "drust-api",
+ "drust-auth",
+ "drust-cache",
+ "drust-core",
+ "drust-db",
+ "drust-entity",
+ "drust-extend",
+ "drust-layout",
+ "drust-mail",
+ "drust-media",
+ "drust-system",
+ "drust-transfer",
+ "drust-views",
+ "drust-webhooks",
+ "image",
+ "object_store",
+ "openidconnect",
+ "reqwest 0.13.5",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tower",
+ "tower-http 0.7.1",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+]
+
+[[package]]
+name = "drust-webhooks"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "drust-auth",
+ "drust-core",
+ "drust-db",
+ "drust-system",
+ "hmac",
+ "rand 0.10.4",
+ "reqwest 0.13.5",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "sqlx",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "dtoa"
 version = "1.0.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3020,310 +3324,6 @@ dependencies = [
  "ring",
  "rustls-pki-types",
  "untrusted",
-]
-
-[[package]]
-name = "rustpal-api"
-version = "0.1.0"
-dependencies = [
- "axum",
- "image",
- "jsonschema",
- "moka",
- "object_store",
- "rustpal-auth",
- "rustpal-core",
- "rustpal-db",
- "rustpal-entity",
- "rustpal-layout",
- "rustpal-media",
- "rustpal-views",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "sqlx",
- "time",
- "tokio",
- "tower",
- "tower-http 0.7.1",
- "tracing",
- "url",
-]
-
-[[package]]
-name = "rustpal-auth"
-version = "0.1.0"
-dependencies = [
- "argon2",
- "axum",
- "hmac",
- "openidconnect",
- "rand 0.10.4",
- "rustpal-cache",
- "rustpal-core",
- "rustpal-db",
- "serde",
- "serde_json",
- "sha1",
- "sha2 0.11.3",
- "sqlx",
- "thiserror 2.0.21",
- "tokio",
- "url",
-]
-
-[[package]]
-name = "rustpal-cache"
-version = "0.1.0"
-dependencies = [
- "moka",
- "rustpal-core",
- "rustpal-db",
- "sqlx",
-]
-
-[[package]]
-name = "rustpal-core"
-version = "0.1.0"
-dependencies = [
- "aes-gcm",
- "ammonia",
- "async-trait",
- "base64 0.23.1",
- "matchit",
- "rand 0.10.4",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "time",
- "tokio",
-]
-
-[[package]]
-name = "rustpal-db"
-version = "0.1.0"
-dependencies = [
- "serde_json",
- "sqlx",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "rustpal-entity"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "deunicode",
- "rustpal-auth",
- "rustpal-cache",
- "rustpal-core",
- "rustpal-db",
- "rustpal-system",
- "serde",
- "serde_json",
- "similar",
- "sqlx",
- "thiserror 2.0.21",
- "time",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "rustpal-extend"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "object_store",
- "rustpal-auth",
- "rustpal-core",
- "rustpal-db",
- "rustpal-entity",
- "rustpal-layout",
- "rustpal-mail",
- "rustpal-media",
- "rustpal-system",
- "rustpal-views",
- "rustpal-webhooks",
- "serde",
- "serde_json",
- "sqlx",
- "thiserror 2.0.21",
- "tokio",
-]
-
-[[package]]
-name = "rustpal-layout"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "object_store",
- "rustpal-auth",
- "rustpal-cache",
- "rustpal-core",
- "rustpal-db",
- "rustpal-entity",
- "rustpal-media",
- "rustpal-views",
- "serde",
- "serde_json",
- "sqlx",
- "tracing",
-]
-
-[[package]]
-name = "rustpal-mail"
-version = "0.1.0"
-dependencies = [
- "lettre",
- "reqwest 0.13.5",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "url",
-]
-
-[[package]]
-name = "rustpal-media"
-version = "0.1.0"
-dependencies = [
- "image",
- "object_store",
- "rand 0.10.4",
- "rustpal-auth",
- "rustpal-cache",
- "rustpal-core",
- "rustpal-db",
- "rustpal-entity",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "sqlx",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "rustpal-system"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "log",
- "rustpal-auth",
- "rustpal-core",
- "rustpal-db",
- "serde",
- "serde_json",
- "sqlx",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "rustpal-transfer"
-version = "0.1.0"
-dependencies = [
- "object_store",
- "rustpal-auth",
- "rustpal-cache",
- "rustpal-core",
- "rustpal-db",
- "rustpal-entity",
- "rustpal-extend",
- "rustpal-layout",
- "rustpal-media",
- "rustpal-system",
- "rustpal-views",
- "serde",
- "serde_json",
- "sqlx",
- "tempfile",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "rustpal-views"
-version = "0.1.0"
-dependencies = [
- "image",
- "object_store",
- "rustpal-auth",
- "rustpal-cache",
- "rustpal-core",
- "rustpal-db",
- "rustpal-entity",
- "rustpal-media",
- "serde",
- "serde_json",
- "sqlx",
- "time",
-]
-
-[[package]]
-name = "rustpal-web"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "axum",
- "dotenvy",
- "image",
- "object_store",
- "openidconnect",
- "reqwest 0.13.5",
- "rustpal-api",
- "rustpal-auth",
- "rustpal-cache",
- "rustpal-core",
- "rustpal-db",
- "rustpal-entity",
- "rustpal-extend",
- "rustpal-layout",
- "rustpal-mail",
- "rustpal-media",
- "rustpal-system",
- "rustpal-transfer",
- "rustpal-views",
- "rustpal-webhooks",
- "serde",
- "serde_json",
- "sqlx",
- "thiserror 2.0.21",
- "time",
- "tokio",
- "tower",
- "tower-http 0.7.1",
- "tracing",
- "tracing-subscriber",
- "url",
-]
-
-[[package]]
-name = "rustpal-webhooks"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "base64 0.23.1",
- "hmac",
- "rand 0.10.4",
- "reqwest 0.13.5",
- "rustpal-auth",
- "rustpal-core",
- "rustpal-db",
- "rustpal-system",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "sqlx",
- "thiserror 2.0.21",
- "time",
- "tokio",
- "tracing",
- "url",
 ]
 
 [[package]]

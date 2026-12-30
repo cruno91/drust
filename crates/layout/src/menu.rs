@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
-use rustpal_cache::invalidate;
-use rustpal_core::CacheMetadata;
-use rustpal_entity::{Error, Result, config, id_error};
+use drust_cache::invalidate;
+use drust_core::CacheMetadata;
+use drust_entity::{Error, Result, config, id_error};
 use serde::{Deserialize, Serialize};
 
 use crate::{Known, Layout, Link, LinkTarget, Viewer};

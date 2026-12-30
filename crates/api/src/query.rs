@@ -1,12 +1,12 @@
 //! Filters, sorting, search and paging of lists: `filter[field][op]=value`,
 //! `sort=-created,title`, `q=words` and `page[offset]=20`.
 //!
-//! They become a [`rustpal_views::Selection`], so that lists in the API and
+//! They become a [`drust_views::Selection`], so that lists in the API and
 //! views find content the same way.
 
-use rustpal_core::FieldValue;
-use rustpal_entity::{ContentType, FieldDefinition};
-use rustpal_views::{Bound, Filter, Sort, SortBy};
+use drust_core::FieldValue;
+use drust_entity::{ContentType, FieldDefinition};
+use drust_views::{Bound, Filter, Sort, SortBy};
 use serde_json::Value;
 
 use crate::{
@@ -209,7 +209,7 @@ async fn filter(
             };
             let parsed = write::parse(api, field, json).await?;
             // A reference to something that does not exist finds nothing.
-            let value = parsed.unwrap_or(FieldValue::Ref(rustpal_core::EntityId(0)));
+            let value = parsed.unwrap_or(FieldValue::Ref(drust_core::EntityId(0)));
             Ok(Filter::Equals {
                 field: name.to_owned(),
                 value,

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use rustpal_core::{ContentEventKind, SecretKey};
+use drust_core::{ContentEventKind, SecretKey};
 use serde::Serialize;
 use sqlx::types::Json;
 
@@ -22,11 +22,11 @@ pub enum Error {
     #[error("This webhook no longer exists.")]
     NotFound,
     #[error("the secret could not be read: {0}")]
-    Secret(#[from] rustpal_core::SecretError),
+    Secret(#[from] drust_core::SecretError),
     #[error("database query failed")]
     Database(#[from] sqlx::Error),
     #[error(transparent)]
-    System(#[from] rustpal_system::Error),
+    System(#[from] drust_system::Error),
 }
 
 /// A webhook, without its secret.
@@ -218,7 +218,7 @@ impl Webhooks {
             .await?
             .ok_or(Error::NotFound)?;
         let plain = key.open(PURPOSE, &sealed)?;
-        String::from_utf8(plain).map_err(|_| rustpal_core::SecretError::Open.into())
+        String::from_utf8(plain).map_err(|_| drust_core::SecretError::Open.into())
     }
 
     /// The latest tries, newest first.

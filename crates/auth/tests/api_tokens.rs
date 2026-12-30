@@ -1,9 +1,9 @@
 #![allow(clippy::unwrap_used)]
 
-use rustpal_auth::{ApiToken, Error, Role, RoleId, Roles, User};
+use drust_auth::{ApiToken, Error, Role, RoleId, Roles, User};
 use sqlx::PgPool;
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn tokens_work_until_they_end(db: PgPool) {
     let editor = RoleId::new("editor").unwrap();
     Roles::update(&db, |roles| roles.add(Role::new(editor.clone(), "Editor")))
@@ -23,9 +23,7 @@ async fn tokens_work_until_they_end(db: PgPool) {
     assert!(read_only && user.account.id() == Some(ada));
     assert!(user.account.roles().contains(&editor));
     assert_eq!(
-        ApiToken::authenticate(&db, "rustpal_made_up")
-            .await
-            .unwrap(),
+        ApiToken::authenticate(&db, "drust_made_up").await.unwrap(),
         None
     );
 

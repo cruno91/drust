@@ -8,7 +8,7 @@ use axum::{
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use rustpal_entity::{Error as EntityError, Node, Operation, Schedule};
+use drust_entity::{Error as EntityError, Node, Operation, Schedule};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};

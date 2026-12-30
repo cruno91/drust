@@ -1,5 +1,5 @@
-use rustpal_auth::{PermissionRegistry, Role, RoleId, Roles, User};
-use rustpal_entity::{
+use drust_auth::{PermissionRegistry, Role, RoleId, Roles, User};
+use drust_entity::{
     ACCESS_CONTENT, Content, ContentType, FieldDefinition, Vocabulary, permissions,
 };
 use sqlx::PgPool;

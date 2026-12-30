@@ -1,4 +1,4 @@
-use rustpal_core::FieldValue;
+use drust_core::FieldValue;
 use time::OffsetDateTime;
 
 use crate::Node;

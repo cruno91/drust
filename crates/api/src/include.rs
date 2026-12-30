@@ -2,9 +2,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use rustpal_core::EntityId;
-use rustpal_entity::{ContentType, Node, Term};
-use rustpal_media::Media;
+use drust_core::EntityId;
+use drust_entity::{ContentType, Node, Term};
+use drust_media::Media;
 use serde_json::{Map, Value, json};
 
 use crate::{
@@ -216,7 +216,7 @@ fn references(node: &Node, field: &str) -> Vec<EntityId> {
         .into_iter()
         .flatten()
         .filter_map(|value| match value {
-            rustpal_core::FieldValue::Ref(id) => Some(*id),
+            drust_core::FieldValue::Ref(id) => Some(*id),
             _ => None,
         })
         .collect()

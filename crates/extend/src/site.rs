@@ -1,4 +1,4 @@
-use rustpal_entity::{Content, ContentType, Result, Vocabulary, Workflow};
+use drust_entity::{Content, ContentType, Result, Vocabulary, Workflow};
 
 /// What the permissions of a site depend on: there are permissions for each
 /// content type, vocabulary and transition of a workflow.

@@ -1,6 +1,6 @@
 # Configuration
 
-Rustpal reads its settings from environment variables, or from a `.env` file in the folder it runs
+drust reads its settings from environment variables, or from a `.env` file in the folder it runs
 in. `.env.example` lists them all with comments. For production, see also `deploy/.env.example`
 and [Deploying](production.md).
 
@@ -31,7 +31,7 @@ See [Email](email.md) for how sending and retries work.
 | Variable | What it does |
 |---|---|
 | `MEDIA_DIR` | Folder for uploads. Defaults to `media`. |
-| `STORAGE_URL` | Keep uploads in S3 or anything that speaks S3, such as `s3://my-bucket/rustpal`. |
+| `STORAGE_URL` | Keep uploads in S3 or anything that speaks S3, such as `s3://my-bucket/drust`. |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Bucket credentials (on Amazon, an instance role works too). |
 | `AWS_REGION` | The bucket's region. Cloudflare R2 wants `auto`. |
 | `AWS_ENDPOINT` | For anything other than Amazon S3, such as `https://<account>.r2.cloudflarestorage.com`. |

@@ -9,8 +9,8 @@ use axum::{
     http::{HeaderMap, Method, StatusCode, header},
     response::{AppendHeaders, IntoResponse, Redirect, Response},
 };
-use rustpal_auth::{ADMINISTER_USERS, Error as AuthError, User, UserId, totp};
-use rustpal_core::SecretKey;
+use drust_auth::{ADMINISTER_USERS, Error as AuthError, User, UserId, totp};
+use drust_core::SecretKey;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -411,9 +411,9 @@ pub(crate) struct KeyCheck {
 }
 
 #[async_trait::async_trait]
-impl rustpal_system::StatusCheck for KeyCheck {
-    async fn check(&self) -> Vec<rustpal_system::CheckResult> {
-        use rustpal_system::{CheckResult, Severity};
+impl drust_system::StatusCheck for KeyCheck {
+    async fn check(&self) -> Vec<drust_system::CheckResult> {
+        use drust_system::{CheckResult, Severity};
         let title = "Secret key";
         if self.key_set {
             return vec![CheckResult::new(
@@ -422,7 +422,7 @@ impl rustpal_system::StatusCheck for KeyCheck {
                 "SECRET_KEY is set.",
             )];
         }
-        let required = match rustpal_entity::Content::new(self.db.clone()) {
+        let required = match drust_entity::Content::new(self.db.clone()) {
             Ok(content) => content
                 .account_settings()
                 .await

@@ -2,13 +2,13 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 
-use rustpal_auth::PermissionRegistry;
+use drust_auth::PermissionRegistry;
 
-use rustpal_core::FieldValue;
-use rustpal_entity::{
+use drust_core::FieldValue;
+use drust_entity::{
     Content, ContentType, FieldDefinition, ListOption, Node, State, Vocabulary, config,
 };
-use rustpal_views::{ExposedFilter, ExposedKind, Filter, Sort, SortBy, View, Views};
+use drust_views::{ExposedFilter, ExposedKind, Filter, Sort, SortBy, View, Views};
 use serde_json::json;
 use sqlx::PgPool;
 
@@ -144,7 +144,7 @@ fn text(text: &str) -> FieldValue {
     FieldValue::Text(text.into())
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_keywords_filter_finds_published_content_only(db: PgPool) {
     let site = site(&db).await;
     site.add(
@@ -166,7 +166,7 @@ async fn a_keywords_filter_finds_published_content_only(db: PgPool) {
     assert_eq!(results.total, 1);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn relevance_puts_the_best_match_first_and_needs_keywords(db: PgPool) {
     let site = site(&db).await;
     site.add("Notes", State::published(), &[("body", text("a zebra"))])
@@ -194,7 +194,7 @@ async fn relevance_puts_the_best_match_first_and_needs_keywords(db: PgPool) {
     assert!(errors.contains("filter on words"), "{errors}");
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn exposed_keywords_filter_the_list_and_a_bad_value_changes_nothing(db: PgPool) {
     let site = site(&db).await;
     site.add("Jazz", State::published(), &[]).await;
@@ -206,7 +206,7 @@ async fn exposed_keywords_filter_the_list_and_a_bad_value_changes_nothing(db: Pg
     assert_eq!(site.chosen(&view, &[("q", "&|!:*(")]).await.len(), 2);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn an_exposed_term_filter_lists_only_that_terms_content(db: PgPool) {
     let site = site(&db).await;
     let vocabulary = site.content.vocabulary("tags").await.unwrap();
@@ -239,7 +239,7 @@ async fn an_exposed_term_filter_lists_only_that_terms_content(db: PgPool) {
     assert_eq!(shown.controls[0].options.len(), 2);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn exposed_equals_and_ranges_filter_by_fields(db: PgPool) {
     let site = site(&db).await;
     let day = |day: &str| FieldValue::Date(day.into());
@@ -306,7 +306,7 @@ async fn exposed_equals_and_ranges_filter_by_fields(db: PgPool) {
     assert_eq!(shown.controls[0].options.len(), 2);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn exposed_filters_are_checked_when_the_view_is_saved(db: PgPool) {
     let site = site(&db).await;
     let permissions = PermissionRegistry::default();
@@ -355,7 +355,7 @@ fn views_saved_before_exposed_filters_still_load() {
     assert!(view.exposed.is_empty());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn relevance_works_with_the_words_that_visitors_type(db: PgPool) {
     let site = site(&db).await;
     site.add("Notes", State::published(), &[("body", text("a zebra"))])
@@ -378,7 +378,7 @@ async fn relevance_works_with_the_words_that_visitors_type(db: PgPool) {
     assert_eq!(site.chosen(&ranked, &[]).await.len(), 2);
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn words_that_say_nothing_do_not_hide_the_list(db: PgPool) {
     let site = site(&db).await;
     site.add("Jazz", State::published(), &[]).await;

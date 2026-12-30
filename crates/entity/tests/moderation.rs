@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
-use rustpal_core::EntityId;
-use rustpal_entity::{Content, ContentType, Error, Node, State};
+use drust_core::EntityId;
+use drust_entity::{Content, ContentType, Error, Node, State};
 use sqlx::PgPool;
 
 fn page(moderated: bool) -> ContentType {
@@ -44,7 +44,7 @@ async fn change(content: &Content, id: EntityId, title: &str, state: State) {
     content.save(node, None).await.unwrap();
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn drafts_wait_beside_the_live_page(db: PgPool) {
     let content = content(&db).await;
     let id = published(&content).await;
@@ -70,7 +70,7 @@ async fn drafts_wait_beside_the_live_page(db: PgPool) {
     assert!(content.load_by_alias("/live").await.unwrap().is_none());
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn unpublished_content_has_one_version(db: PgPool) {
     let content = content(&db).await;
     let id = published(&content).await;
@@ -91,7 +91,7 @@ async fn unpublished_content_has_one_version(db: PgPool) {
     ));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn a_newer_draft_is_not_overwritten(db: PgPool) {
     let content = content(&db).await;
     let id = published(&content).await;
@@ -103,7 +103,7 @@ async fn a_newer_draft_is_not_overwritten(db: PgPool) {
     ));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn drafts_cannot_take_a_path_that_is_in_use(db: PgPool) {
     let content = content(&db).await;
     let id = published(&content).await;
@@ -118,7 +118,7 @@ async fn drafts_cannot_take_a_path_that_is_in_use(db: PgPool) {
     assert!(matches!(result, Err(Error::Invalid(errors)) if errors.contains_key("alias")));
 }
 
-#[sqlx::test(migrator = "rustpal_db::MIGRATOR")]
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
 async fn moderation_can_be_turned_off_while_a_draft_waits(db: PgPool) {
     let content = content(&db).await;
     let id = published(&content).await;

@@ -23,10 +23,10 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{delete, get, post},
 };
-use rustpal_entity::Content;
-use rustpal_layout::Layout;
-use rustpal_media::MediaLibrary;
-use rustpal_views::Views;
+use drust_entity::Content;
+use drust_layout::Layout;
+use drust_media::MediaLibrary;
+use drust_views::Views;
 use sqlx::PgPool;
 use tower_http::cors::{Any, CorsLayer};
 
@@ -57,7 +57,7 @@ impl Api {
             content.clone(),
             views.clone(),
             media.clone(),
-            rustpal_core::PluginRegistry::default(),
+            drust_core::PluginRegistry::default(),
         );
         Self {
             db,

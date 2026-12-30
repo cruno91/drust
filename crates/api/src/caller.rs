@@ -2,7 +2,7 @@ use axum::{
     extract::FromRequestParts,
     http::{StatusCode, header, request::Parts},
 };
-use rustpal_auth::{Account, AccountPermissions, ApiToken, PermissionId, Roles};
+use drust_auth::{Account, AccountPermissions, ApiToken, PermissionId, Roles};
 
 use crate::{
     Api,

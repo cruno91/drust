@@ -5,17 +5,17 @@ use axum::{
     extract::{Path, Query, State},
     response::{IntoResponse, Redirect, Response},
 };
-use rustpal_auth::{
+use drust_auth::{
     ADMINISTER_PERMISSIONS, ADMINISTER_USERS, Error as AuthError, Grants, PermissionId,
     PermissionRegistry, Role, RoleId, Roles, User, UserId, UserSummary, VIEW_PROFILES,
 };
-use rustpal_core::{EntityId, FieldValue};
-use rustpal_entity::{
+use drust_core::{EntityId, FieldValue};
+use drust_entity::{
     ADMINISTER_CONTENT_TYPES, AccountSettings, ContentQuery, ContentType, Error as EntityError,
     Fields, Node, Operation, PROFILE_FIELD_TYPES, State as ContentState, referenced_ids,
     visible_filter,
 };
-use rustpal_extend::SiteDefinition;
+use drust_extend::SiteDefinition;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -954,7 +954,7 @@ pub(crate) async fn create_user(
     Json(form): Json<NewUser>,
 ) -> Result<Response> {
     visitor.require(&ADMINISTER_USERS)?;
-    let user = rustpal_auth::NewUser {
+    let user = drust_auth::NewUser {
         name: &form.name,
         email: Some(&form.email),
         password: &form.password,

@@ -7,7 +7,7 @@ pub enum Error {
     #[error("could not process JSON")]
     Json(#[from] serde_json::Error),
     #[error(transparent)]
-    Core(#[from] rustpal_core::Error),
+    Core(#[from] drust_core::Error),
 }
 
 /// The error and what caused it, for people who need to find the real problem.

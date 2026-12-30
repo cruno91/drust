@@ -5,24 +5,24 @@ members = ["crates/*"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-license = "GPL-2.0-or-later"
+license = "MIT"
 publish = false
 
 [workspace.dependencies]
-rustpal-api = { path = "crates/api" }
-rustpal-auth = { path = "crates/auth" }
-rustpal-cache = { path = "crates/cache" }
-rustpal-core = { path = "crates/core" }
-rustpal-db = { path = "crates/db" }
-rustpal-entity = { path = "crates/entity" }
-rustpal-extend = { path = "crates/extend" }
-rustpal-layout = { path = "crates/layout" }
-rustpal-mail = { path = "crates/mail" }
-rustpal-media = { path = "crates/media" }
-rustpal-system = { path = "crates/system" }
-rustpal-transfer = { path = "crates/transfer" }
-rustpal-views = { path = "crates/views" }
-rustpal-webhooks = { path = "crates/webhooks" }
+drust-api = { path = "crates/api" }
+drust-auth = { path = "crates/auth" }
+drust-cache = { path = "crates/cache" }
+drust-core = { path = "crates/core" }
+drust-db = { path = "crates/db" }
+drust-entity = { path = "crates/entity" }
+drust-extend = { path = "crates/extend" }
+drust-layout = { path = "crates/layout" }
+drust-mail = { path = "crates/mail" }
+drust-media = { path = "crates/media" }
+drust-system = { path = "crates/system" }
+drust-transfer = { path = "crates/transfer" }
+drust-views = { path = "crates/views" }
+drust-webhooks = { path = "crates/webhooks" }
 aes-gcm = "0.11"
 ammonia = "4"
 base64 = "0.23"

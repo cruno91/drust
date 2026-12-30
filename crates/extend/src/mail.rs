@@ -9,9 +9,9 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use rustpal_core::Plugin;
-use rustpal_mail::{Destination, Mailer, Message};
-use rustpal_system::{
+use drust_core::Plugin;
+use drust_mail::{Destination, Mailer, Message};
+use drust_system::{
     CheckResult, JobDescription, JobError, JobHandler, Severity, StatusCheck, describe, enqueue,
 };
 use serde::{Deserialize, Serialize};
@@ -35,7 +35,7 @@ struct Payload {
 
 /// Queues an email. Takes a connection so that the job is saved in the same
 /// transaction as the change that needs the email, if there is one.
-pub async fn send_later(db: &mut PgConnection, message: Message) -> rustpal_system::Result<i64> {
+pub async fn send_later(db: &mut PgConnection, message: Message) -> drust_system::Result<i64> {
     let payload = Payload {
         to: message.to,
         subject: message.subject,

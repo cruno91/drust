@@ -9,7 +9,7 @@ use axum::{
     http::{HeaderMap, header},
     response::{IntoResponse, Redirect, Response},
 };
-use rustpal_auth::{Error as AuthError, LogIn, User};
+use drust_auth::{Error as AuthError, LogIn, User};
 use serde::Deserialize;
 
 use crate::{

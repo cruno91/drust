@@ -19,7 +19,7 @@ cargo run -- import config/             # asks first; --yes skips the question
 
 ## Exports from older versions
 
-Files exported by older versions of Rustpal are still accepted. Newer exports include an
+Files exported by older versions of drust are still accepted. Newer exports include an
 `export.json` that records the format.
 
 **Without `export.json`** (from before image styles, account settings and themes were exported):

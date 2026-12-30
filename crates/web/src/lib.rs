@@ -36,16 +36,16 @@ use axum::{
     middleware::{from_fn, from_fn_with_state},
     routing::{get, post},
 };
+use drust_api::Api;
+use drust_cache::Cache;
+use drust_entity::Content;
+use drust_extend::Modules;
+use drust_layout::Layout;
+use drust_mail::Mailer;
+use drust_media::MediaLibrary;
+use drust_views::Views;
 use module_routes::Routes;
 use object_store::ObjectStore;
-use rustpal_api::Api;
-use rustpal_cache::Cache;
-use rustpal_entity::Content;
-use rustpal_extend::Modules;
-use rustpal_layout::Layout;
-use rustpal_mail::Mailer;
-use rustpal_media::MediaLibrary;
-use rustpal_views::Views;
 use sqlx::PgPool;
 use tower_http::{services::ServeDir, trace::TraceLayer};
 
@@ -75,7 +75,7 @@ pub struct App {
     modules: Arc<Modules>,
     /// The most addresses in one sitemap file.
     sitemap_size: i64,
-    secret_key: Option<Arc<rustpal_core::SecretKey>>,
+    secret_key: Option<Arc<drust_core::SecretKey>>,
 }
 
 impl App {
@@ -132,7 +132,7 @@ impl App {
         };
         // Until `with_mail`, email is written to the log.
         app.modules = Arc::new(app.modules.as_ref().clone().with(Arc::new(
-            rustpal_extend::mail::MailModule(Mailer::log("rustpal@localhost")),
+            drust_extend::mail::MailModule(Mailer::log("drust@localhost")),
         )));
         // The checks must describe the settings that are in use.
         app.update_web_module();
@@ -151,7 +151,7 @@ impl App {
     /// Encrypts what the site has to read again, such as two-factor secrets.
     /// Without it, those features refuse to work.
     #[must_use]
-    pub fn with_secret_key(mut self, key: rustpal_core::SecretKey) -> Self {
+    pub fn with_secret_key(mut self, key: drust_core::SecretKey) -> Self {
         self.secret_key = Some(Arc::new(key));
         self.update_web_module();
         self
@@ -221,7 +221,7 @@ impl App {
             self.modules
                 .as_ref()
                 .clone()
-                .with(Arc::new(rustpal_extend::mail::MailModule(mailer))),
+                .with(Arc::new(drust_extend::mail::MailModule(mailer))),
         );
         self.site_url = site_url.to_owned();
         self
@@ -428,7 +428,7 @@ impl App {
             .layer(from_fn_with_state(self.clone(), middleware::identify))
             .layer(from_fn_with_state(self.clone(), middleware::cache_pages))
             .layer(from_fn_with_state(self.clone(), middleware::guard))
-            .nest_service(rustpal_api::BASE_PATH, api)
+            .nest_service(drust_api::BASE_PATH, api)
             .route("/files/{name}", get(media::file))
             .route("/files/styles/{style}/{name}", get(media::styled_file))
             .nest_service("/assets", ServeDir::new(dist.join("assets")))

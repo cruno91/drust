@@ -2,7 +2,7 @@
 
 use sqlx::{PgPool, migrate::Migrator, postgres::PgPoolOptions};
 
-/// The schema for every Rustpal crate.
+/// The schema for every drust crate.
 pub static MIGRATOR: Migrator = sqlx::migrate!();
 
 #[derive(Debug, thiserror::Error)]

@@ -4,8 +4,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use rustpal_core::{EntityId, FieldValue};
-use rustpal_entity::{ContentType, FieldDefinition, Result, SearchLanguage, is_empty_search};
+use drust_core::{EntityId, FieldValue};
+use drust_entity::{ContentType, FieldDefinition, Result, SearchLanguage, is_empty_search};
 use serde::{Deserialize, Serialize};
 
 use crate::{Bound, Filter, Known, SortBy, View, Views};
