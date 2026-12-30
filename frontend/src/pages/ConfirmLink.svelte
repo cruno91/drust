@@ -1,9 +1,10 @@
 <script lang="ts">
-  import Title from '../lib/Title.svelte';
-  import { useForm } from '@inertiajs/svelte';
+  import { page, useForm } from '@inertiajs/svelte';
+  import { Button } from '$lib/components/ui/button';
+  import * as Card from '$lib/components/ui/card';
+  import { PageHeader } from '$lib/ui';
 
-  let { heading, message, button }: { heading: string; message: string; button: string } =
-    $props();
+  let { heading, message, button }: { heading: string; message: string; button: string } = $props();
 
   const form = useForm({});
 
@@ -15,10 +16,16 @@
   }
 </script>
 
-<Title text={heading} />
-
-<h1>{heading}</h1>
-<p>{message}</p>
-<form onsubmit={submit}>
-  <button disabled={form.processing}>{button}</button>
-</form>
+<div class="mx-auto grid w-full max-w-md gap-6 sm:py-6">
+  <p class="font-display m-0 text-center text-xl font-bold tracking-tight">{page.props.site.name}</p>
+  <Card.Root>
+    <Card.Header>
+      <PageHeader title={heading} description={message} class="mb-0" />
+    </Card.Header>
+    <Card.Content>
+      <form class="grid" onsubmit={submit}>
+        <Button type="submit" size="lg" class="w-full" disabled={form.processing}>{button}</Button>
+      </form>
+    </Card.Content>
+  </Card.Root>
+</div>
