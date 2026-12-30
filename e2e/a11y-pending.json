@@ -1,7 +1,6 @@
 [
   "AdminAccountSettings",
   "AdminBlocks",
-  "AdminContent",
   "AdminImageStyles",
   "AdminLogs",
   "AdminMedia",
@@ -25,11 +24,5 @@
   "AdminWebhookSecret",
   "AdminWebhooks",
   "AdminWorkflow",
-  "AdminWorkflows",
-  "Compare",
-  "History",
-  "NodeAdd",
-  "NodeForm",
-  "NodeSchedule",
-  "Revision"
+  "AdminWorkflows"
 ]

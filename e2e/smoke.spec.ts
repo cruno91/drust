@@ -536,12 +536,22 @@ for (const theme of themes) {
     // The bulk bar, and what it reports.
     await admin.getByLabel(new RegExp(`^Choose Apple story 53 ${tag}`)).check();
     await admin.getByLabel(new RegExp(`^Choose Apple story 51 ${tag}`)).check();
-    await expect(admin.getByText('2 chosen')).toBeVisible();
+    await expect(admin.getByText('2 items chosen')).toBeVisible();
     await admin.screenshot({ path: `${dir}/content-bulk-bar.png`, fullPage: true });
-    admin.once('dialog', (dialog) => dialog.accept());
     await admin.getByRole('button', { name: 'Delete', exact: true }).click();
+    const confirm = admin.getByRole('alertdialog');
+    await expect(confirm).toBeVisible();
+    await admin.screenshot({ path: `${dir}/content-bulk-confirm.png`, fullPage: true });
+    await confirm.getByRole('button', { name: 'Delete 2 items' }).click();
     await expect(admin.getByText('2 items were deleted.')).toBeVisible();
     await admin.screenshot({ path: `${dir}/content-bulk-report.png`, fullPage: true });
+    await checkAccessibility(admin, `${theme} bulk report`, info);
+
+    // The row's menu of actions.
+    await admin.getByRole('button', { name: /^Actions for / }).first().click();
+    await expect(admin.getByRole('menuitem', { name: 'Edit' })).toBeVisible();
+    await admin.screenshot({ path: `${dir}/content-row-menu.png`, fullPage: true });
+    await admin.keyboard.press('Escape');
 
     // A content type and a vocabulary that nothing uses can be deleted; ones in use say why.
     await change(admin, '/admin/types', { id: tag, label: 'Spare', workflow: null, fields: [] });
@@ -567,6 +577,80 @@ for (const theme of themes) {
     await admin.getByRole('button', { name: 'Delete content type' }).click();
     await expect(admin).toHaveURL(/\/admin\/types$/);
     await admin.screenshot({ path: `${dir}/types-after-delete.png`, fullPage: true });
+    await admin.close();
+  });
+
+  test(`editing content, its versions and its schedule work with the ${theme} theme`, async ({ browser }, info) => {
+    expect(password, 'set ADMIN_PASSWORD').not.toBe('');
+    const dir = `screenshots/${info.project.name}/${theme}`;
+    const tag = `zz${info.project.name.replace(/\W/g, '')}${theme}`;
+    const admin = await (await browser.newContext()).newPage();
+    const problems = watch(admin);
+    await logIn(admin);
+    await chooseTheme(admin, theme);
+    problems.length = 0;
+
+    // Versions: save twice more, then the history, a comparison and one version.
+    const story = await addArticle(admin, `A story with history ${tag}`);
+    for (const [title, note] of [
+      [`A story with a history ${tag}`, 'Better title'],
+      [`A story with a long history ${tag}`, 'Longer title'],
+    ]) {
+      await admin.goto(`${story}/edit`);
+      await admin.getByLabel('Title').fill(title);
+      await admin.getByLabel('Note for the team (optional)').fill(note);
+      await admin.getByRole('button', { name: 'Save' }).click();
+      await expect(admin).not.toHaveURL(/\/edit$/);
+    }
+    await visit(admin, problems, `${story}/edit`, theme, `${dir}/content-edit.png`);
+    // The formatting toolbar: one stop for Tab, arrow keys between its buttons.
+    const toolbar = admin.getByRole('toolbar', { name: 'Body formatting' });
+    await toolbar.getByRole('button', { name: 'Bold' }).focus();
+    await admin.keyboard.press('ArrowRight');
+    await expect(toolbar.getByRole('button', { name: 'Italic' })).toBeFocused();
+    await expect(toolbar.getByRole('button', { name: 'Bold' })).toHaveAttribute('tabindex', '-1');
+    await admin.getByRole('textbox', { name: 'Body', exact: true }).click();
+    await admin.keyboard.press('ControlOrMeta+b');
+    await expect(toolbar.getByRole('button', { name: 'Bold' })).toHaveAttribute('aria-pressed', 'true');
+
+    await visit(admin, problems, `${story}/history`, theme, `${dir}/content-history.png`);
+    await admin.getByRole('button', { name: 'Compare versions' }).click();
+    await expect(admin).toHaveURL(/\/compare\?/);
+    await visit(admin, problems, new URL(admin.url()).pathname + new URL(admin.url()).search, theme, `${dir}/content-compare.png`);
+    await expect(admin.getByText('Added:', { exact: false }).first()).toBeAttached();
+    await admin.goto(`${story}/history`);
+    const version = await admin.getByRole('link', { name: /^Version saved/ }).last().getAttribute('href');
+    await visit(admin, problems, version ?? '', theme, `${dir}/content-revision.png`);
+
+    // Scheduling a change and sharing a preview.
+    await visit(admin, problems, `${story}/schedule`, theme, `${dir}/content-schedule.png`);
+    const tomorrow = new Date(Date.now() + 86_400_000);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    await admin.getByLabel(/^Date/).fill(`${tomorrow.getFullYear()}-${pad(tomorrow.getMonth() + 1)}-${pad(tomorrow.getDate())}`);
+    await admin.getByLabel(/^Time/).fill('09:30');
+    await admin.getByRole('button', { name: 'Schedule', exact: true }).click();
+    await expect(admin.getByText('Waiting', { exact: true })).toBeVisible();
+    await admin.getByRole('button', { name: 'Make a link' }).click();
+    await expect(admin.getByText('Copy this link now.')).toBeVisible();
+    await admin.waitForLoadState('networkidle');
+    await admin.screenshot({ path: `${dir}/content-schedule-done.png`, fullPage: true });
+    await checkAccessibility(admin, `${theme} schedule with a link`, info);
+
+    // Moderated content: the form's buttons, and the box editors see on its pages.
+    await change(admin, '/admin/types', { id: `${tag}m`, label: 'Reviewed', workflow: 'editorial', fields: [] });
+    await admin.goto(`/node/add/${tag}m`);
+    await admin.getByLabel('Title').fill(`Reviewed story ${tag}`);
+    await admin.screenshot({ path: `${dir}/content-moderated-form.png`, fullPage: true });
+    await admin.getByRole('button', { name: 'Publish', exact: true }).click();
+    await expect(admin).not.toHaveURL(/\/node\/add/);
+    const reviewed = new URL(admin.url()).pathname;
+    await visit(admin, problems, `${reviewed}/edit`, theme, `${dir}/content-moderated-edit.png`);
+    await admin.getByRole('button', { name: 'Save as draft' }).click();
+    await expect(admin).toHaveURL(/\/draft$/);
+    await visit(admin, problems, new URL(admin.url()).pathname, theme, `${dir}/content-moderation-draft.png`);
+    await expect(admin.getByRole('complementary', { name: 'Moderation' })).toBeVisible();
+    await visit(admin, problems, reviewed, theme, `${dir}/content-moderation-live.png`);
+
     await admin.close();
   });
 }
