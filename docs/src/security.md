@@ -260,9 +260,22 @@ CycloneDX SBOMs of each image, of the Rust crates and of the npm packages, and s
 provenance and SBOM attestations for each image with Sigstore. [Releases](releases.md) says how to
 verify an image with `gh attestation verify` and read its SBOM.
 
-### Running site (ZAP)
+### Running site: ZAP
 
-To be written.
+`.github/workflows/zap.yml` starts a throwaway drust site in CI and scans it over HTTP with
+[OWASP ZAP](https://www.zaproxy.org), using the plan in `.zap/scan.yaml`. On pull requests,
+pushes to `main` and every Monday, ZAP asks for the public pages, the API (from its OpenAPI
+description) and, signed in as an administrator, the admin pages. It follows their links without
+sending forms, and checks every response for problems such as missing security headers, weak
+cookie flags and details in error pages. The weekly run, and a run started by hand, also attack
+the public pages and the API (never the admin pages), which takes about five minutes.
+
+A high-risk alert fails the run. Every alert goes to the Security tab (category `zap`), and the
+full HTML report is kept as the run's `zap-report` artifact. Alerts that have been looked at and
+found to be false are marked as such in `.zap/scan.yaml`, each with the reason and a date to look
+again.
+
+To run it yourself, see [Testing](testing.md#scanning-with-zap).
 
 ## Practices this supports
 
@@ -291,7 +304,7 @@ priority from the top. drust's part in some of the goals of CISA's Secure by Des
 | Practice | What supports it in drust |
 |---|---|
 | PO.3, Implement Supporting Toolchains | The checks run in CI (`scripts/check.sh` and the workflows above), with every tool, action and image pinned to a version or digest. |
-| PO.4, Define and Use Criteria for Software Security Checks | What fails a build is written down: any secret found by gitleaks, a high zizmor finding, a vulnerable or wrongly licensed dependency (cargo-deny, npm audit), a fixable critical or high vulnerability in an image (Grype), clippy warnings, and failing tests. CodeQL alerts show on the pull request. |
+| PO.4, Define and Use Criteria for Software Security Checks | What fails a build is written down: any secret found by gitleaks, a high zizmor finding, a vulnerable or wrongly licensed dependency (cargo-deny, npm audit), a fixable critical or high vulnerability in an image (Grype), a high-risk ZAP alert, clippy warnings, and failing tests. CodeQL alerts show on the pull request. |
 | PS.1, Protect All Forms of Code from Unauthorized Access and Tampering | Workflows get read-only tokens by default, write access only per job, and keep no token in the checkout. Actions are pinned by commit. |
 | PS.2, Provide a Mechanism for Verifying Software Release Integrity | Signed build-provenance attestations for each release image, checked with `gh attestation verify`. |
 | PS.3, Archive and Protect Each Software Release | Each release keeps its images on GHCR, attested, with CycloneDX SBOMs of the images, the Rust crates and the npm packages (task PS.3.2). |
@@ -299,8 +312,9 @@ priority from the top. drust's part in some of the goals of CISA's Secure by Des
 | PW.5, Create Source Code by Adhering to Secure Coding Practices | `unsafe` forbidden, no `.unwrap()` in library crates, queries checked at compile time. |
 | PW.6, Configure the Compilation, Interpreter, and Build Processes to Improve Executable Security | The workspace lints in `Cargo.toml`, clippy with `-D warnings`, and the pinned build images in the `Dockerfile`. |
 | PW.7, Review and/or Analyze Human-Readable Code to Identify Vulnerabilities and Verify Compliance with Security Requirements | CodeQL, gitleaks and zizmor on every pull request, with the results recorded in the Security tab. |
+| PW.8, Test Executable Code to Identify Vulnerabilities and Verify Compliance with Security Requirements | ZAP scans a running site on every pull request, and attacks it every week. The integration tests check access control, such as permission denials and cross-site requests. |
 | PW.9, Configure Software to Have Secure Settings by Default | The secure defaults listed above, and [Configuration](configuration.md), which documents each setting. |
-| RV.1, Identify and Confirm Vulnerabilities on an Ongoing Basis | The daily dependency checks and Dependabot's security updates (task RV.1.1), the weekly CodeQL, gitleaks, zizmor and image scans, which pick up new queries, rules and advisories, and `SECURITY.md` (task RV.1.3, a vulnerability disclosure policy). |
+| RV.1, Identify and Confirm Vulnerabilities on an Ongoing Basis | The daily dependency checks and Dependabot's security updates (task RV.1.1), the weekly CodeQL, gitleaks, zizmor, image and ZAP scans, which pick up new queries, rules and advisories, and `SECURITY.md` (task RV.1.3, a vulnerability disclosure policy). |
 
 ### OpenSSF Scorecard
 
