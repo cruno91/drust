@@ -278,7 +278,7 @@ impl App {
             .route("/user/account/two-factor/start", post(two_factor::start))
             .route(
                 "/user/account/two-factor/confirm",
-                post(two_factor::confirm),
+                get(two_factor::back_to_setup).post(two_factor::confirm),
             )
             .route(
                 "/user/account/two-factor/disable",
@@ -286,7 +286,7 @@ impl App {
             )
             .route(
                 "/user/account/two-factor/recovery",
-                post(two_factor::new_recovery_codes),
+                get(two_factor::back_to_setup).post(two_factor::new_recovery_codes),
             )
             .route("/user/account/sso/{provider}", get(sso::link))
             .route("/user/account/sso/{provider}/unlink", post(sso::unlink))

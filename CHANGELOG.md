@@ -16,6 +16,14 @@ chosen. Sites read the **Upgrading** part of every release since theirs before t
 - Security advisories in dependencies: serde_json is now 1.0.158 (RUSTSEC-2026-0649, -0650 and
   -0659) and ammonia 4.2.8 (RUSTSEC-2026-0716; drust's HTML cleaning allows neither `math` nor
   `set`, so it was not exposed).
+- Pages that show a secret once (a webhook's secret, new two-factor recovery codes, and module
+  pages that answer with `Reply::sensitive`) now appear on sites served over plain HTTP from an
+  address other than `localhost`, where browsers cannot encrypt the history. There, they are kept
+  out of the history instead. Production sites should still use HTTPS.
+- Reloading a page with a new webhook secret or new recovery codes, or going back to one, now
+  leads to the webhook's page or the two-factor page instead of a blank "405 Method Not Allowed".
+- New recovery codes were kept in the browser's history as plain text. They are now kept out of
+  it like a webhook's secret: encrypted over HTTPS, and not at all over plain HTTP.\
 
 ## 0.2.0 - 2026-12-30
 
