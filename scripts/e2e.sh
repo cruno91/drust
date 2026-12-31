@@ -59,7 +59,7 @@ for _ in $(seq 1 30); do
 done
 
 version=$(sed -n 's/.*"@playwright\/test": "\([0-9.]*\)".*/\1/p' e2e/package.json)
-rm -rf e2e/screenshots e2e/test-results
+rm -rf e2e/screenshots e2e/test-results e2e/a11y-report
 if ! docker run --rm --ipc=host --add-host=host.docker.internal:host-gateway \
   -e ADMIN_PASSWORD="$password" -v "$PWD/e2e:/e2e" -w /e2e \
   "mcr.microsoft.com/playwright:v$version-noble" sh -c "npm ci --no-audit --no-fund >/dev/null && npx playwright test"; then
@@ -68,3 +68,6 @@ if ! docker run --rm --ipc=host --add-host=host.docker.internal:host-gateway \
   exit 1
 fi
 echo "Screenshots are in e2e/screenshots/."
+if [ -d e2e/a11y-report ]; then
+  echo "Accessibility problems on pages still listed in e2e/a11y-pending.json are in e2e/a11y-report/."
+fi

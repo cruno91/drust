@@ -1,13 +1,10 @@
 <script lang="ts">
-  import type { Snippet } from 'svelte';
+  import type { ComponentProps } from 'svelte';
+  import Field from './ui/Field.svelte';
 
-  let { label, error, children }: { label: string; error?: string; children: Snippet } = $props();
+  // Kept so that pages that import $lib/Field.svelte keep working. New pages
+  // import { Field } from '$lib/ui'.
+  let props: ComponentProps<typeof Field> = $props();
 </script>
 
-<div class="field">
-  <label class="field">
-    <span>{label}</span>
-    {@render children()}
-  </label>
-  {#if error}<span class="error" role="alert">{error}</span>{/if}
-</div>
+<Field {...props} />

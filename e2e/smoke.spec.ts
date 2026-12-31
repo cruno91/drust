@@ -1,5 +1,8 @@
 import { createHmac } from 'node:crypto';
+import { deflateSync } from 'node:zlib';
 import { expect, test, type Page } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
+import { checkAccessibility, WCAG_22_AA } from './support';
 
 // Opens every page with each theme, as a visitor and as the administrator,
 // and fails on server errors, script errors and the wrong theme.
@@ -18,10 +21,14 @@ const adminPages = [
   '/admin/workflows',
   '/admin/workflows/editorial',
   '/admin/taxonomy',
+  '/admin/taxonomy/tags',
   '/admin/views',
+  '/admin/views/events',
+  '/admin/add-view',
   '/admin/media',
   '/admin/media/styles',
   '/admin/menus',
+  '/admin/menus/main',
   '/admin/blocks',
   '/admin/site',
   '/admin/people',
@@ -113,6 +120,7 @@ async function visit(
   }));
   expect(layout.wider, `${path} scrolls sideways`).toBeLessThanOrEqual(0);
   expect(layout.indented, `${path} has an indented plain list`).toBe(0);
+  await checkAccessibility(page, `${theme} ${path}`, test.info());
 }
 
 /**
@@ -191,6 +199,48 @@ async function addEvent(page: Page): Promise<string> {
   return '/party';
 }
 
+/**
+ * Opens what the structure pages keep closed, such as the fields of a content type and the
+ * form for a new one, so that axe sees those too.
+ */
+async function openStructureForms(page: Page, problems: string[], theme: string, dir: string) {
+  const openAll = async () => {
+    const closed = page.locator('main [data-slot=collapsible-trigger][aria-expanded=false]');
+    while ((await closed.count()) > 0) await closed.first().click();
+  };
+  await visit(page, problems, '/admin/types', theme, `${dir}/admin-types-list.png`);
+  await page.getByRole('button', { name: 'Add content type' }).click();
+  await page.getByRole('button', { name: 'Add field' }).click();
+  await expect(page.getByLabel('Label', { exact: true })).toBeFocused();
+  await page.getByLabel('Label', { exact: true }).fill('Subtitle');
+  await page.screenshot({ path: `${dir}/admin-types-add.png`, fullPage: true });
+  await checkAccessibility(page, `${theme} /admin/types (adding)`, test.info());
+
+  await visit(page, problems, '/admin/types/article', theme, `${dir}/admin-types-article-list.png`);
+  await openAll();
+  await page.screenshot({ path: `${dir}/admin-types-article-open.png`, fullPage: true });
+  await checkAccessibility(page, `${theme} /admin/types/article (fields open)`, test.info());
+  // Moving a field keeps focus on its buttons (at the bottom, on "up") and says where it went.
+  const first = page.locator('[data-field-card]').first();
+  const label = await first.getByLabel('Label', { exact: true }).inputValue();
+  await page.getByRole('button', { name: `Move ${label} down` }).click();
+  await expect(page.getByRole('button', { name: `Move ${label} up` })).toBeFocused();
+  await expect(page.locator('body > [aria-live=polite]')).toHaveText(`${label} moved to position 2 of 2.`);
+
+  for (const path of ['/admin/workflows', '/admin/taxonomy', '/admin/menus']) {
+    await visit(page, problems, path, theme, `${dir}/admin-${name(path)}-list.png`);
+    await page.getByRole('main').getByRole('button', { name: /^Add / }).first().click();
+    await page.screenshot({ path: `${dir}/admin-${name(path)}-add.png`, fullPage: true });
+    await checkAccessibility(page, `${theme} ${path} (adding)`, test.info());
+  }
+
+  await visit(page, problems, '/admin/blocks', theme, `${dir}/admin-blocks-list.png`);
+  await page.getByRole('button', { name: 'Add block' }).click();
+  await openAll();
+  await page.screenshot({ path: `${dir}/admin-blocks-open.png`, fullPage: true });
+  await checkAccessibility(page, `${theme} /admin/blocks (blocks open)`, test.info());
+}
+
 const name = (path: string) =>
   path.replace(/^\//, '').replace(/[/?=&]/g, '_') || 'home';
 
@@ -222,7 +272,7 @@ for (const theme of themes) {
     expect(password, 'set ADMIN_PASSWORD').not.toBe('');
     const dir = `screenshots/${info.project.name}/${theme}`;
 
-    const admin = await browser.newPage();
+    const admin = await (await browser.newContext()).newPage();
     const adminProblems = watch(admin);
     await logIn(admin);
     await chooseTheme(admin, theme);
@@ -233,9 +283,10 @@ for (const theme of themes) {
     for (const path of [...adminPages, event, '/events', '/long', '/node/add/event']) {
       await visit(admin, adminProblems, path, theme, `${dir}/admin-${name(path)}.png`);
     }
+    await openStructureForms(admin, adminProblems, theme, dir);
 
     // A visitor who is not logged in, so server-side rendering is used.
-    const visitor = await browser.newPage();
+    const visitor = await (await browser.newContext()).newPage();
     const visitorProblems = watch(visitor);
     const found = ['/search', '/search?q=theme', '/search?q=nothingmatchesthis'];
     const stories = ['/stories', '/stories?q=theme', '/stories?q=nothingmatchesthis'];
@@ -246,6 +297,153 @@ for (const theme of themes) {
     await visit(visitor, visitorProblems, '/admin/content', theme, `${dir}/visitor-denied.png`, 403);
     await admin.close();
     await visitor.close();
+  });
+}
+
+/** The props of a page, as the server writes them into its HTML. */
+async function propsOf(page: Page, path: string): Promise<any> {
+  await page.goto(path);
+  return page.evaluate(() => JSON.parse(document.querySelector('script[data-page="app"]')?.textContent ?? '{}').props);
+}
+
+/** Text with every kind of formatting the editor makes, to see the prose styles. */
+const richText = `<p>Fjords are long, narrow inlets with steep sides, carved by glaciers. This page shows
+<strong>rich text</strong> with <em>emphasis</em>, <a href="https://example.com/">a link to another site</a>
+and <code>inline code</code>.</p>
+<h2>Where fjords are found</h2>
+<p>Most are in Norway, Chile, New Zealand, Greenland and Canada. A paragraph that is long enough to wrap
+over several lines, so that the line length and the spacing between lines can be judged.</p>
+<ul><li>A first point</li><li>A second point, long enough to wrap onto another line on a phone</li>
+<li>A point with a list in it<ul><li>One inside</li><li>Two inside</li></ul></li></ul>
+<h3>How they are made</h3>
+<ol><li>A glacier cuts a valley below the sea.</li><li>The ice melts, and the sea fills the valley.</li></ol>
+<blockquote><p>The water was so still that the mountains stood in it upside down.</p></blockquote>
+<pre><code>fn depth(fjord: &amp;Fjord) -> u32 {
+    fjord.soundings.iter().copied().max().unwrap_or(0)
+}</code></pre>
+<hr>
+<h4>A note</h4>
+<p>The last paragraph, after a rule.</p>`;
+
+for (const theme of themes) {
+  test(`public pages with blocks and rich text look right with the ${theme} theme`, async ({ browser }, info) => {
+    expect(password, 'set ADMIN_PASSWORD').not.toBe('');
+    const dir = `screenshots/${info.project.name}/${theme}`;
+    const admin = await (await browser.newContext()).newPage();
+    await logIn(admin);
+    await chooseTheme(admin, theme);
+    const headers = { 'x-inertia': 'true' };
+
+    // An article with rich text, found by its own word.
+    const word = `fjord${info.project.name.replace(/\W/g, '')}${theme}`;
+    const made = await admin.request.post('/node/add/article', {
+      headers,
+      maxRedirects: 0,
+      data: {
+        title: `How fjords are made (${word})`,
+        state: 'published',
+        alias: '',
+        fields: { body: [{ type: 'html', value: richText }] },
+      },
+    });
+    expect(made.status(), await made.text()).toBeLessThan(400);
+    const rich = new URL(made.headers()['location'] ?? '/', 'http://site').pathname;
+    expect(rich).toMatch(/^\/node\/\d+$/);
+
+    // A list display of the same articles.
+    if ((await admin.request.get('/story-list')).status() === 404) {
+      const view = {
+        id: 'story_list',
+        label: 'Story list',
+        path: '/story-list',
+        permission: null,
+        content_type: 'article',
+        filters: [],
+        sort: { by: 'created', descending: true },
+        page_size: 6,
+        display: { type: 'list', columns: [{ kind: 'title' }, { kind: 'created' }, { kind: 'type' }] },
+        group_by: null,
+      };
+      const saved = await admin.request.post('/admin/views', { headers, maxRedirects: 0, data: { original: null, changed: view } });
+      expect(saved.status()).toBeLessThan(400);
+    }
+
+    // A main menu with links under links, and blocks in every region. Put back as they were at the end.
+    const menu = (await propsOf(admin, '/admin/menus/main')).menu;
+    const placed = (await propsOf(admin, '/admin/blocks')).placed;
+    const url = (label: string, value: string, children: object[] = []) => ({
+      label,
+      target: { kind: 'url', value },
+      children,
+    });
+    const fuller = {
+      ...menu,
+      links: [
+        url('Home', '/'),
+        url('Stories', '/stories', [url('Story list', '/story-list'), url('Events', '/events')]),
+        url('Search', '/search'),
+        url('About fjords', rich),
+      ],
+    };
+    const everywhere = { paths: [], content_types: [], roles: [] };
+    const blocks = [
+      ...placed,
+      {
+        title: 'About this site',
+        region: 'sidebar',
+        block_type: 'text',
+        settings: { text: '<p>A site about fjords, with <a href="/stories">stories</a> and events.</p>' },
+        show: everywhere,
+      },
+      { title: 'Explore', region: 'sidebar', block_type: 'menu', settings: { menu: 'main' }, show: everywhere },
+      { title: 'Explore', region: 'footer', block_type: 'menu', settings: { menu: 'main' }, show: everywhere },
+      {
+        title: 'Contact',
+        region: 'footer',
+        block_type: 'text',
+        settings: { text: '<p>Write to <a href="mailto:hello@example.com">hello@example.com</a>.</p>' },
+        show: everywhere,
+      },
+    ];
+    const save = async (path: string, original: object, changed: object) => {
+      const reply = await admin.request.post(path, { headers, maxRedirects: 0, data: { original, changed } });
+      expect(reply.status(), `${path}: ${(await reply.text()).slice(0, 300)}`).toBeLessThan(400);
+    };
+    await save('/admin/menus', menu, fuller);
+    await save('/admin/blocks', placed, blocks);
+    try {
+      const problems = watch(admin);
+      await visit(admin, problems, rich, theme, `${dir}/blocks-admin-rich.png`);
+
+      const visitor = await (await browser.newContext()).newPage();
+      const seen = watch(visitor);
+      const paths: [string, string][] = [
+        ['/', 'home'],
+        [rich, 'rich'],
+        ['/stories', 'stories'],
+        ['/story-list', 'story-list'],
+        ['/events', 'events'],
+        [`/search?q=${word}`, 'search'],
+      ];
+      for (const [path, shot] of paths) {
+        await visit(visitor, seen, path, theme, `${dir}/blocks-${shot}.png`);
+      }
+      await visit(visitor, seen, '/user/verify/not-a-real-token', theme, `${dir}/blocks-notice.png`);
+      await visit(visitor, seen, '/no/such/page', theme, `${dir}/blocks-missing.png`, 404);
+      // Links under a menu link open from the header on wide screens.
+      if (!info.project.name.startsWith('phone')) {
+        await visitor.goto('/');
+        await visitor.getByRole('button', { name: 'More links under Stories' }).click();
+        await expect(visitor.getByRole('menuitem', { name: 'Story list' })).toBeVisible();
+        await visitor.screenshot({ path: `${dir}/blocks-submenu.png` });
+      }
+      await visitor.close();
+    } finally {
+      // The server stores them in its own form, so compare with what it has now.
+      await save('/admin/blocks', (await propsOf(admin, '/admin/blocks')).placed, placed);
+      await save('/admin/menus', (await propsOf(admin, '/admin/menus/main')).menu, menu);
+      await admin.close();
+    }
   });
 }
 
@@ -272,7 +470,7 @@ for (const theme of themes) {
     const dir = `screenshots/${info.project.name}/${theme}`;
     const user = `ann-${theme}-${info.project.name}`;
 
-    const admin = await browser.newPage();
+    const admin = await (await browser.newContext()).newPage();
     await logIn(admin);
     await chooseTheme(admin, theme);
     const created = await admin.request.post('/admin/people', {
@@ -296,7 +494,7 @@ for (const theme of themes) {
     await visit(admin, problems, '/admin/people', theme, `${dir}/sso-people.png`);
     await visit(admin, problems, '/admin/people/settings', theme, `${dir}/sso-settings.png`);
 
-    const page = await browser.newPage();
+    const page = await (await browser.newContext()).newPage();
     const own = watch(page);
     await visit(page, own, '/user/login', theme, `${dir}/sso-login.png`);
     await page.getByLabel('Name or email address').fill(user);
@@ -319,7 +517,7 @@ for (const theme of themes) {
     await visit(page, own, '/user/account/two-factor', theme, `${dir}/two-factor-on.png`);
 
     await page.request.post('/user/logout');
-    const second = await browser.newPage();
+    const second = await (await browser.newContext()).newPage();
     const secondProblems = watch(second);
     await second.goto('/user/login');
     await second.getByLabel('Name or email address').fill(user);
@@ -359,7 +557,7 @@ for (const theme of themes) {
     const dir = `screenshots/${info.project.name}/${theme}`;
     // The site is shared by all tests, so this one finds its own content by this word.
     const tag = `zz${info.project.name.replace(/\W/g, '')}${theme}`;
-    const admin = await browser.newPage();
+    const admin = await (await browser.newContext()).newPage();
     const problems = watch(admin);
     await logIn(admin);
     await chooseTheme(admin, theme);
@@ -387,37 +585,310 @@ for (const theme of themes) {
     // The bulk bar, and what it reports.
     await admin.getByLabel(new RegExp(`^Choose Apple story 53 ${tag}`)).check();
     await admin.getByLabel(new RegExp(`^Choose Apple story 51 ${tag}`)).check();
-    await expect(admin.getByText('2 chosen')).toBeVisible();
+    await expect(admin.getByText('2 items chosen')).toBeVisible();
     await admin.screenshot({ path: `${dir}/content-bulk-bar.png`, fullPage: true });
-    admin.once('dialog', (dialog) => dialog.accept());
     await admin.getByRole('button', { name: 'Delete', exact: true }).click();
+    const confirm = admin.getByRole('alertdialog');
+    await expect(confirm).toBeVisible();
+    await admin.screenshot({ path: `${dir}/content-bulk-confirm.png`, fullPage: true });
+    await confirm.getByRole('button', { name: 'Delete 2 items' }).click();
     await expect(admin.getByText('2 items were deleted.')).toBeVisible();
     await admin.screenshot({ path: `${dir}/content-bulk-report.png`, fullPage: true });
+    await checkAccessibility(admin, `${theme} bulk report`, info);
+
+    // The row's menu of actions.
+    await admin.getByRole('button', { name: /^Actions for / }).first().click();
+    await expect(admin.getByRole('menuitem', { name: 'Edit' })).toBeVisible();
+    await admin.screenshot({ path: `${dir}/content-row-menu.png`, fullPage: true });
+    await admin.keyboard.press('Escape');
 
     // A content type and a vocabulary that nothing uses can be deleted; ones in use say why.
     await change(admin, '/admin/types', { id: tag, label: 'Spare', workflow: null, fields: [] });
     await change(admin, '/admin/taxonomy', { id: tag, label: 'Spare' });
     await change(admin, `/admin/taxonomy/${tag}`, { name: 'One' });
 
+    // Dialogs fade in and out; axe measures contrast only once they are still.
+    const settled = (role: 'dialog' | 'alertdialog') =>
+      admin.getByRole(role).evaluate((element) =>
+        Promise.all(element.getAnimations({ subtree: true }).map((animation) => animation.finished)),
+      );
+    const closed = () => expect(admin.locator('[role=dialog], [role=alertdialog]')).toHaveCount(0);
+
+    // Deleting asks first, in a dialog.
+    const confirmDelete = async (trigger: string) => {
+      await admin.getByRole('button', { name: trigger }).click();
+      const dialog = admin.getByRole('alertdialog');
+      await expect(dialog).toBeVisible();
+      await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
+    };
+
     await admin.goto('/admin/types/article');
     await admin.getByRole('button', { name: 'Delete content type' }).scrollIntoViewIfNeeded();
-    admin.once('dialog', (dialog) => dialog.accept());
     await admin.getByRole('button', { name: 'Delete content type' }).click();
+    await settled('alertdialog');
+    await admin.screenshot({ path: `${dir}/type-delete-dialog.png` });
+    await checkAccessibility(admin, `${theme} /admin/types/article (delete dialog)`, test.info());
+    await admin.getByRole('alertdialog').getByRole('button', { name: 'Delete', exact: true }).click();
     await expect(admin.getByRole('alert').filter({ hasText: 'in use' }).first()).toBeVisible();
+    await closed();
     await admin.screenshot({ path: `${dir}/type-delete-refused.png`, fullPage: true });
+    await checkAccessibility(admin, `${theme} /admin/types/article (delete refused)`, test.info());
+    // The refusal is a 422, which the browser logs; it is expected here.
+    problems.length = 0;
 
-    await admin.goto(`/admin/taxonomy/${tag}`);
-    admin.once('dialog', (dialog) => dialog.accept());
-    await admin.getByRole('button', { name: 'Delete vocabulary' }).click();
+    await visit(admin, problems, `/admin/taxonomy/${tag}`, theme, `${dir}/terms.png`);
+    await admin.getByRole('button', { name: 'Rename One' }).click();
+    await expect(admin.getByLabel('New name')).toBeFocused();
+    await settled('dialog');
+    await checkAccessibility(admin, `${theme} /admin/taxonomy/${tag} (rename dialog)`, test.info());
+    await admin.keyboard.press('Escape');
+    await closed();
+    await confirmDelete('Delete vocabulary');
     await expect(admin.getByRole('alert').filter({ hasText: '1 term' }).first()).toBeVisible();
+    await closed();
     await admin.screenshot({ path: `${dir}/vocabulary-delete-refused.png`, fullPage: true });
+    await checkAccessibility(admin, `${theme} /admin/taxonomy/${tag} (delete refused)`, test.info());
+    problems.length = 0;
 
-    await admin.goto(`/admin/types/${tag}`);
-    await admin.screenshot({ path: `${dir}/type-delete-button.png`, fullPage: true });
-    admin.once('dialog', (dialog) => dialog.accept());
-    await admin.getByRole('button', { name: 'Delete content type' }).click();
+    await visit(admin, problems, `/admin/types/${tag}`, theme, `${dir}/type-delete-button.png`);
+    await confirmDelete('Delete content type');
     await expect(admin).toHaveURL(/\/admin\/types$/);
     await admin.screenshot({ path: `${dir}/types-after-delete.png`, fullPage: true });
+    await admin.close();
+  });
+
+  test(`editing content, its versions and its schedule work with the ${theme} theme`, async ({ browser }, info) => {
+    expect(password, 'set ADMIN_PASSWORD').not.toBe('');
+    const dir = `screenshots/${info.project.name}/${theme}`;
+    const tag = `zz${info.project.name.replace(/\W/g, '')}${theme}`;
+    const admin = await (await browser.newContext()).newPage();
+    const problems = watch(admin);
+    await logIn(admin);
+    await chooseTheme(admin, theme);
+    problems.length = 0;
+
+    // Versions: save twice more, then the history, a comparison and one version.
+    const story = await addArticle(admin, `A story with history ${tag}`);
+    for (const [title, note] of [
+      [`A story with a history ${tag}`, 'Better title'],
+      [`A story with a long history ${tag}`, 'Longer title'],
+    ]) {
+      await admin.goto(`${story}/edit`);
+      await admin.getByLabel('Title').fill(title);
+      await admin.getByLabel('Note for the team (optional)').fill(note);
+      await admin.getByRole('button', { name: 'Save' }).click();
+      await expect(admin).not.toHaveURL(/\/edit$/);
+    }
+    await visit(admin, problems, `${story}/edit`, theme, `${dir}/content-edit.png`);
+    // The formatting toolbar: one stop for Tab, arrow keys between its buttons.
+    const toolbar = admin.getByRole('toolbar', { name: 'Body formatting' });
+    await toolbar.getByRole('button', { name: 'Bold' }).focus();
+    await admin.keyboard.press('ArrowRight');
+    await expect(toolbar.getByRole('button', { name: 'Italic' })).toBeFocused();
+    await expect(toolbar.getByRole('button', { name: 'Bold' })).toHaveAttribute('tabindex', '-1');
+    await admin.getByRole('textbox', { name: 'Body', exact: true }).click();
+    await admin.keyboard.press('ControlOrMeta+b');
+    await expect(toolbar.getByRole('button', { name: 'Bold' })).toHaveAttribute('aria-pressed', 'true');
+    // A link, from the keyboard: type, choose the words, go back to the toolbar.
+    await admin.keyboard.type('Read the guide');
+    await admin.keyboard.press('Shift+Home');
+    await admin.keyboard.press('Shift+Tab');
+    await expect(toolbar.getByRole('button', { name: 'Italic' })).toBeFocused();
+    await admin.keyboard.press('ArrowRight');
+    await expect(toolbar.getByRole('button', { name: 'Link' })).toBeFocused();
+    await admin.keyboard.press('Enter');
+    const linkDialog = admin.getByRole('dialog', { name: 'Add a link' });
+    await expect(linkDialog).toBeVisible();
+    await expect(linkDialog.getByLabel('Link address')).toBeFocused();
+    await expect(admin.getByRole('tooltip')).toHaveCount(0);
+    // The dialog fades in; wait for it, so the picture and axe see it as it ends up.
+    await admin.evaluate(() => Promise.all(document.getAnimations().filter((animation) => animation.effect?.getTiming().iterations !== Infinity).map((animation) => animation.finished)));
+    await admin.screenshot({ path: `${dir}/content-link-dialog.png`, fullPage: true });
+    await checkAccessibility(admin, `${theme} link dialog`, info);
+    await admin.keyboard.type('https://example.com/guide');
+    await admin.keyboard.press('Enter');
+    await expect(linkDialog).toBeHidden();
+    await expect(toolbar.getByRole('button', { name: 'Link' })).toBeFocused();
+    const body = admin.getByRole('textbox', { name: 'Body', exact: true });
+    await expect(body.locator('a[href="https://example.com/guide"]')).toHaveText('Read the guide');
+    await expect(toolbar.getByRole('button', { name: 'Link' })).toHaveAttribute('aria-pressed', 'true');
+    // The words are still chosen, so it opens again to change the link; Escape changes nothing.
+    await admin.keyboard.press('Enter');
+    const changeDialog = admin.getByRole('dialog', { name: 'Change the link' });
+    await expect(changeDialog.getByLabel('Link address')).toHaveValue('https://example.com/guide');
+    await expect(changeDialog.getByRole('button', { name: 'Remove link' })).toBeVisible();
+    await admin.evaluate(() => Promise.all(document.getAnimations().filter((animation) => animation.effect?.getTiming().iterations !== Infinity).map((animation) => animation.finished)));
+    await admin.screenshot({ path: `${dir}/content-link-change.png`, fullPage: true });
+    await admin.keyboard.press('Escape');
+    await expect(admin.getByRole('dialog')).toBeHidden();
+    await expect(toolbar.getByRole('button', { name: 'Link' })).toBeFocused();
+    await expect(body.locator('a')).toHaveCount(1);
+
+    await visit(admin, problems, `${story}/history`, theme, `${dir}/content-history.png`);
+    await admin.getByRole('button', { name: 'Compare versions' }).click();
+    await expect(admin).toHaveURL(/\/compare\?/);
+    await visit(admin, problems, new URL(admin.url()).pathname + new URL(admin.url()).search, theme, `${dir}/content-compare.png`);
+    await expect(admin.getByText('Added:', { exact: false }).first()).toBeAttached();
+    await admin.goto(`${story}/history`);
+    const version = await admin.getByRole('link', { name: /^Version saved/ }).last().getAttribute('href');
+    await visit(admin, problems, version ?? '', theme, `${dir}/content-revision.png`);
+
+    // Scheduling a change and sharing a preview.
+    await visit(admin, problems, `${story}/schedule`, theme, `${dir}/content-schedule.png`);
+    const tomorrow = new Date(Date.now() + 86_400_000);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    await admin.getByLabel(/^Date/).fill(`${tomorrow.getFullYear()}-${pad(tomorrow.getMonth() + 1)}-${pad(tomorrow.getDate())}`);
+    await admin.getByLabel(/^Time/).fill('09:30');
+    await admin.getByRole('button', { name: 'Schedule', exact: true }).click();
+    await expect(admin.getByText('Waiting', { exact: true })).toBeVisible();
+    await admin.getByRole('button', { name: 'Make a link' }).click();
+    await expect(admin.getByText('Copy this link now.')).toBeVisible();
+    await admin.waitForLoadState('networkidle');
+    await admin.screenshot({ path: `${dir}/content-schedule-done.png`, fullPage: true });
+    await checkAccessibility(admin, `${theme} schedule with a link`, info);
+
+    // Moderated content: the form's buttons, and the box editors see on its pages.
+    await change(admin, '/admin/types', { id: `${tag}m`, label: 'Reviewed', workflow: 'editorial', fields: [] });
+    await admin.goto(`/node/add/${tag}m`);
+    await admin.getByLabel('Title').fill(`Reviewed story ${tag}`);
+    await admin.screenshot({ path: `${dir}/content-moderated-form.png`, fullPage: true });
+    await admin.getByRole('button', { name: 'Publish', exact: true }).click();
+    await expect(admin).not.toHaveURL(/\/node\/add/);
+    const reviewed = new URL(admin.url()).pathname;
+    await visit(admin, problems, `${reviewed}/edit`, theme, `${dir}/content-moderated-edit.png`);
+    await admin.getByRole('button', { name: 'Save as draft' }).click();
+    await expect(admin).toHaveURL(/\/draft$/);
+    await visit(admin, problems, new URL(admin.url()).pathname, theme, `${dir}/content-moderation-draft.png`);
+    await expect(admin.getByRole('complementary', { name: 'Moderation' })).toBeVisible();
+    await visit(admin, problems, reviewed, theme, `${dir}/content-moderation-live.png`);
+
+    await admin.close();
+  });
+}
+
+/** A PNG of a colour gradient, `width` by `height` pixels, made here so the test needs no files. */
+function gradientPng(width: number, height: number): Buffer {
+  const table = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc = (bytes: Buffer) => {
+    let c = 0xffffffff;
+    for (const byte of bytes) c = table[(c ^ byte) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type: string, data: Buffer) => {
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(data.length);
+    const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+    const sum = Buffer.alloc(4);
+    sum.writeUInt32BE(crc(body));
+    return Buffer.concat([length, body, sum]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header.set([8, 2, 0, 0, 0], 8);
+  const rows = Buffer.alloc((width * 3 + 1) * height);
+  for (let y = 0; y < height; y++) {
+    const row = y * (width * 3 + 1);
+    for (let x = 0; x < width; x++) {
+      rows.set([Math.round((x / width) * 255), Math.round((y / height) * 200), 160], row + 1 + x * 3);
+    }
+  }
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', header),
+    chunk('IDAT', deflateSync(rows)),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+for (const theme of themes) {
+  test(`the media library works with the ${theme} theme`, async ({ browser }, info) => {
+    expect(password, 'set ADMIN_PASSWORD').not.toBe('');
+    const dir = `screenshots/${info.project.name}/${theme}`;
+    const tag = `zz${info.project.name.replace(/\W/g, '')}${theme}`;
+    const admin = await (await browser.newContext()).newPage();
+    const problems = watch(admin);
+    await logIn(admin);
+    await chooseTheme(admin, theme);
+    problems.length = 0;
+
+    // Uploading with the file field, then the item's own page.
+    await visit(admin, problems, '/admin/media', theme, `${dir}/media-library.png`);
+    await admin.getByLabel('Upload a file').setInputFiles({
+      name: `gradient-${tag}.png`,
+      mimeType: 'image/png',
+      buffer: gradientPng(640, 400),
+    });
+    await admin.getByLabel('Describe the image for people who cannot see it').fill('A gradient from blue to pink');
+    await admin.getByRole('button', { name: 'Upload', exact: true }).click();
+    await expect(admin).toHaveURL(/\/admin\/media\/\d+$/);
+    const item = new URL(admin.url()).pathname;
+    await visit(admin, problems, item, theme, `${dir}/media-item.png`);
+
+    // The focal point moves with the arrow keys as well as by clicking.
+    await admin.getByRole('button', { name: 'Focal point picker' }).focus();
+    await admin.keyboard.press('Shift+ArrowRight');
+    await admin.keyboard.press('ArrowUp');
+    await expect(admin.getByLabel('Left, in percent')).toHaveValue('60');
+    await expect(admin.getByLabel('Top, in percent')).toHaveValue('49');
+    await expect(admin.getByText('The focal point is 60% from the left and 49% from the top.')).toBeVisible();
+    const saved = admin.waitForResponse((response) => response.url().endsWith('/focal-point'));
+    await admin.getByRole('button', { name: 'Save focal point' }).click();
+    expect((await saved).status()).toBeLessThan(400);
+    await admin.goto(item);
+    await expect(admin.getByLabel('Left, in percent')).toHaveValue('60');
+
+    // The library with something in it, and its search.
+    await visit(admin, problems, '/admin/media', theme, `${dir}/media-library-items.png`);
+    await admin.getByLabel('Search the library').fill(`gradient-${tag}`);
+    await expect(admin.getByRole('button', { name: new RegExp(`gradient-${tag}`) }).first()).toBeVisible();
+    await expect(admin.getByRole('button', { name: /gradient-/ }).filter({ hasNotText: tag })).toHaveCount(0);
+    await admin.getByLabel('Search the library').fill('nothingmatchesthis');
+    await expect(admin.getByText('Nothing matches')).toBeVisible();
+    await admin.screenshot({ path: `${dir}/media-library-nothing.png`, fullPage: true });
+
+    // The dialog that the editor opens: focus goes in, Escape closes it, focus comes back.
+    await admin.goto('/node/add/article');
+    const image = admin.getByRole('toolbar', { name: 'Body formatting' }).getByRole('button', { name: 'Image' });
+    // From the keyboard, as the toolbar keeps the editor focused when it is clicked.
+    await image.focus();
+    await admin.keyboard.press('Enter');
+    const dialog = admin.getByRole('dialog', { name: 'Media library' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByLabel('Search the library')).toBeFocused();
+    await expect(dialog.getByRole('button', { name: new RegExp(`gradient-${tag}`) }).first()).toBeVisible();
+    await admin.screenshot({ path: `${dir}/media-dialog.png` });
+    await checkAccessibility(admin, `${theme} media dialog`, info);
+    await admin.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(image).toBeFocused();
+    await image.click();
+    await dialog.getByLabel('Search the library').fill(`gradient-${tag}`);
+    await dialog.getByRole('button', { name: new RegExp(`gradient-${tag}`) }).first().click();
+    await expect(dialog).toBeHidden();
+    await expect(admin.getByRole('textbox', { name: 'Body', exact: true }).locator('img')).toHaveCount(1);
+
+    // Image styles: adding one, and deleting it after a question.
+    await admin.goto('/admin/media/styles');
+    await admin.getByLabel(/^Name/).last().fill(`Banner ${tag}`);
+    await admin.getByLabel(/^ID/).fill(tag);
+    await admin.getByLabel(/^Width in pixels/).last().fill('1200');
+    await admin.getByLabel(/^Height in pixels/).last().fill('400');
+    await admin.getByRole('button', { name: 'Add style' }).click();
+    const card = admin.getByRole('listitem').filter({ has: admin.getByRole('heading', { name: `Banner ${tag}` }) });
+    await expect(card).toBeVisible();
+    await expect(card.getByText('fits inside 1200 × 400 px')).toBeVisible();
+    await card.getByRole('button', { name: `Delete Banner ${tag}` }).click();
+    const confirm = admin.getByRole('alertdialog');
+    await expect(confirm).toBeVisible();
+    await admin.screenshot({ path: `${dir}/styles-delete-confirm.png` });
+    await confirm.getByRole('button', { name: 'Delete style' }).click();
+    await expect(admin.getByRole('heading', { name: `Banner ${tag}` })).toHaveCount(0);
+    expect(problems).toEqual([]);
     await admin.close();
   });
 }
@@ -425,7 +896,7 @@ for (const theme of themes) {
 test('a list that allows several values shows checkboxes and keeps the ones ticked', async ({
   browser,
 }) => {
-  const page = await browser.newPage();
+  const page = await (await browser.newContext()).newPage();
   await logIn(page);
   // The type is made through the same address as the type form uses.
   const kind = `survey${Date.now()}`;
@@ -475,7 +946,7 @@ test('a list that allows several values shows checkboxes and keeps the ones tick
 });
 
 test('a page whose component has no file says that it cannot be shown', async ({ browser }) => {
-  const page = await browser.newPage();
+  const page = await (await browser.newContext()).newPage();
   const problems: string[] = [];
   page.on('console', (message) => problems.push(message.text()));
   // The server never names a missing component, so the answer to a move
@@ -494,3 +965,74 @@ test('a page whose component has no file says that it cannot be shown', async ({
   expect(problems.join('\n')).toContain('There is no page component called NoSuchPage');
   await page.close();
 });
+
+for (const theme of themes) {
+  test(`people, redirects and webhooks look right with the ${theme} theme`, async ({ playwright }, info) => {
+    expect(password, 'set ADMIN_PASSWORD').not.toBe('');
+    const dir = `screenshots/${info.project.name}/${theme}`;
+    const tag = `${theme}-${info.project.name}`;
+    // The secret of a webhook is kept out of the history with encryption, which browsers only
+    // allow on secure origins. The site is reached over plain HTTP here, so treat it as secure.
+    const { viewport, colorScheme } = info.project.use;
+    const baseURL = info.project.use.baseURL ?? process.env.BASE_URL ?? 'http://host.docker.internal:3100';
+    // The headless shell ignores the switch; the full Chromium in headless mode follows it.
+    const browser = await playwright.chromium.launch({
+      channel: 'chromium',
+      args: [`--unsafely-treat-insecure-origin-as-secure=${new URL(baseURL).origin}`],
+    });
+    const context = await browser.newContext({
+      baseURL,
+      viewport,
+      colorScheme,
+      permissions: ['clipboard-read', 'clipboard-write'],
+    });
+    const admin = await context.newPage();
+    await logIn(admin);
+    await chooseTheme(admin, theme);
+    const problems = watch(admin);
+
+    // One person's page, and asking before deleting them.
+    const person = `bob-${tag}`;
+    await change(admin, '/admin/people', { name: person, email: '', password: 'a long enough password' });
+    await admin.goto(`/admin/people?q=${person}`);
+    const href = await admin.getByRole('link', { name: person, exact: true }).first().getAttribute('href');
+    const path = new URL(href ?? '', admin.url()).pathname;
+    expect(path).toMatch(/^\/admin\/people\/\d+$/);
+    await visit(admin, problems, path, theme, `${dir}/admin-person.png`);
+    await admin.getByRole('button', { name: 'Delete account' }).click();
+    const dialog = admin.getByRole('alertdialog');
+    await expect(dialog).toBeVisible();
+    // It fades in; what it looks like and its contrast count once it is there.
+    await dialog.evaluate((element) =>
+      Promise.all(element.getAnimations({ subtree: true }).map((animation) => animation.finished)),
+    );
+    await admin.screenshot({ path: `${dir}/admin-person-delete.png` });
+    // Only the dialog: what is behind it cannot be used while it is open.
+    const inDialog = await new AxeBuilder({ page: admin }).include('[role=alertdialog]').withTags(WCAG_22_AA).analyze();
+    expect(inDialog.violations.map(({ id, help }) => `${id}: ${help}`), 'the delete dialog').toEqual([]);
+    await dialog.getByRole('button', { name: 'Delete account' }).click();
+    await expect(admin).toHaveURL(/\/admin\/people$/);
+
+    // Redirects, with one in the list.
+    await change(admin, '/admin/config/redirects', { source: `/old-${tag}`, target: '/search', status: 301 });
+    await visit(admin, problems, '/admin/config/redirects', theme, `${dir}/admin-redirects.png`);
+
+    // A webhook: the secret is shown once, then its own page. It sends nothing,
+    // and its address is a public one that needs no name lookup.
+    await admin.goto('/admin/config/add-webhook');
+    await admin.getByLabel('Name', { exact: true }).fill(`Hook ${tag}`);
+    await admin.getByLabel('Address', { exact: true }).fill('https://1.1.1.1/hooks/drust');
+    await admin.getByRole('switch', { name: 'Send requests' }).click();
+    await admin.getByRole('button', { name: 'Add webhook' }).click();
+    await expect(admin.getByRole('heading', { name: `Secret of “Hook ${tag}”` })).toBeVisible();
+    await expect(admin.getByLabel('Secret', { exact: true })).not.toHaveValue('');
+    await admin.getByRole('button', { name: 'Copy secret' }).click();
+    await expect(admin.getByRole('status').filter({ hasText: 'Copied' })).toBeVisible();
+    await admin.screenshot({ path: `${dir}/admin-webhook-secret.png`, fullPage: true });
+    await checkAccessibility(admin, `${theme} webhook secret`, test.info());
+    await admin.getByRole('link', { name: 'Go to the webhook' }).click();
+    await expect(admin).toHaveURL(/\/admin\/config\/webhooks\/\d+$/);
+    await visit(admin, problems, new URL(admin.url()).pathname, theme, `${dir}/admin-webhook.png`);
+    await browser.close();
+  });
+}

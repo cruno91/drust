@@ -102,10 +102,11 @@ impl Modules {
             .filter(|link| link.is_allowed(permissions))
             .collect();
         // Stable, so that equal weights keep the order of the modules.
-        links.sort_by_key(|link| link.weight);
+        links.sort_by_key(AdminLink::order);
         links
             .into_iter()
             .map(|link| ShownLink {
+                group: link.group.label().to_owned(),
                 label: link.label,
                 url: link.url,
             })

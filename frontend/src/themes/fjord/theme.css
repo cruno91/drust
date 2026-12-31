@@ -1,12 +1,39 @@
+/* Cool blues, a serif for headings, and one narrow column. */
 :root[data-theme='fjord'] {
-  --text: light-dark(#14262e, #e3ecef);
-  --muted: light-dark(#55707b, #9db3bb);
-  --surface: light-dark(#fbfdfd, #0f1b20);
-  --raised: light-dark(#e8f1f3, #172a31);
-  --line: light-dark(#c3d5da, #2c434b);
-  --accent: light-dark(#0b6b83, #6cc4da);
-  --on-accent: light-dark(#ffffff, #07161b);
-  --danger: light-dark(#a8201a, #ff9087);
-  --heading-font: Georgia, 'Times New Roman', serif;
-  --column-width: 46rem;
+  --background: light-dark(#fbfdfd, #0f1b20);
+  --foreground: light-dark(#14262e, #e3ecef);
+  --card: light-dark(#ffffff, #142329);
+  --card-foreground: light-dark(#14262e, #e3ecef);
+  --popover: light-dark(#ffffff, #142329);
+  --popover-foreground: light-dark(#14262e, #e3ecef);
+  --primary: light-dark(#0b6b83, #6cc4da);
+  --primary-foreground: light-dark(#ffffff, #07161b);
+  --secondary: light-dark(#e8f1f3, #172a31);
+  --secondary-foreground: light-dark(#14262e, #e3ecef);
+  --muted: light-dark(#e8f1f3, #172a31);
+  --muted-foreground: light-dark(#4d6772, #9db3bb);
+  --accent: light-dark(#e8f1f3, #172a31);
+  --accent-foreground: light-dark(#14262e, #e3ecef);
+  --destructive: light-dark(#a8201a, #ff9087);
+  --destructive-foreground: light-dark(#ffffff, #1f0705);
+  --success: light-dark(#17703c, #6ee7a0);
+  --success-foreground: light-dark(#ffffff, #04230f);
+  --warning: light-dark(#8a5a00, #f5c542);
+  --warning-foreground: light-dark(#ffffff, #1f1500);
+  --border: light-dark(#c3d5da, #2c434b);
+  --input: light-dark(#6f8a94, #678590);
+  --ring: light-dark(#0b6b83, #6cc4da);
+  --radius: 0.375rem;
+
+  --sidebar: light-dark(#f2f7f8, #0c171b);
+  --sidebar-foreground: light-dark(#14262e, #e3ecef);
+  --sidebar-primary: light-dark(#0b6b83, #6cc4da);
+  --sidebar-primary-foreground: light-dark(#ffffff, #07161b);
+  --sidebar-accent: light-dark(#e0ecef, #172a31);
+  --sidebar-accent-foreground: light-dark(#14262e, #e3ecef);
+  --sidebar-border: light-dark(#c3d5da, #2c434b);
+  --sidebar-ring: light-dark(#0b6b83, #6cc4da);
+
+  --font-heading: Georgia, 'Times New Roman', serif;
+  --content-width: 46rem;
 }

@@ -17,6 +17,13 @@ chosen. Sites read the **Upgrading** part of every release since theirs before t
 - Sites of their own: the `drust` crate, `drust::Site`, the `template/` folder, and
   `drust frontend`. A site's pages can replace drust's.
 - `drust --version`.
+- A new look for administration and the default theme, built on shadcn-svelte and Tailwind CSS:
+  a sidebar of administration links in groups, a Light / Dark / System choice kept in a `mode`
+  cookie, and components for module and site pages in `$lib/components/ui` and `$lib/ui`.
+- Accessibility to WCAG 2.2 AA: a skip link, announced page changes, focus on the first field
+  with an error, tested contrast in every theme, and axe in the browser test. See
+  [Accessibility](docs/src/accessibility.md).
+- `AdminLink::group` and `LinkGroup`, for where a module's links go in the sidebar.
 
 ### Changed
 
@@ -25,6 +32,11 @@ chosen. Sites read the **Upgrading** part of every release since theirs before t
   `reset-two-factor` refuse to run while an upgrade is pending.
 - `import` and `upgrade --config` refuse a folder with no exported setup in it, instead of deleting
   the whole setup.
+- `ShownLink`, and the `adminLinks` of the page data, have a `group`.
+- Every administration page, the login and account pages and the media library are rebuilt on the
+  new components. Deleting asks in a dialog, lists can be reordered with Move up and Move down
+  buttons, password fields have a Show password button, and the editor asks for a link's address
+  in a dialog instead of the browser's prompt.
 
 ### Upgrading
 
@@ -33,3 +45,15 @@ chosen. Sites read the **Upgrading** part of every release since theirs before t
 - Scripts that ran `cargo build -p drust-web` or `cargo test -p drust-web --bin drust` now use
   `-p drust`.
 - Set `AUTO_UPGRADE=off` if the server should refuse to start instead of upgrading the database.
+- Themes use new variable names (see [Themes](docs/src/themes.md#the-variables)). In a theme of
+  your own, rename `--text` to `--foreground`, `--surface` to `--background`, `--raised` to
+  `--muted`, `--line` to `--border`, `--accent` to `--primary`, `--on-accent` to
+  `--primary-foreground`, `--danger` to `--destructive`, `--muted` to `--muted-foreground`,
+  `--heading-font` to `--font-heading` and `--column-width` to `--content-width`, and set the new
+  ones you need. Every colour is now a `light-dark()` pair of hex colours, and must pass the
+  contrast test.
+- A theme's `Layout.svelte` needs `<main id="main" tabindex="-1">`, for the skip link and for
+  focus after a page change.
+- Module links without a group now appear under "Other". Give them one with `.group(...)`.
+- The global classes such as `.card`, `.row` and `.muted` still work, but are deprecated: use the
+  components instead. They will be removed in the next release.

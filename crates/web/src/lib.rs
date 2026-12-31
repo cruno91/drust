@@ -10,6 +10,7 @@ mod error;
 mod layout;
 mod media;
 mod middleware;
+mod mode;
 mod module;
 mod module_routes;
 mod node;
@@ -427,6 +428,7 @@ impl App {
             .layer(from_fn(middleware::reject_nul))
             .layer(from_fn_with_state(self.clone(), middleware::identify))
             .layer(from_fn_with_state(self.clone(), middleware::cache_pages))
+            .layer(from_fn(mode::apply_mode))
             .layer(from_fn_with_state(self.clone(), middleware::guard))
             .nest_service(drust_api::BASE_PATH, api)
             .route("/files/{name}", get(media::file))

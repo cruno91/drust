@@ -1,6 +1,10 @@
 <script lang="ts">
-  import Title from '../lib/Title.svelte';
   import { Link } from '@inertiajs/svelte';
+  import Plus from '@lucide/svelte/icons/plus';
+  import WebhookIcon from '@lucide/svelte/icons/webhook';
+  import { Badge } from '$lib/components/ui/badge';
+  import { buttonVariants } from '$lib/components/ui/button';
+  import { EmptyState, Notice, PageHeader, TableCard } from '$lib/ui';
   import type { Webhook, WebhookDelivery } from '../lib/types';
 
   let {
@@ -8,38 +12,67 @@
     off,
   }: { webhooks: { webhook: Webhook; last: WebhookDelivery | null }[]; off: string | null } =
     $props();
+
+  const worked = (last: WebhookDelivery) => !!last.status && last.status < 300;
 </script>
 
-<Title text="Webhooks" />
+<PageHeader
+  title="Webhooks"
+  description="A webhook tells another website, with a signed request, when content changes. The request does not hold the content itself."
+>
+  {#snippet actions()}
+    <Link href="/admin/config/add-webhook" data-slot="button" class={buttonVariants()}>
+      <Plus aria-hidden="true" />Add a webhook
+    </Link>
+  {/snippet}
+</PageHeader>
 
-<h1>Webhooks</h1>
-<p class="muted">
-  A webhook tells another website, with a signed request, when content changes. The request does
-  not hold the content itself.
-</p>
-{#if off}<p class="error" role="alert">{off}</p>{/if}
+{#if off}<Notice variant="error">{off}</Notice>{/if}
 
 {#if webhooks.length === 0}
-  <p>There are no webhooks yet.</p>
+  <EmptyState
+    icon={WebhookIcon}
+    title="There are no webhooks yet."
+    description="Add one to tell another website when content is added, changed or published."
+  />
 {:else}
-  <ul class="cards">
-    {#each webhooks as { webhook, last } (webhook.id)}
-      <li class="card">
-        <strong><Link href={`/admin/config/webhooks/${webhook.id}`}>{webhook.label}</Link></strong>
-        {#if !webhook.active}<span class="muted"> (paused)</span>{/if}
-        <p class="muted">{webhook.url}</p>
-        <p>
-          {#if !last}
-            Nothing sent yet.
-          {:else if last.status && last.status < 300}
-            Last request worked ({last.status}, {last.at}).
-          {:else}
-            <span class="error">Last request failed: {last.error ?? last.status} ({last.at})</span>
-          {/if}
-        </p>
-      </li>
-    {/each}
-  </ul>
+  <TableCard caption="Webhooks" hideCaption stacked>
+    <thead>
+      <tr>
+        <th scope="col">Name</th>
+        <th scope="col">Address</th>
+        <th scope="col">State</th>
+        <th scope="col">Last request</th>
+      </tr>
+    </thead>
+    <tbody>
+      {#each webhooks as { webhook, last } (webhook.id)}
+        <tr>
+          <th scope="row">
+            <Link href={`/admin/config/webhooks/${webhook.id}`}>{webhook.label}</Link>
+          </th>
+          <td data-label="Address" class="text-muted-foreground break-all">{webhook.url}</td>
+          <td data-label="State">
+            {#if webhook.active}
+              <Badge variant="secondary">Sending</Badge>
+            {:else}
+              <Badge variant="outline">Paused</Badge>
+            {/if}
+          </td>
+          <td data-label="Last request">
+            {#if !last}
+              <span class="text-muted-foreground">Nothing sent yet</span>
+            {:else if worked(last)}
+              <Badge class="bg-success text-success-foreground">Worked</Badge>
+              <span class="text-muted-foreground">{last.status}, {last.at}</span>
+            {:else}
+              <Badge variant="destructive">Failed</Badge>
+              <span>{last.error ?? last.status}</span>
+              <span class="text-muted-foreground">({last.at})</span>
+            {/if}
+          </td>
+        </tr>
+      {/each}
+    </tbody>
+  </TableCard>
 {/if}
-
-<p><Link href="/admin/config/add-webhook">Add a webhook</Link></p>

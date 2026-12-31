@@ -144,6 +144,8 @@ export interface Role {
 export interface AdminLink {
   label: string;
   url: string;
+  /** The label of its group in the sidebar. */
+  group: string;
 }
 
 export interface CurrentUser {

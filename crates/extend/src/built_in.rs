@@ -16,7 +16,8 @@ use drust_views::ADMINISTER_VIEWS;
 use sqlx::PgPool;
 
 use crate::{
-    Access, AdminLink, Module, Reply, Request, Requires, Route, RouteError, SiteDefinition,
+    Access, AdminLink, LinkGroup, Module, Reply, Request, Requires, Route, RouteError,
+    SiteDefinition,
 };
 
 /// Every module of the crates below this one.
@@ -61,9 +62,11 @@ pub fn system(db: &PgPool) -> Arc<dyn Module> {
     Arc::new(System(db.clone()))
 }
 
-// The weights keep the administration bar in the order it has always had.
-fn link(label: &str, url: &str, weight: i32, requires: Requires) -> AdminLink {
-    AdminLink::with(label, url, requires).weight(weight)
+// The weights keep the links of each group in the order they have always had.
+fn link(label: &str, url: &str, weight: i32, requires: Requires, group: LinkGroup) -> AdminLink {
+    AdminLink::with(label, url, requires)
+        .weight(weight)
+        .group(group)
 }
 
 struct Auth;
@@ -85,12 +88,14 @@ impl Module for Auth {
                 "/admin/people",
                 110,
                 Requires::Permission(ADMINISTER_USERS),
+                LinkGroup::People,
             ),
             link(
                 "Permissions",
                 "/admin/permissions",
                 120,
                 Requires::Permission(ADMINISTER_PERMISSIONS),
+                LinkGroup::People,
             ),
         ]
     }
@@ -138,30 +143,35 @@ impl Module for Entity {
                 "/admin/content",
                 10,
                 Requires::Check(works_with_content),
+                LinkGroup::Content,
             ),
             link(
                 "Content types",
                 "/admin/types",
                 40,
                 Requires::Permission(ADMINISTER_CONTENT_TYPES),
+                LinkGroup::Structure,
             ),
             link(
                 "Redirects",
                 "/admin/config/redirects",
                 55,
                 Requires::Permission(ADMINISTER_REDIRECTS),
+                LinkGroup::Configuration,
             ),
             link(
                 "Workflows",
                 "/admin/workflows",
                 50,
                 Requires::Permission(ADMINISTER_WORKFLOWS),
+                LinkGroup::Structure,
             ),
             link(
                 "Taxonomy",
                 "/admin/taxonomy",
                 60,
                 Requires::Check(can_manage_terms),
+                LinkGroup::Structure,
             ),
         ]
     }
@@ -185,6 +195,7 @@ impl Module for Views {
             "/admin/views",
             70,
             Requires::Permission(ADMINISTER_VIEWS),
+            LinkGroup::Structure,
         )]
     }
 }
@@ -203,12 +214,19 @@ impl Module for Media {
     }
     fn admin_links(&self) -> Vec<AdminLink> {
         vec![
-            link("Media", "/admin/media", 20, Requires::Check(can_browse)),
+            link(
+                "Media",
+                "/admin/media",
+                20,
+                Requires::Check(can_browse),
+                LinkGroup::Content,
+            ),
             link(
                 "Image styles",
                 "/admin/media/styles",
                 30,
                 Requires::Permission(ADMINISTER_IMAGE_STYLES),
+                LinkGroup::Configuration,
             ),
         ]
     }
@@ -236,18 +254,21 @@ impl Module for Layout {
                 "/admin/menus",
                 80,
                 Requires::Permission(ADMINISTER_MENUS),
+                LinkGroup::Structure,
             ),
             link(
                 "Blocks",
                 "/admin/blocks",
                 90,
                 Requires::Permission(ADMINISTER_BLOCKS),
+                LinkGroup::Structure,
             ),
             link(
                 "Settings",
                 "/admin/site",
                 100,
                 Requires::Permission(ADMINISTER_SITE),
+                LinkGroup::Configuration,
             ),
         ]
     }
@@ -272,12 +293,14 @@ impl Module for System {
                 "/admin/reports/status",
                 130,
                 Requires::Permission(VIEW_SITE_REPORTS),
+                LinkGroup::Reports,
             ),
             link(
                 "Log",
                 "/admin/reports/logs",
                 140,
                 Requires::Permission(VIEW_SITE_REPORTS),
+                LinkGroup::Reports,
             ),
         ]
     }

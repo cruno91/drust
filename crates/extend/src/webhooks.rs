@@ -13,7 +13,8 @@ use drust_webhooks::{
 use serde_json::{Value, json};
 
 use crate::{
-    Access, AdminLink, Module, Reply, Request, Requires, Route, RouteError, SiteDefinition,
+    Access, AdminLink, LinkGroup, Module, Reply, Request, Requires, Route, RouteError,
+    SiteDefinition,
 };
 
 /// The module of webhooks, with `SECRET_KEY` and `WEBHOOKS_ALLOW_PRIVATE` taken
@@ -44,7 +45,8 @@ impl Module for WebhookModule {
     fn admin_links(&self) -> Vec<AdminLink> {
         vec![
             AdminLink::with("Webhooks", LIST, Requires::Permission(ADMINISTER_WEBHOOKS))
-                .weight(150),
+                .weight(150)
+                .group(LinkGroup::Configuration),
         ]
     }
     fn status_checks(&self) -> Vec<Arc<dyn StatusCheck>> {

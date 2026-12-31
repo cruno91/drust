@@ -1,8 +1,16 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
-  import Title from '../lib/Title.svelte';
   import { router } from '@inertiajs/svelte';
-  import Field from '../lib/Field.svelte';
+  import ChevronLeft from '@lucide/svelte/icons/chevron-left';
+  import ChevronRight from '@lucide/svelte/icons/chevron-right';
+  import Logs from '@lucide/svelte/icons/logs';
+  import Search from '@lucide/svelte/icons/search';
+  import { untrack } from 'svelte';
+  import { Badge } from '$lib/components/ui/badge';
+  import { Button } from '$lib/components/ui/button';
+  import * as Card from '$lib/components/ui/card';
+  import { Input } from '$lib/components/ui/input';
+  import { NativeSelect, NativeSelectOption } from '$lib/components/ui/native-select';
+  import { EmptyState, Field, PageHeader, TableCard } from '$lib/ui';
 
   interface Entry {
     id: number;
@@ -35,59 +43,86 @@
     event.preventDefault();
     go(1);
   }
+
+  const kinds: Record<string, { label: string; class: string }> = {
+    ERROR: { label: 'Error', class: 'bg-destructive text-destructive-foreground' },
+    WARN: { label: 'Warning', class: 'bg-warning text-warning-foreground' },
+    INFO: { label: 'Action', class: 'bg-secondary text-secondary-foreground' },
+  };
+  const kindOf = (entry: Entry) => kinds[entry.level] ?? { label: entry.level, class: '' };
+  const details = (entry: Entry) =>
+    Object.entries(entry.fields)
+      .map(([key, value]) => `${key}: ${value}`)
+      .join(', ');
 </script>
 
-<Title text="Log" />
+<PageHeader title="Log" description="Warnings, errors and important actions such as logins. Times are UTC." />
 
-<h1>Log</h1>
-<p class="muted">Warnings, errors and important actions such as logins. Times are UTC.</p>
-
-<form class="row" onsubmit={filter}>
-  <Field label="Kind">
-    <select bind:value={chosenLevel}>
-      <option value="">All</option>
-      <option value="error">Errors</option>
-      <option value="warn">Warnings</option>
-      <option value="info">Actions</option>
-    </select>
-  </Field>
-  <Field label="Search">
-    <input type="search" bind:value={words} />
-  </Field>
-  <button type="submit">Filter</button>
-</form>
+<Card.Root class="mb-6" size="sm">
+  <Card.Content>
+    <form role="search" aria-label="Filter the log" onsubmit={filter} class="flex flex-wrap items-end gap-3 max-w-none">
+      <Field label="Kind" class="w-full sm:w-44">
+        {#snippet children(props)}
+          <NativeSelect {...props} bind:value={chosenLevel} class="w-full">
+            <NativeSelectOption value="">All</NativeSelectOption>
+            <NativeSelectOption value="error">Errors</NativeSelectOption>
+            <NativeSelectOption value="warn">Warnings</NativeSelectOption>
+            <NativeSelectOption value="info">Actions</NativeSelectOption>
+          </NativeSelect>
+        {/snippet}
+      </Field>
+      <Field label="Search" class="min-w-0 flex-1 basis-56">
+        {#snippet children(props)}<Input {...props} type="search" bind:value={words} />{/snippet}
+      </Field>
+      <Button type="submit" variant="secondary"><Search aria-hidden="true" />Filter</Button>
+    </form>
+  </Card.Content>
+</Card.Root>
 
 {#if entries.length === 0}
-  <p class="muted">Nothing has been logged.</p>
+  <EmptyState
+    icon={Logs}
+    title={level || search ? 'Nothing in the log matches.' : 'Nothing has been logged.'}
+    description={level || search ? 'Try another kind, or fewer words.' : undefined}
+  />
 {:else}
-  <div class="scroll">
-    <table>
-      <thead>
-        <tr><th>Time</th><th>Kind</th><th>Message</th></tr>
-      </thead>
-      <tbody>
-        {#each entries as entry (entry.id)}
-          <tr>
-            <td>{entry.at}</td>
-            <td>{entry.level === 'INFO' ? 'Action' : entry.level === 'WARN' ? 'Warning' : 'Error'}</td>
-            <td>
-              {entry.message}
-              {#if Object.keys(entry.fields).length > 0}
-                <span class="muted">
-                  {Object.entries(entry.fields)
-                    .map(([key, value]) => `${key}: ${value}`)
-                    .join(', ')}
-                </span>
-              {/if}
-            </td>
-          </tr>
-        {/each}
-      </tbody>
-    </table>
-  </div>
+  <TableCard caption="Log entries, newest first" hideCaption stacked>
+    <thead>
+      <tr>
+        <th scope="col">Kind</th>
+        <th scope="col">Time</th>
+        <th scope="col">Message</th>
+      </tr>
+    </thead>
+    <tbody>
+      {#each entries as entry (entry.id)}
+        {@const kind = kindOf(entry)}
+        <tr>
+          <!-- On a phone the kind and the time share a line, and need no labels. -->
+          <td class="max-[32rem]:inline-block max-[32rem]:pt-2"><Badge class={kind.class}>{kind.label}</Badge></td>
+          <td class="whitespace-nowrap tabular-nums max-[32rem]:inline-block max-[32rem]:pt-2 max-[32rem]:text-xs">
+            {entry.at}
+          </td>
+          <td class="max-[32rem]:pb-2">
+            <span class="block">{entry.message}</span>
+            {#if Object.keys(entry.fields).length > 0}
+              <span class="text-muted-foreground block text-xs break-all">{details(entry)}</span>
+            {/if}
+          </td>
+        </tr>
+      {/each}
+    </tbody>
+  </TableCard>
 {/if}
 
-<div class="row">
-  {#if page > 1}<button class="secondary" onclick={() => go(page - 1)}>Newer</button>{/if}
-  {#if more}<button class="secondary" onclick={() => go(page + 1)}>Older</button>{/if}
-</div>
+{#if page > 1 || more}
+  <nav aria-label="Pages of the log" class="mt-6 flex flex-wrap items-center gap-2">
+    {#if page > 1}
+      <Button variant="ghost" onclick={() => go(page - 1)}><ChevronLeft aria-hidden="true" />Newer</Button>
+    {/if}
+    <span class="text-muted-foreground text-sm">Page {page}</span>
+    {#if more}
+      <Button variant="ghost" onclick={() => go(page + 1)}>Older<ChevronRight aria-hidden="true" /></Button>
+    {/if}
+  </nav>
+{/if}

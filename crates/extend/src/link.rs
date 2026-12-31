@@ -15,6 +15,49 @@ pub enum Requires {
 /// After the links of the modules that come with the site.
 const DEFAULT_WEIGHT: i32 = 1000;
 
+/// Where a link goes in the administration sidebar. The groups come in this
+/// order, with a module's own groups after the built-in ones, and links that
+/// name no group last, under "Other".
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum LinkGroup {
+    Content,
+    Structure,
+    People,
+    Configuration,
+    Reports,
+    /// A group of the module's own, called this.
+    Named(String),
+    #[default]
+    Other,
+}
+
+impl LinkGroup {
+    /// What the sidebar calls the group.
+    pub fn label(&self) -> &str {
+        match self {
+            Self::Content => "Content",
+            Self::Structure => "Structure",
+            Self::People => "People",
+            Self::Configuration => "Configuration",
+            Self::Reports => "Reports",
+            Self::Named(label) => label,
+            Self::Other => "Other",
+        }
+    }
+
+    fn rank(&self) -> u8 {
+        match self {
+            Self::Content => 0,
+            Self::Structure => 1,
+            Self::People => 2,
+            Self::Configuration => 3,
+            Self::Reports => 4,
+            Self::Named(_) => 5,
+            Self::Other => 6,
+        }
+    }
+}
+
 /// A link in the administration bar.
 #[derive(Debug, Clone)]
 pub struct AdminLink {
@@ -24,6 +67,7 @@ pub struct AdminLink {
     /// Links with lower weights come first, and those without a weight last.
     /// Links with the same weight stay in the order of their modules.
     pub weight: i32,
+    pub group: LinkGroup,
 }
 
 /// What the page needs to show a link.
@@ -31,6 +75,8 @@ pub struct AdminLink {
 pub struct ShownLink {
     pub label: String,
     pub url: String,
+    /// The label of its group.
+    pub group: String,
 }
 
 impl AdminLink {
@@ -45,7 +91,19 @@ impl AdminLink {
             url: url.to_owned(),
             requires,
             weight: DEFAULT_WEIGHT,
+            group: LinkGroup::Other,
         }
+    }
+
+    #[must_use]
+    pub fn group(mut self, group: LinkGroup) -> Self {
+        self.group = group;
+        self
+    }
+
+    /// Where the link goes: by its group, then by its weight.
+    pub(crate) fn order(&self) -> (u8, i32) {
+        (self.group.rank(), self.weight)
     }
 
     #[must_use]

@@ -9,7 +9,7 @@ default, so a module only writes what it adds.
 ```rust
 use std::sync::Arc;
 use drust_auth::{Permission, PermissionId};
-use drust_extend::{AdminLink, Module, SiteDefinition};
+use drust_extend::{AdminLink, LinkGroup, Module, SiteDefinition};
 
 const VIEW_WEATHER: PermissionId = PermissionId::new("view the weather");
 
@@ -29,7 +29,7 @@ impl Module for Weather {
     }
 
     fn admin_links(&self) -> Vec<AdminLink> {
-        vec![AdminLink::new("Weather", "/admin/weather", VIEW_WEATHER)]
+        vec![AdminLink::new("Weather", "/admin/weather", VIEW_WEATHER).group(LinkGroup::Reports)]
     }
 }
 ```
@@ -46,7 +46,7 @@ uses the crates it re-exports, such as `drust::extend` and `drust::auth`. Code c
 | `permissions` | Permissions for roles. `SiteDefinition` holds the content types, vocabularies and workflows, for permissions that exist once per item |
 | `field_types` | New kinds of field for content types |
 | `block_types` | New kinds of block |
-| `admin_links` | Links in the administration bar, each shown only to people with its permission. Lower `weight` comes first |
+| `admin_links` | Links in the administration sidebar, each shown only to people with its permission. A link goes in a `group`: `Content`, `Structure`, `People`, `Configuration`, `Reports`, one of the module's own (`LinkGroup::Named`), or `Other` if it names none. Within a group, lower `weight` comes first |
 | `status_checks` | Lines on the status page |
 | `scheduled_tasks` | Recurring work, such as deleting old rows. Only one server runs a task per interval |
 | `routes` | Pages, each with the access it needs (see below) |
@@ -93,7 +93,7 @@ depend on the data, such as who owns an item.
 ### What you get for free
 
 Module pages go through the same middleware as every other page: cross-site `POST` requests are
-refused, outdated frontends reload, and security headers, the theme, the administration bar and
+refused, outdated frontends reload, and security headers, the theme, the administration sidebar and
 error pages all match the rest of the site. Pages below `/admin/` have no blocks.
 
 ### Paths are checked at start-up
@@ -126,8 +126,17 @@ async fn show(request: Request) -> Result<Reply, RouteError> {
 ```
 
 `drust frontend` copies the folder into the frontend when the site is built (see
-[Starting a site](sites.md#pages)). Pages can use drust's components through `$lib`, as in
-`import Title from '$lib/Title.svelte'`, but can't add npm packages. Files in folders below `pages/`
+[Starting a site](sites.md#pages)). Pages can use drust's components through `$lib`, but can't add
+npm packages:
+
+- `$lib/components/ui/*`: the [shadcn-svelte](https://shadcn-svelte.com) components, such as
+  `import { Button } from '$lib/components/ui/button'`;
+- `$lib/ui`: drust's own, such as `PageHeader`, `Field`, `Notice`, `ConfirmDialog`, `TableCard` and
+  `Pager` (see [Accessibility](accessibility.md#forms));
+- Tailwind classes, which follow the theme (`bg-card`, `text-muted-foreground`).
+
+Start each page with `<PageHeader title="…" />`, which sets the browser tab's title, the heading
+that focus moves to, and optional breadcrumbs and buttons. Files in folders below `pages/`
 are copied too, for components the pages share; only the files at the top are pages.
 
 drust's own modules keep their pages in `frontend/src/pages`, with no ID in front.

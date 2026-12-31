@@ -1,16 +1,56 @@
-/* The look the site has always had. It is on `:root` itself, so every other
-   theme only has to override what it changes, and a theme that does not exist
-   looks like this one. */
+/* The default look. It is on `:root` itself, so every other theme only has to
+   override what it changes, and a theme that does not exist looks like this
+   one.
+
+   Every colour is a `light-dark(light, dark)` pair of hex colours, so that the
+   contrast test in crates/web can check it. The pairs it checks, and the
+   ratios they need, are listed in docs/src/themes.md. */
 :root,
 :root[data-theme='default'] {
-  --text: light-dark(#1d2327, #e8e6e1);
-  --muted: light-dark(#5b656d, #a3a9ad);
-  --surface: light-dark(#ffffff, #16191b);
-  --raised: light-dark(#f3f4f2, #202427);
-  --line: light-dark(#d5d9d6, #363c40);
-  --accent: light-dark(#a33b12, #f0905f);
-  --on-accent: light-dark(#ffffff, #1d1208);
-  --danger: light-dark(#b3261e, #ff8f85);
-  --heading-font: inherit;
-  --column-width: 60rem;
+  /* The page, and the text on it. */
+  --background: light-dark(#ffffff, #121110);
+  --foreground: light-dark(#1c1917, #f5f5f4);
+  /* Cards, and menus and dialogs that float over the page. */
+  --card: light-dark(#ffffff, #1c1917);
+  --card-foreground: light-dark(#1c1917, #f5f5f4);
+  --popover: light-dark(#ffffff, #1c1917);
+  --popover-foreground: light-dark(#1c1917, #f5f5f4);
+  /* Main buttons, links, and the focus ring. */
+  --primary: light-dark(#a33b12, #f0905f);
+  --primary-foreground: light-dark(#ffffff, #1c0f06);
+  --secondary: light-dark(#f5f5f4, #292524);
+  --secondary-foreground: light-dark(#1c1917, #f5f5f4);
+  /* Quiet backgrounds, and text that matters less. */
+  --muted: light-dark(#f5f5f4, #292524);
+  --muted-foreground: light-dark(#57534e, #a8a29e);
+  /* What an item in a list or menu has under the pointer or the keyboard. */
+  --accent: light-dark(#f5f5f4, #292524);
+  --accent-foreground: light-dark(#1c1917, #f5f5f4);
+  --destructive: light-dark(#b91c1c, #f87171);
+  --destructive-foreground: light-dark(#ffffff, #1c0606);
+  --success: light-dark(#15803d, #4ade80);
+  --success-foreground: light-dark(#ffffff, #052e16);
+  --warning: light-dark(#a16207, #facc15);
+  --warning-foreground: light-dark(#ffffff, #1c1500);
+  /* Lines that only decorate, such as between rows. */
+  --border: light-dark(#e7e5e4, #2f2b29);
+  /* The edges of fields, checkboxes and switches, which must be seen. */
+  --input: light-dark(#857d77, #807873);
+  --ring: light-dark(#a33b12, #f0905f);
+  --radius: 0.5rem;
+
+  /* The administration sidebar. */
+  --sidebar: light-dark(#fafaf9, #171514);
+  --sidebar-foreground: light-dark(#1c1917, #f5f5f4);
+  --sidebar-primary: light-dark(#a33b12, #f0905f);
+  --sidebar-primary-foreground: light-dark(#ffffff, #1c0f06);
+  --sidebar-accent: light-dark(#efedeb, #292524);
+  --sidebar-accent-foreground: light-dark(#1c1917, #f5f5f4);
+  --sidebar-border: light-dark(#e7e5e4, #2f2b29);
+  --sidebar-ring: light-dark(#a33b12, #f0905f);
+
+  --font-body: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-heading: var(--font-body);
+  /* How wide the column of public pages may get. */
+  --content-width: 64rem;
 }
