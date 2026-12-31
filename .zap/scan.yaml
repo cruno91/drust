@@ -69,6 +69,43 @@ jobs:
       maxAlertsPerRule: 0
       scanOnlyInScope: true
 
+  # Alerts that were reviewed and are not problems. They are marked False
+  # Positive, so they stay in report.html and report.json under that
+  # confidence, but are left out of the SARIF (the Security tab). Each one says
+  # why. Look at all of them again by 2027-06-30, and whenever the code they
+  # name changes. Everything else ZAP finds stays as it is.
+  - type: alertFilter
+    parameters:
+      deleteGlobalAlerts: true
+    alertFilters:
+      # The API is meant to be called from any website and ignores cookies, so
+      # `Access-Control-Allow-Origin: *` lets no site act as its visitors (see
+      # crates/api/src/lib.rs:82). Only for /api/v1 and below: anywhere else
+      # it still alerts. Review by 2027-06-30.
+      - ruleId: 10098
+        ruleName: Cross-Domain Misconfiguration
+        newRisk: False Positive
+        url: ${ZAP_TARGET}/api/v1(/.*)?
+        urlRegex: true
+      # The throwaway site has no TLS. In production drust runs behind TLS
+      # (Caddy in deploy/). Review by 2027-06-30.
+      - ruleId: 10106
+        ruleName: HTTP Only Site
+        newRisk: False Positive
+        url: ${ZAP_TARGET}.*
+        urlRegex: true
+      # The page data carries when content was created and saved (`created`,
+      # and revision times), which the pages show anyway. ZAP's evidence is
+      # only the number, not the field name, so this is as narrow as it gets:
+      # ten-digit Unix seconds, on this site. Review by 2027-06-30.
+      - ruleId: 10096
+        ruleName: Timestamp Disclosure - Unix
+        newRisk: False Positive
+        url: ${ZAP_TARGET}.*
+        urlRegex: true
+        evidence: 1\d{9}
+        evidenceRegex: true
+
   # The admin's session, sent only to the admin pages. The login form is sent
   # as JSON by the page's script, so zap.sh signs in and ZAP sends its cookie.
   - type: replacer
@@ -215,6 +252,11 @@ jobs:
       template: sarif-json
       reportDir: /zap/wrk/report
       reportFile: zap.sarif.json
+    # Not the ones marked False Positive above.
+    confidences:
+      - high
+      - medium
+      - low
 
   # Only high-risk alerts fail. No warnLevel: medium ones are in the reports,
   # and a warning means something else went wrong (an admin page that did
