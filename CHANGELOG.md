@@ -26,6 +26,25 @@ chosen. Sites read the **Upgrading** part of every release since theirs before t
 - Security advisories in dependencies: serde_json is now 1.0.158 (RUSTSEC-2026-0649, -0650 and
   -0659) and ammonia 4.2.8 (RUSTSEC-2026-0716; drust's HTML cleaning allows neither `math` nor
   `set`, so it was not exposed).
+- A site that was just set up no longer shows "Some updates have not run" on the status page. The
+  server had an email module that `setup`, the server's start and `drust upgrade` did not know
+  about, so the page waited for it to be installed and `drust upgrade` never did it.
+- The status page has one "Database updates" line, which says whether an upgrade is waiting. The
+  second line of that name, which showed the latest drust migration, is gone: `drust updates`
+  and `drust --version` say the same.
+
+### Upgrading
+
+- Existing sites record the `mail` module on their next start or `drust upgrade`. Nothing else is
+  needed.
+- Pages that show a secret once (a webhook's secret, new two-factor recovery codes, and module
+  pages that answer with `Reply::sensitive`) now appear on sites served over plain HTTP from an
+  address other than `localhost`, where browsers cannot encrypt the history. There, they are kept
+  out of the history instead. Production sites should still use HTTPS.
+- Reloading a page with a new webhook secret or new recovery codes, or going back to one, now
+  leads to the webhook's page or the two-factor page instead of a blank "405 Method Not Allowed".
+- New recovery codes were kept in the browser's history as plain text. They are now kept out of
+  it like a webhook's secret: encrypted over HTTPS, and not at all over plain HTTP.\
 
 ## 0.2.0 - 2026-12-30
 

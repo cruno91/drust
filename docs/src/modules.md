@@ -87,6 +87,7 @@ depend on the data, such as who owns an item.
 |---|---|
 | `Reply::page` | A page for this visitor only |
 | `Reply::invalid` | Showing a form again with errors (status 422) |
+| `Reply::sensitive` | A page that shows a secret once. The browser does not store it, and keeps it in its history only encrypted (over plain HTTP, not at all). It usually answers a `POST`: add a `GET` on the same path that redirects to where the secret belongs, so that a reload or going back does not end at "405 Method Not Allowed" |
 | `Reply::redirect` | Status 303, only to a path on this site. `//host` and addresses with a scheme are refused, and non-ASCII characters are written as `%XX` |
 | `Reply::cached` | The same page for every visitor without an account. Give it the cache tags of the data it shows, and call `drust_cache::invalidate` when that data changes |
 

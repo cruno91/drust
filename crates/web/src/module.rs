@@ -4,7 +4,8 @@
 use std::sync::Arc;
 
 use drust_entity::Content;
-use drust_extend::{Module, Modules, Route, built_in_modules};
+use drust_extend::{Module, Modules, Route, built_in_modules, mail::MailModule};
+use drust_mail::Mailer;
 use drust_system::{JobHandler, ScheduledTask, StatusCheck};
 use object_store::ObjectStore;
 use sqlx::PgPool;
@@ -40,9 +41,16 @@ pub fn modules_with(
             secret_key: false,
         },
     });
+    // Writes email to the log. `App::with_mail` replaces it with the site's
+    // mailer, in the same place. It is here and not only in `App` so that
+    // `drust upgrade`, which never builds an `App`, records it too.
+    let mail: Arc<dyn Module> = Arc::new(MailModule(Mailer::log("drust@localhost")));
     // Through `new`, so that a module of the site cannot take the place of
     // another by using its ID.
-    let all = built_in_modules(db).into_iter().chain([web]).chain(added);
+    let all = built_in_modules(db)
+        .into_iter()
+        .chain([web, mail])
+        .chain(added);
     Ok(Modules::new(all)?)
 }
 
@@ -106,5 +114,41 @@ impl Module for WebModule {
             tasks.push(Arc::new(CleanUp(content.clone())));
         }
         tasks
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use object_store::memory::InMemory;
+
+    use super::*;
+    use crate::{App, Assets};
+
+    fn ids(modules: &Modules) -> Vec<String> {
+        modules
+            .iter()
+            .map(|module| module.id().to_owned())
+            .collect()
+    }
+
+    /// `drust upgrade` and the status page must see the same modules, or the
+    /// page asks for an upgrade that `drust upgrade` never does. The order is
+    /// the same too, since modules are installed in it.
+    #[tokio::test]
+    async fn the_server_has_the_modules_that_an_upgrade_sees() {
+        let db = PgPool::connect_lazy("postgres://localhost/none").unwrap();
+        let files: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
+        let upgraded = modules(&db, files.clone()).unwrap();
+        assert!(ids(&upgraded).iter().any(|id| id == "mail"));
+        let app = App::new(db, files, Assets::default(), true)
+            .unwrap()
+            .with_mail(Mailer::log("site@example.com"), "https://example.com")
+            .with_secret_key(
+                drust_core::SecretKey::parse("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=")
+                    .unwrap(),
+            );
+        assert_eq!(ids(app.modules()), ids(&upgraded));
     }
 }

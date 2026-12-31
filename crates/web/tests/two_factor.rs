@@ -648,3 +648,71 @@ async fn new_recovery_codes_need_the_password_and_a_code(db: PgPool) {
     assert_eq!(renewed.cache_control.as_deref(), Some("no-store"));
     assert_ne!(renewed.props()["recoveryCodes"], Value::Null);
 }
+
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
+async fn recovery_codes_are_kept_out_of_the_history(db: PgPool) {
+    let site = Client::site(&db, true).await;
+    person(&db, "ada", &[]).await;
+    let ada = site.log_in("ada").await;
+    ada.post(
+        "/user/account/two-factor/start",
+        json!({ "password": PASSWORD }),
+    )
+    .await;
+    let secret = secret_of(&db, "ada").await;
+    let confirmed = ada
+        .post(
+            "/user/account/two-factor/confirm",
+            json!({ "code": now_code(&secret, -1) }),
+        )
+        .await;
+    let renewed = ada
+        .post(
+            "/user/account/two-factor/recovery",
+            json!({ "password": PASSWORD, "code": now_code(&secret, 1) }),
+        )
+        .await;
+    for reply in [&confirmed, &renewed] {
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+        assert_ne!(reply.props()["recoveryCodes"], Value::Null);
+        assert_eq!(reply.cache_control.as_deref(), Some("no-store"));
+        let page: Value = serde_json::from_str(&reply.body).unwrap();
+        assert_eq!(page["encryptHistory"], json!(true));
+    }
+    // Without codes, the two-factor page is kept in the history as any other.
+    let page: Value =
+        serde_json::from_str(&ada.get("/user/account/two-factor").await.body).unwrap();
+    assert_eq!(page["encryptHistory"], json!(false));
+}
+
+#[sqlx::test(migrator = "drust_db::MIGRATOR")]
+async fn the_addresses_of_the_recovery_codes_lead_back_to_the_two_factor_page(db: PgPool) {
+    let site = Client::site(&db, true).await;
+    person(&db, "ada", &[]).await;
+    let (ada, codes, _) = enrol(&site, &db, "ada").await;
+    let unused = || async {
+        sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM recovery_code WHERE used_at IS NULL"#)
+            .fetch_one(&db)
+            .await
+            .unwrap()
+    };
+    for url in [
+        "/user/account/two-factor/confirm",
+        "/user/account/two-factor/recovery",
+    ] {
+        // On a reload, or going back where the history kept no copy.
+        let again = ada.get(url).await;
+        assert_eq!(again.status, StatusCode::SEE_OTHER, "{url}");
+        assert_eq!(again.location.as_deref(), Some("/user/account/two-factor"));
+        assert!(!again.body.contains(&codes[0]), "{url}");
+        // Nobody who is not logged in is sent on.
+        let stranger = site.get(url).await;
+        assert_ne!(
+            stranger.location.as_deref(),
+            Some("/user/account/two-factor"),
+            "{url}"
+        );
+    }
+    // Nothing was made or used.
+    assert_eq!(unused().await, codes.len() as i64);
+}

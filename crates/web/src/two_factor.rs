@@ -227,13 +227,16 @@ pub(crate) async fn start(
 async fn show_codes(app: &App, visitor: &Visitor, codes: Vec<String>) -> Result<Response> {
     let mut props = props(app, visitor).await?;
     props["recoveryCodes"] = json!(codes);
-    let mut response = visitor.page("AccountTwoFactor", props);
-    // Not kept by the browser or any cache.
-    response.headers_mut().insert(
-        header::CACHE_CONTROL,
-        "no-store".parse().map_err(|_| Error::Denied)?,
-    );
-    Ok(response)
+    // Not kept by the browser, any cache, or the browser's history.
+    Ok(visitor.sensitive("AccountTwoFactor", props))
+}
+
+/// The pages with new recovery codes answer a form. Opened again, on a reload
+/// or going back where the history kept no copy of the codes, their address
+/// leads to the two-factor page. It shows no codes and changes nothing.
+pub(crate) async fn back_to_setup(Extension(visitor): Extension<Visitor>) -> Result<Response> {
+    user_id(&visitor)?;
+    Ok(Redirect::to(SETUP_PATH).into_response())
 }
 
 /// Codes can be wrong, or entered too often; everything else is a failure.

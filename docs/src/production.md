@@ -43,6 +43,15 @@ program has no health check, because the image has no shell.)
 
 See [Configuration](configuration.md) for every setting.
 
+### Use HTTPS
+
+Some pages show a secret only once, such as a new webhook's secret or new recovery codes. drust
+tells the browser not to store them, and to keep them in its history only encrypted. Browsers only
+encrypt on HTTPS (or on `localhost`). Over plain HTTP from any other address, the pages still
+appear, but drust keeps them out of the history altogether: going back to one, or reloading it,
+leads to the page the secret belongs to, without the secret. Over plain HTTP the secret also
+crosses the network unencrypted, so a production site needs HTTPS.
+
 ## Security of the image
 
 - The image is about 95 MB, has no shell, and runs as a non-root user (uid 65532).
