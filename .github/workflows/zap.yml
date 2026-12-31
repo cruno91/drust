@@ -1,0 +1,85 @@
+name: ZAP
+
+# Scans a throwaway site with OWASP ZAP (scripts/zap.sh, plan .zap/scan.yaml):
+# the public pages, the API and, signed in, the admin pages. On pull requests
+# and pushes to main ZAP only reads what the site sends back. The weekly run,
+# and a run started by hand, also attack the public pages and the API.
+# High-risk alerts fail; all alerts go to the Security tab and the report.
+on:
+  # A branch with a pull request would run twice, so pushes only count on main.
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 5 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: zap-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  zap:
+    name: Scan with ZAP
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      security-events: write # To send the results to the Security tab.
+    env:
+      # ZAP's container reaches the site from outside.
+      ZAP_BIND: 0.0.0.0
+      # The attacks take about five minutes, so only weekly and by hand.
+      ZAP_ACTIVE: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '1' || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The same Rust as check.yml and the Dockerfile.
+      - uses: dtolnay/rust-toolchain@4c1076c8ca0c844a9e464ff36e47574445b0b40a # 1.101
+
+      # Starts from check.yml's cache when this one has none yet.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: zap-cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            zap-cargo-${{ runner.os }}-
+            cargo-${{ runner.os }}-
+
+      # node:24, as check.sh builds it.
+      - name: Build the frontend
+        run: |
+          docker run --rm -v "$PWD/frontend:/app" -w /app \
+            node:24@sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f \
+            sh -c 'npm ci --no-fund --no-audit && npm run -s build'
+
+      - name: Scan
+        run: scripts/zap.sh
+
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: zap-report
+          path: zap-report
+          if-no-files-found: ignore
+
+      # Pull requests from forks get no permission to write to the Security
+      # tab; their results are in the report.
+      - name: Send the results to the Security tab
+        if: >-
+          always() && hashFiles('zap-report/zap.sarif.json') != '' &&
+          (github.event_name != 'pull_request' ||
+           github.event.pull_request.head.repo.full_name == github.repository)
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: zap-report/zap.sarif.json
+          category: zap
