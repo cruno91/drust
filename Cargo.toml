@@ -34,7 +34,7 @@ anyhow = "1"
 argon2 = "0.6"
 async-trait = "0.1"
 # Must be the version that axum uses, so that paths match the way the server does.
-matchit = "0.8"
+matchit = "0.9"
 axum = { version = "0.8", features = ["multipart"] }
 dotenvy = "0.15"
 hmac = "0.13"
