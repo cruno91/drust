@@ -38,6 +38,13 @@ chosen. Sites read the **Upgrading** part of every release since theirs before t
   buttons, password fields have a Show password button, and the editor asks for a link's address
   in a dialog instead of the browser's prompt.
 
+### Fixed
+
+- Pages that show a secret once (a webhook's secret, and module pages that answer with
+  `Reply::sensitive`) now appear on sites served over plain HTTP from an address other than
+  `localhost`, where browsers cannot encrypt the history. There, they are kept out of the history
+  instead. Production sites should still use HTTPS.
+
 ### Upgrading
 
 - Migration `0031` adds the tables that keep track of upgrades. The first start records every
