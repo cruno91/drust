@@ -18,6 +18,9 @@ chosen. Sites read the **Upgrading** part of every release since theirs before t
   secrets in git, and zizmor for the workflows, with the results in the repository's Security tab.
   `SECURITY.md` says how to report a vulnerability, and [Security](docs/src/security.md) describes
   how drust is built and checked.
+- A scan of a running site with [OWASP ZAP](https://www.zaproxy.org) in CI
+  (`.github/workflows/zap.yml`), on pull requests, pushes to main and weekly: `scripts/zap.sh`
+  and the plan in `.zap/scan.yaml`. See [Testing](docs/src/testing.md).
 
 ### Changed
 
