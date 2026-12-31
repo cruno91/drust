@@ -270,8 +270,10 @@ sending forms, and checks every response for problems such as missing security h
 cookie flags and details in error pages. The weekly run, and a run started by hand, also attack
 the public pages and the API (never the admin pages), which takes about five minutes.
 
-A high-risk alert fails the run. Every alert goes to the Security tab (category `zap`), and the
-full HTML report is kept as the run's `zap-report` artifact. Alerts that have been looked at and
+A high-risk alert fails the run. Each finding goes to the Security tab (category `zap`) as one
+alert on `.zap/scan.yaml`, listing the paths it was found at, since code scanning only takes alerts
+on files. The full HTML report, with each request and response, is kept as the run's `zap-report`
+artifact. Alerts that have been looked at and
 found to be false are marked as such in `.zap/scan.yaml`, each with the reason and a date to look
 again.
 

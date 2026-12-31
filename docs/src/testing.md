@@ -105,8 +105,10 @@ The reports end up in `zap-report/`:
 - `report.html`: open it in a browser. Alerts are grouped by risk, with each address, the evidence
   ZAP saw, and a link to the rule's description on zaproxy.org.
 - `report.json`: the same, for scripts.
-- `zap.sarif.json`: what CI sends to the Security tab on GitHub (Security, Code scanning, the
-  `zap` category).
+- `zap.sarif.json`: the alerts in SARIF. Code scanning only takes alerts on files in the
+  repository, so CI turns each finding into one alert on `.zap/scan.yaml` that lists the paths
+  it was found at (`.zap/code-scanning.jq`), and sends that to the Security tab on GitHub
+  (Security, Code scanning, the `zap` category). Informational alerts stay in the reports.
 
 In CI the reports are kept as the `zap-report` artifact of the run.
 
