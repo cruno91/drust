@@ -53,8 +53,7 @@
   </div>
 </header>
 <div
-  class="mx-auto grid max-w-(--content-width) gap-10 px-4 py-8 md:py-12"
-  class:md:grid-cols-[minmax(0,1fr)_16rem]={hasSidebar}
+  class={['mx-auto grid max-w-(--content-width) gap-10 px-4 py-8 md:py-12', hasSidebar && 'md:grid-cols-[minmax(0,1fr)_16rem]']}
 >
   <main id="main" tabindex="-1" class="min-w-0 outline-none">
     {@render children()}

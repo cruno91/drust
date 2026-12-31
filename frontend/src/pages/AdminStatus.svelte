@@ -91,7 +91,7 @@
   <Card.Root class="gap-0 py-0">
     <ul class="plain m-0 list-none divide-y p-0">
       {#each sorted as check, index (index)}
-        {@const level = levels[check.severity]}
+        {const level = $derived(levels[check.severity])}
         <li class={cn('grid grid-cols-[auto_1fr] items-start gap-x-3 border-l-4 px-4 py-3', level.border)}>
           <level.icon class={cn('mt-0.5 size-5', level.tone)} aria-hidden="true" />
           <div class="grid gap-0.5">

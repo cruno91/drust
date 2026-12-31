@@ -136,7 +136,7 @@
       {#if errors.states}<Notice variant="error" class="my-0">{errors.states}</Notice>{/if}
       <ul class="m-0 grid list-none gap-3 p-0" data-slot="state-list" bind:this={stateList}>
         {#each form.states as state, index (state)}
-          {@const name = state.label || `State ${index + 1}`}
+          {const name = $derived(state.label || `State ${index + 1}`)}
           <li class="grid gap-4 rounded-lg border p-4">
             <div class="flex flex-wrap items-center gap-2">
               <h3 class="m-0 min-w-0 flex-1 basis-40 text-base font-semibold">{name}</h3>
@@ -204,7 +204,7 @@
     <Card.Content class="grid gap-4">
       <ul class="m-0 grid list-none gap-3 p-0" data-slot="transition-list" bind:this={transitionList}>
         {#each form.transitions as transition, index (transition)}
-          {@const name = transition.label || `Transition ${index + 1}`}
+          {const name = $derived(transition.label || `Transition ${index + 1}`)}
           <li class="grid gap-4 rounded-lg border p-4">
             <div class="flex flex-wrap items-center gap-2">
               <h3 class="m-0 min-w-0 flex-1 basis-40 text-base font-semibold">{name}</h3>

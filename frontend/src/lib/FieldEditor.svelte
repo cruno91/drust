@@ -113,8 +113,8 @@
 
 <div class="grid gap-3">
   {#each fields as field, index (field)}
-    {@const name = nameOf(field, index)}
-    {@const problem = errorsOf(index)}
+    {const name = $derived(nameOf(field, index))}
+    {const problem = $derived(errorsOf(index))}
     <Collapsible.Root
       bind:open={() => isOpen(field), (value) => open.set(field, value)}
       class="bg-card rounded-lg border shadow-xs"

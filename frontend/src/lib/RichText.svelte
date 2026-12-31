@@ -230,7 +230,7 @@
   class="border-input bg-background focus-within:border-ring dark:bg-input/30 min-w-0 flex-1 rounded-md border shadow-xs [&_img.ProseMirror-selectednode]:outline-2 [&_img.ProseMirror-selectednode]:outline-ring"
 >
   {#if current}
-    {@const { editor } = current}
+    {const { editor } = $derived(current)}
     <Tooltip.Provider delayDuration={400}>
       <div
         bind:this={toolbar}
@@ -241,7 +241,8 @@
         onkeydown={move}
       >
         {#each tools as tool, index (tool.name)}
-          {@const pressed = tool.active?.(editor) ?? false}
+          <!-- Read through `current`, which is new on every change, so that the buttons update. -->
+          {const pressed = $derived(tool.active?.(current.editor) ?? false)}
           {#if tool.group}<span class="bg-border mx-1 hidden h-5 w-px sm:block" aria-hidden="true"></span>{/if}
           <Tooltip.Root>
             <!-- Clicking a button keeps the cursor in the text. -->

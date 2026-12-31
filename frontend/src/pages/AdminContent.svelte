@@ -259,7 +259,7 @@
     </thead>
     <tbody>
       {#each nodes as node (node.id)}
-        {@const isChosen = selected.includes(node.id as number)}
+        {const isChosen = $derived(selected.includes(node.id as number))}
         <tr class={cn('hover:bg-muted/40 last:*:border-b-0', isChosen && 'bg-muted/60')}>
           <td>
             <Checkbox

@@ -152,7 +152,7 @@
 {/snippet}
 
 {#snippet blockCard(block: PlacedBlock, index: number, position: number, count: number)}
-  {@const blockName = nameOf(block)}
+  {const blockName = $derived(nameOf(block))}
   <li data-block={number(block)}>
     <Collapsible.Root
       bind:open={() => open.get(block) ?? false, (value) => open.set(block, value)}
@@ -271,7 +271,7 @@
   {#if errors.form}<Notice variant="error" class="my-0">{errors.form}</Notice>{/if}
 
   {#each regions as region (region.id)}
-    {@const placed = inRegion(region.id)}
+    {const placed = $derived(inRegion(region.id))}
     <Card.Root>
       <Card.Header>
         <h2 class="m-0 flex items-center gap-2 text-lg font-semibold">

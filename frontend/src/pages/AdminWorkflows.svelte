@@ -61,7 +61,7 @@
     </thead>
     <tbody>
       {#each workflows as entry (entry.workflow.id)}
-        {@const id = entry.workflow.id}
+        {const id = $derived(entry.workflow.id)}
         <tr>
           <th scope="row" data-label="Name" class="font-normal">
             <Link href={`/admin/workflows/${id}`} class="font-medium">{entry.workflow.label}</Link>

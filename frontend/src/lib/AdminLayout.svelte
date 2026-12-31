@@ -53,7 +53,7 @@
             <Sidebar.GroupContent>
               <Sidebar.Menu>
                 {#each group.links as link (link.url)}
-                  {@const Icon = iconFor(link.url)}
+                  {const Icon = $derived(iconFor(link.url))}
                   <Sidebar.MenuItem>
                     <Sidebar.MenuButton isActive={link.url === active}>
                       {#snippet child({ props })}

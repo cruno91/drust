@@ -26,7 +26,7 @@
               <DropdownMenu.Group>
                 <DropdownMenu.GroupHeading>{group.label}</DropdownMenu.GroupHeading>
                 {#each group.links as link (link.url)}
-                  {@const Icon = iconFor(link.url)}
+                  {const Icon = $derived(iconFor(link.url))}
                   <DropdownMenu.Item>
                     {#snippet child({ props })}
                       <Link {...props} href={link.url}><Icon aria-hidden="true" />{link.label}</Link>
