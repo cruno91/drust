@@ -77,8 +77,8 @@
   {#if styles.length}
     <ul class="m-0 grid list-none gap-6 p-0 xl:grid-cols-2">
       {#each styles as entry (entry.style.id)}
-        {@const id = entry.style.id}
-        {@const edit = edits[id]}
+        {const id = $derived(entry.style.id)}
+        {const edit = $derived(edits[id])}
         {#if edit}
           <li class="min-w-0">
             <Card.Root class="h-full">

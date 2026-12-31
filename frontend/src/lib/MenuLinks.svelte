@@ -36,7 +36,7 @@
 {#if links.length}
   <ul class="m-0 grid list-none gap-3 p-0" data-slot="menu-links" bind:this={list}>
     {#each links as link, index (link)}
-      {@const name = link.label.trim() || `link ${index + 1}`}
+      {const name = $derived(link.label.trim() || `link ${index + 1}`)}
       <li class="bg-card grid gap-4 rounded-lg border p-4">
         <div class="flex flex-wrap items-center gap-2">
           <svelte:element

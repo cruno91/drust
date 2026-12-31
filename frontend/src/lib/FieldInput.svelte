@@ -131,7 +131,7 @@
 
 <!-- A value made of several controls, or one that is not a plain input. -->
 {#snippet compound(item: FieldValue, index: number)}
-  {@const name = nameOf(index)}
+  {const name = $derived(nameOf(index))}
   {#if item.type === 'link'}
     <div class="grid gap-3 sm:grid-cols-2">
       <Field label={values.length > 1 ? `Address ${index + 1}` : 'Address'}>

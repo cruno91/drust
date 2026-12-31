@@ -60,7 +60,7 @@
     </thead>
     <tbody>
       {#each menus as menu (menu.id)}
-        {@const links = count(menu)}
+        {const links = $derived(count(menu))}
         <tr>
           <th scope="row" data-label="Menu" class="font-normal">
             <Link href={`/admin/menus/${menu.id}`} class="font-medium">{menu.label}</Link>

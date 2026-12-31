@@ -59,7 +59,7 @@
     </thead>
     <tbody>
       {#each types as type (type.id)}
-        {@const workflow = workflowName(type.workflow)}
+        {const workflow = $derived(workflowName(type.workflow))}
         <tr>
           <th scope="row" data-label="Name" class="font-normal">
             <Link href={`/admin/types/${type.id}`} class="font-medium">{type.label}</Link>
