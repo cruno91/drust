@@ -74,6 +74,8 @@ impl StatusChecks {
     }
 }
 
+/// Whether the database answers. Whether its updates have run is the line of
+/// `drust-upgrade`, which knows every module.
 struct Database(PgPool);
 
 #[async_trait]
@@ -82,14 +84,7 @@ impl StatusCheck for Database {
         let version = sqlx::query_scalar!(r#"SELECT version() AS "version!""#)
             .fetch_one(&self.0)
             .await;
-        let migration = sqlx::query!(
-            r#"SELECT version, description FROM _sqlx_migrations
-            WHERE success ORDER BY version DESC LIMIT 1"#
-        )
-        .fetch_optional(&self.0)
-        .await;
-        let mut results = Vec::new();
-        results.push(match version {
+        let result = match version {
             // "PostgreSQL 18.1 on x86_64..." is more than people need.
             Ok(version) => CheckResult::new(
                 "Database",
@@ -104,25 +99,8 @@ impl StatusCheck for Database {
                 Severity::Problem,
                 "The site cannot reach its database.",
             ),
-        });
-        results.push(match migration {
-            Ok(Some(row)) => CheckResult::new(
-                "Database updates",
-                Severity::Fine,
-                format!("The latest update is {}: {}.", row.version, row.description),
-            ),
-            Ok(None) => CheckResult::new(
-                "Database updates",
-                Severity::Warning,
-                "No database updates have been recorded.",
-            ),
-            Err(_) => CheckResult::new(
-                "Database updates",
-                Severity::Problem,
-                "The database updates could not be read.",
-            ),
-        });
-        results
+        };
+        vec![result]
     }
 }
 
