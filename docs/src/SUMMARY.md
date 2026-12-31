@@ -32,6 +32,7 @@
 - [Email](email.md)
 - [File storage](file-storage.md)
 - [Backups and upgrades](backups.md)
+- [Security](security.md)
 
 # Development
 
