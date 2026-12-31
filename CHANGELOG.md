@@ -27,6 +27,10 @@ chosen. Sites read the **Upgrading** part of every release since theirs before t
 - A QR code to scan when setting up two-factor login, drawn in the browser with
   [uqr](https://github.com/unjs/uqr) (MIT). The setup key and link stay next to it as its text
   alternative.
+- Images on GHCR for each release (`ghcr.io/cruno91/drust` and `ghcr.io/cruno91/drust-renderer`),
+  with signed build provenance and SBOM attestations, and a GitHub release with CycloneDX SBOMs of
+  the images, the Rust crates and the npm packages. The images are scanned for known
+  vulnerabilities on changes and every week. See [Releases](docs/src/releases.md#the-release-workflow).
 
 ### Changed
 
