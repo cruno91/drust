@@ -1,0 +1,16 @@
+# Settings for .github/workflows/codeql.yml.
+name: drust
+
+# The security queries and the code quality ones. Quality findings only show
+# up in the Security tab; they do not fail anything by themselves.
+queries:
+  - uses: security-and-quality
+
+# Built, downloaded or generated, so not code to review: build output,
+# packages, the built frontend, sqlx's saved query data and the built docs.
+paths-ignore:
+  - target
+  - "**/node_modules"
+  - frontend/dist
+  - .sqlx
+  - docs/book
