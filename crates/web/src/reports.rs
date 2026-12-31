@@ -117,19 +117,23 @@ fn describe_job(app: &App, job: &drust_system::JobSummary) -> JobDescription {
         })
 }
 
-/// The checks of the modules, and whether the database needs an upgrade,
-/// which needs every module and so cannot be one of theirs.
-fn status_checks(app: &App) -> drust_system::StatusChecks {
+/// The lines of the modules, and whether the database needs an upgrade, which
+/// needs every module and so cannot be one of theirs. That line goes right
+/// after the one about the database itself.
+async fn status_results(app: &App) -> Vec<CheckResult> {
     let upgrade = drust_upgrade::Upgrade::new(
         app.db.clone(),
         (*app.modules).clone(),
         env!("CARGO_PKG_VERSION"),
     );
-    app.modules
-        .status_checks()
-        .with(std::sync::Arc::new(drust_upgrade::PendingCheck::new(
-            upgrade,
-        )))
+    let mut results = app.modules.status_checks().run().await;
+    let updates = drust_upgrade::PendingCheck::new(upgrade).check().await;
+    let at = results
+        .iter()
+        .position(|line| line.title == drust_system::DATABASE_TITLE)
+        .map_or(results.len(), |at| at + 1);
+    results.splice(at..at, updates);
+    results
 }
 
 async fn status_props(app: &App) -> Result<serde_json::Value> {
@@ -149,7 +153,7 @@ async fn status_props(app: &App) -> Result<serde_json::Value> {
         })
         .collect();
     Ok(json!({
-        "checks": status_checks(app).run().await,
+        "checks": status_results(app).await,
         "failedJobs": jobs,
     }))
 }
