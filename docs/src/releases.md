@@ -59,8 +59,8 @@ Pushing a tag that starts with `v` runs `.github/workflows/release.yml`. It:
 5. Makes a GitHub release for the tag, with the four SBOM files attached and the version's section
    of `CHANGELOG.md` as its notes. Without such a section, the notes link to `CHANGELOG.md`.
 
-The image SBOMs list what is installed in the image: the Debian or Alpine packages, and Node.js
-and npm in the renderer. They don't list the Rust crates compiled into `drust` or the npm packages
+The image SBOMs list what is installed in the image: its Debian packages, and Node.js in the
+renderer. They don't list the Rust crates compiled into `drust` or the npm packages
 bundled into the JavaScript; the `cargo` and `npm` SBOMs list those.
 
 ### Verifying an image
