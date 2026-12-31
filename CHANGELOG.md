@@ -16,6 +16,17 @@ chosen. Sites read the **Upgrading** part of every release since theirs before t
 - Security advisories in dependencies: serde_json is now 1.0.158 (RUSTSEC-2026-0649, -0650 and
   -0659) and ammonia 4.2.8 (RUSTSEC-2026-0716; drust's HTML cleaning allows neither `math` nor
   `set`, so it was not exposed).
+- A site that was just set up no longer shows "Some updates have not run" on the status page. The
+  server had an email module that `setup`, the server's start and `drust upgrade` did not know
+  about, so the page waited for it to be installed and `drust upgrade` never did it.
+- The status page has one "Database updates" line, which says whether an upgrade is waiting. The
+  second line of that name, which showed the latest drust migration, is gone: `drust updates`
+  and `drust --version` say the same.
+
+### Upgrading
+
+- Existing sites record the `mail` module on their next start or `drust upgrade`. Nothing else is
+  needed.
 
 ## 0.2.0 - 2026-12-30
 
@@ -80,19 +91,8 @@ chosen. Sites read the **Upgrading** part of every release since theirs before t
 - `import` and `upgrade --config` refuse a folder with no exported setup in it, instead of deleting
   the whole setup.
 
-### Fixed
-
-- A site that was just set up no longer shows "Some updates have not run" on the status page. The
-  server had an email module that `setup`, the server's start and `drust upgrade` did not know
-  about, so the page waited for it to be installed and `drust upgrade` never did it.
-- The status page has one "Database updates" line, which says whether an upgrade is waiting. The
-  second line of that name, which showed the latest drust migration, is gone: `drust updates`
-  and `drust --version` say the same.
-
 ### Upgrading
 
-- Existing sites record the `mail` module on their next start or `drust upgrade`. Nothing else is
-  needed.
 - Migration `0031` adds the tables that keep track of upgrades. The first start records every
   module as installed.
 - Scripts that ran `cargo build -p drust-web` or `cargo test -p drust-web --bin drust` now use
