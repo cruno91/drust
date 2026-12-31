@@ -34,6 +34,9 @@ chosen. Sites read the **Upgrading** part of every release since theirs before t
 
 ### Changed
 
+- The page renderer's image (the `renderer` stage of the `Dockerfile`) is now distroless Node.js,
+  like the program's: it has no shell, npm, Yarn or package manager. It still runs as a user that
+  is not root, on port 13714.
 - The program is now built from the `drust` crate: `cargo build -p drust`, not `-p drust-web`.
 - Only `serve`, `setup` and `upgrade` change the database schema. `export`, `import` and
   `reset-two-factor` refuse to run while an upgrade is pending.
