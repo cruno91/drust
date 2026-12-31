@@ -4230,6 +4230,7 @@ mod webhook_pages {
             "/admin/config/webhooks",
             "/admin/config/add-webhook",
             "/admin/config/webhooks/1",
+            "/admin/config/webhooks/1/secret",
         ] {
             assert_ne!(admin.get(url).await.status, StatusCode::FORBIDDEN, "{url}");
             assert_eq!(ed.get(url).await.status, StatusCode::FORBIDDEN, "{url}");
@@ -4255,6 +4256,28 @@ mod webhook_pages {
         assert_eq!(count, Some(0));
         assert!(!link_labels(&ed.get("/").await.props()).contains(&"Webhooks".to_owned()));
         assert!(link_labels(&admin.get("/").await.props()).contains(&"Webhooks".to_owned()));
+    }
+
+    #[sqlx::test(migrator = "drust_db::MIGRATOR")]
+    async fn the_address_of_a_new_secret_leads_back_to_the_webhook(db: PgPool) {
+        let admin = site(&db, Some(KEY)).await.log_in("admin").await;
+        admin.post("/admin/config/add-webhook", hook()).await;
+        let stored = || async {
+            sqlx::query_scalar!("SELECT secret FROM webhook")
+                .fetch_one(&db)
+                .await
+                .unwrap()
+        };
+        let before = stored().await;
+        // On a reload, or going back where the history kept no copy.
+        let again = admin.get("/admin/config/webhooks/1/secret").await;
+        assert_eq!(again.status, StatusCode::SEE_OTHER);
+        assert_eq!(again.location.as_deref(), Some("/admin/config/webhooks/1"));
+        assert!(!again.body.contains("whsec_"));
+        // It makes no new secret.
+        assert_eq!(stored().await, before);
+        let missing = admin.get("/admin/config/webhooks/2/secret").await;
+        assert_eq!(missing.status, StatusCode::NOT_FOUND);
     }
 
     #[sqlx::test(migrator = "drust_db::MIGRATOR")]

@@ -80,6 +80,7 @@ impl Module for WebhookModule {
             page!(post, "/admin/config/add-webhook", add),
             page!(get, "/admin/config/webhooks/{id}", edit_form),
             page!(post, "/admin/config/webhooks/{id}", edit),
+            page!(get, "/admin/config/webhooks/{id}/secret", back_to_webhook),
             page!(post, "/admin/config/webhooks/{id}/secret", new_secret),
             page!(post, "/admin/config/webhooks/{id}/test", test),
             page!(post, "/admin/config/webhooks/{id}/delete", delete),
@@ -256,6 +257,15 @@ async fn new_secret(hooks: &Webhooks, request: Request) -> Outcome {
         "AdminWebhookSecret",
         json!({ "webhook": webhook, "secret": secret }),
     ))
+}
+
+/// The page with a new secret answers a form. Opened again, on a reload or
+/// going back where the history kept no copy of the secret, its address leads
+/// to the webhook's page. It makes no secret and changes nothing.
+async fn back_to_webhook(hooks: &Webhooks, request: Request) -> Outcome {
+    let id = id(&request)?;
+    hooks.get(id).await.map_err(fail)?;
+    Ok(Reply::redirect(&format!("{LIST}/{id}")))
 }
 
 async fn test(hooks: &Webhooks, request: Request) -> Outcome {
