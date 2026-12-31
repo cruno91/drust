@@ -1,0 +1,224 @@
+# The ZAP scan of a throwaway site, run by scripts/zap.sh with ZAP's
+# automation framework. zap.sh fills in:
+#   ZAP_TARGET   the site, as ZAP's container reaches it
+#   ZAP_SESSION  the admin's session, for the admin pages only
+#   ZAP_PASSWORD the admin's password, to show ZAP how signing in answers
+#   ZAP_NODE     the path of an article it added
+#   ZAP_ACTIVE   true to add the active scan (attacks) of the public part
+#
+# What it does: asks for the pages that exist, follows their links (only with
+# GET: it sends no forms), imports the API's OpenAPI description, then does the
+# same for the admin pages signed in. ZAP's passive rules check every response.
+# Reports go to zap-report/. A high-risk alert fails the scan.
+env:
+  contexts:
+    # Everything a visitor can reach, and the API: every path but the ones
+    # of the admin context below. (Not as exclusions: ZAP takes every
+    # context's exclusions out of the scope, so the admin pages would not be
+    # scanned at all.)
+    - name: public
+      urls:
+        - ${ZAP_TARGET}/
+      includePaths:
+        - ${ZAP_TARGET}(/(?!admin|user/account|node/add|node/\d+/).*)?
+      excludePaths:
+        - ${ZAP_TARGET}/user/logout.*
+        # Single sign-on sends the browser to the provider, which is not ours.
+        - ${ZAP_TARGET}/user/sso/.*
+    # The admin pages, signed in. Only read: never attacked.
+    - name: admin
+      urls:
+        - ${ZAP_TARGET}/admin/content
+      includePaths:
+        - ${ZAP_TARGET}/admin.*
+        - ${ZAP_TARGET}/user/account.*
+        - ${ZAP_TARGET}/node/add.*
+        - ${ZAP_TARGET}/node/\d+/.*
+      excludePaths:
+        # The spider sends no forms (postForm and processForm are off), and
+        # every one of these only changes something on POST. They are left out
+        # as well, so that a GET to them can never sign out or change data.
+        # (ZAP leaves them out of every context.)
+        - ${ZAP_TARGET}/user/logout.*
+        - .*/delete(\?.*)?$
+        - .*/bulk(\?.*)?$
+        - .*/restore(\?.*)?$
+        - .*/retry(\?.*)?$
+        - .*/reset(\?.*)?$
+        - .*/state(\?.*)?$
+        - .*/paths(\?.*)?$
+        - .*/unlink(\?.*)?$
+        - .*/preview(\?.*)?$
+        - .*/preview-links(\?.*)?$
+        - .*/open-preview(\?.*)?$
+        - ${ZAP_TARGET}/admin/view-preview.*
+        - ${ZAP_TARGET}/admin/roles.*
+        - ${ZAP_TARGET}/admin/terms/.*
+        - ${ZAP_TARGET}/user/account/(password|profile|email|close|tokens).*
+        - ${ZAP_TARGET}/user/account/two-factor/(start|confirm|disable|recovery).*
+        # Linking an account to single sign-on sends the browser to the provider.
+        - ${ZAP_TARGET}/user/account/sso/.*
+  parameters:
+    failOnError: true
+    failOnWarning: false
+    progressToStdout: true
+
+jobs:
+  - type: passiveScan-config
+    parameters:
+      maxAlertsPerRule: 0
+      scanOnlyInScope: true
+
+  # The admin's session, sent only to the admin pages. The login form is sent
+  # as JSON by the page's script, so zap.sh signs in and ZAP sends its cookie.
+  - type: replacer
+    parameters:
+      deleteAllRules: true
+    rules:
+      - description: The admin's session
+        url: ${ZAP_TARGET}/(admin|user/account|node/add|node/\d+/).*
+        matchType: req_header
+        matchString: Cookie
+        matchRegex: false
+        replacementString: session=${ZAP_SESSION}
+        # Only for the spider (3) and the requestor (6), never for the active
+        # scanner (2): if it reaches an admin page anyway, it is not signed in.
+        initiators: [3, 6]
+
+  # The pages that exist after zap.sh's setup, so the spider starts from all
+  # of them and not only from the front page.
+  - type: requestor
+    parameters: {}
+    requests:
+      - url: ${ZAP_TARGET}/
+      - url: ${ZAP_TARGET}${ZAP_NODE}
+      - url: ${ZAP_TARGET}/about
+      - url: ${ZAP_TARGET}/taxonomy/1
+      - url: ${ZAP_TARGET}/search?q=fjords
+      - url: ${ZAP_TARGET}/user/login
+      # Signing in as the login page does, so ZAP checks the session cookie.
+      - url: ${ZAP_TARGET}/user/login
+        method: POST
+        headers:
+          - "content-type:application/json"
+          - "x-inertia:true"
+        data: '{"name":"admin","password":"${ZAP_PASSWORD}"}'
+        responseCode: 303
+      - url: ${ZAP_TARGET}/user/register
+      - url: ${ZAP_TARGET}/user/password
+      - url: ${ZAP_TARGET}/sitemap.xml
+      - url: ${ZAP_TARGET}/robots.txt
+      - url: ${ZAP_TARGET}/no-such-page
+      - url: ${ZAP_TARGET}/api/v1/site
+      - url: ${ZAP_TARGET}/api/v1/content/article
+      - url: ${ZAP_TARGET}/api/v1/route?path=${ZAP_NODE}
+      - url: ${ZAP_TARGET}/api/v1/openapi.json
+
+  - type: spider
+    parameters:
+      context: public
+      url: ${ZAP_TARGET}/
+      maxDuration: 3
+      postForm: false
+      processForm: false
+      parseSitemapXml: true
+      parseRobotsTxt: true
+
+  # Sends a request for every operation in the description. The ones that
+  # write are refused, since ZAP is not signed in to the API.
+  - type: openapi
+    parameters:
+      apiUrl: ${ZAP_TARGET}/api/v1/openapi.json
+      targetUrl: ${ZAP_TARGET}/api/v1
+      context: public
+
+  # Signed in, so each one answers 200, not a redirect to the login page.
+  - type: requestor
+    parameters: {}
+    requests:
+      - url: ${ZAP_TARGET}/admin/content
+        responseCode: 200
+      - url: ${ZAP_TARGET}/admin/types
+        responseCode: 200
+      - url: ${ZAP_TARGET}/admin/types/article
+        responseCode: 200
+      - url: ${ZAP_TARGET}/admin/taxonomy
+        responseCode: 200
+      - url: ${ZAP_TARGET}/admin/views
+        responseCode: 200
+      - url: ${ZAP_TARGET}/admin/media
+        responseCode: 200
+      - url: ${ZAP_TARGET}/admin/menus
+        responseCode: 200
+      - url: ${ZAP_TARGET}/admin/site
+        responseCode: 200
+      - url: ${ZAP_TARGET}/admin/people
+        responseCode: 200
+      - url: ${ZAP_TARGET}/admin/people/settings
+        responseCode: 200
+      - url: ${ZAP_TARGET}/admin/config/redirects
+        responseCode: 200
+      - url: ${ZAP_TARGET}/admin/reports/status
+        responseCode: 200
+      - url: ${ZAP_TARGET}/user/account
+        responseCode: 200
+      - url: ${ZAP_TARGET}/node/add/article
+        responseCode: 200
+      - url: ${ZAP_TARGET}${ZAP_NODE}/edit
+        responseCode: 200
+      - url: ${ZAP_TARGET}${ZAP_NODE}/history
+        responseCode: 200
+
+  - type: spider
+    parameters:
+      context: admin
+      url: ${ZAP_TARGET}/admin/content
+      maxDuration: 3
+      postForm: false
+      processForm: false
+
+  - type: passiveScan-wait
+    parameters:
+      maxDuration: 5
+
+  # Weekly only (zap.sh sets ZAP_ACTIVE). The public part and the API, never
+  # the admin pages. The public context already leaves them out, but one rule
+  # (10104, which tries other User-Agents) still reached an admin page in
+  # local runs, so they are also kept out of every attack here.
+  - type: activeScan-config
+    enabled: ${ZAP_ACTIVE}
+    excludePaths:
+      - ${ZAP_TARGET}/(admin|user/account|node/add|node/\d+/).*
+  - type: activeScan
+    enabled: ${ZAP_ACTIVE}
+    parameters:
+      context: public
+      maxScanDurationInMins: 10
+      maxRuleDurationInMins: 2
+
+  - type: report
+    alwaysRun: true
+    parameters:
+      template: traditional-html
+      reportDir: /zap/wrk/report
+      reportFile: report.html
+      reportTitle: drust ZAP scan
+  - type: report
+    alwaysRun: true
+    parameters:
+      template: traditional-json
+      reportDir: /zap/wrk/report
+      reportFile: report.json
+  - type: report
+    alwaysRun: true
+    parameters:
+      template: sarif-json
+      reportDir: /zap/wrk/report
+      reportFile: zap.sarif.json
+
+  # Only high-risk alerts fail. No warnLevel: medium ones are in the reports,
+  # and a warning means something else went wrong (an admin page that did
+  # not answer signed in), which zap.sh counts as a failure.
+  - type: exitStatus
+    parameters:
+      errorLevel: High
