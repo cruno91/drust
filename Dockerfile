@@ -34,12 +34,13 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     && mkdir -p /out/data/media
 
 # --- The page renderer: one JavaScript file, which needs nothing else.
-FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS renderer
-WORKDIR /app
-COPY --from=frontend /app/dist/ssr/ssr.js ./ssr.js
-USER node
+# Distroless: Node.js and the C library, a user that is not root (uid 65532),
+# and no shell, npm or package manager. Its entrypoint is node.
+FROM gcr.io/distroless/nodejs24-debian13:nonroot@sha256:5fdb66b60fd1637afb585b529db7d4a3c58df77d6deecae93e6fb918844497fe AS renderer
+COPY --from=frontend /app/dist/ssr/ssr.js /app/ssr.js
+USER nonroot
 EXPOSE 13714
-CMD ["node", "/app/ssr.js"]
+CMD ["/app/ssr.js"]
 
 # --- What runs. It is the last stage, so it is what `docker build .` makes.
 # Distroless: the C library and certificates (for email and S3 over TLS), a

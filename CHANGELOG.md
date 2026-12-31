@@ -10,6 +10,16 @@ chosen. Sites read the **Upgrading** part of every release since theirs before t
 - Dependency checks: cargo-deny (`deny.toml`) and npm audit run on every pull request, push to
   `main` and every day, and Dependabot proposes updates every week. See
   [Working on drust](docs/src/development.md#dependencies).
+- Images on GHCR for each release (`ghcr.io/cruno91/drust` and `ghcr.io/cruno91/drust-renderer`),
+  with signed build provenance and SBOM attestations, and a GitHub release with CycloneDX SBOMs of
+  the images, the Rust crates and the npm packages. The images are scanned for known
+  vulnerabilities on changes and every week. See [Releases](docs/src/releases.md#the-release-workflow).
+
+### Changed
+
+- The page renderer's image (the `renderer` stage of the `Dockerfile`) is now distroless Node.js,
+  like the program's: it has no shell, npm, Yarn or package manager. It still runs as a user that
+  is not root, on port 13714.
 
 ### Fixed
 
