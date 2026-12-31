@@ -14,3 +14,8 @@ paths-ignore:
   - frontend/dist
   - .sqlx
   - docs/book
+  # Integration tests. They are never built into the program, and their
+  # made-up passwords and keys would each be a "hard-coded credential" alert.
+  # Unit tests (#[cfg(test)]) are still read. Look again if code under these
+  # folders is ever used by the program itself. Since 2026-12-30.
+  - "crates/*/tests"
