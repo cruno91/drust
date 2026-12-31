@@ -10,6 +10,7 @@
   import { Input } from '$lib/components/ui/input';
   import PasswordField from '$lib/PasswordField.svelte';
   import { Field, FormActions, Notice, PageHeader } from '$lib/ui';
+  import { encode } from 'uqr';
 
   interface Props {
     available: boolean;
@@ -47,6 +48,19 @@
 
   /** The key in groups of four, which is easier to type into an app. */
   const grouped = $derived(pending?.secret.match(/.{1,4}/g)?.join(' ') ?? '');
+
+  /**
+   * The setup link as a QR code: one square per dark module, with the quiet
+   * zone of four modules that scanners need around it.
+   */
+  const qr = $derived.by(() => {
+    if (!pending) return null;
+    const { size, data } = encode(pending.uri, { ecc: 'M', border: 4 });
+    const path = data
+      .flatMap((row, y) => row.map((dark, x) => (dark ? `M${x} ${y}h1v1h-1z` : '')))
+      .join('');
+    return { size, path };
+  });
 
   // What was copied last, said politely to screen readers too.
   let copied = $state<'secret' | 'codes' | null>(null);
@@ -212,12 +226,28 @@
         <Card.Header>
           <Card.Title><h2 class="m-0 text-base font-semibold">Add this site to your app</h2></Card.Title>
           <Card.Description>
-            Use an authenticator app on your phone, or a password manager that makes codes. Add an
-            account in it with the key below.
+            Use an authenticator app on your phone, or a password manager that makes codes. Scan the
+            QR code with it, or type in the setup key.
           </Card.Description>
         </Card.Header>
         <Card.Content class="gap-6">
-          <!-- A QR code of pending.uri goes here, above its text alternative. -->
+          {#if qr}
+            <div class="grid justify-items-start gap-2">
+              <p class="m-0 text-sm">Scan this with the app:</p>
+              <!-- Always dark on white, whatever the theme: that is what scanners read.
+                   The key and the link below say the same in text. -->
+              <svg
+                role="img"
+                aria-label="QR code for adding this site to your authenticator app"
+                viewBox="0 0 {qr.size} {qr.size}"
+                shape-rendering="crispEdges"
+                class="aspect-square w-48 max-w-full rounded-md border"
+              >
+                <rect width={qr.size} height={qr.size} fill="#ffffff" />
+                <path d={qr.path} fill="#000000" />
+              </svg>
+            </div>
+          {/if}
           <div class="grid gap-2">
             <h3 class="m-0 text-sm font-medium">Setup key</h3>
             <div class="flex flex-wrap items-center gap-2">
