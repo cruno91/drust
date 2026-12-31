@@ -23,7 +23,7 @@ chosen. Sites read the **Upgrading** part of every release since theirs before t
 - Reloading a page with a new webhook secret or new recovery codes, or going back to one, now
   leads to the webhook's page or the two-factor page instead of a blank "405 Method Not Allowed".
 - New recovery codes were kept in the browser's history as plain text. They are now kept out of
-  it like a webhook's secret: encrypted over HTTPS, and not at all over plain HTTP.
+  it like a webhook's secret: encrypted over HTTPS, and not at all over plain HTTP.\
 
 ## 0.2.0 - 2026-12-30
 
