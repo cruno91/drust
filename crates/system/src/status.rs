@@ -74,6 +74,10 @@ impl StatusChecks {
     }
 }
 
+/// The title of the line about the database, which the line about its updates
+/// follows.
+pub const DATABASE_TITLE: &str = "Database";
+
 /// Whether the database answers. Whether its updates have run is the line of
 /// `drust-upgrade`, which knows every module.
 struct Database(PgPool);
@@ -87,7 +91,7 @@ impl StatusCheck for Database {
         let result = match version {
             // "PostgreSQL 18.1 on x86_64..." is more than people need.
             Ok(version) => CheckResult::new(
-                "Database",
+                DATABASE_TITLE,
                 Severity::Fine,
                 format!(
                     "Connected. {}.",
@@ -95,7 +99,7 @@ impl StatusCheck for Database {
                 ),
             ),
             Err(_) => CheckResult::new(
-                "Database",
+                DATABASE_TITLE,
                 Severity::Problem,
                 "The site cannot reach its database.",
             ),

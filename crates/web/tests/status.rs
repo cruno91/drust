@@ -86,3 +86,22 @@ async fn no_two_lines_of_the_status_page_have_the_same_title(db: PgPool) {
     }
     assert!(seen.len() > 3, "{seen:?}");
 }
+
+#[sqlx::test(migrations = false)]
+async fn the_line_about_database_updates_follows_the_one_about_the_database(db: PgPool) {
+    set_up(&db).await;
+    let checks = checks(&db).await;
+    let titles: Vec<_> = checks
+        .iter()
+        .map(|check| check["title"].as_str().unwrap())
+        .collect();
+    let database = titles
+        .iter()
+        .position(|title| *title == "Database")
+        .unwrap();
+    assert_eq!(
+        titles.get(database + 1),
+        Some(&"Database updates"),
+        "{titles:?}"
+    );
+}
