@@ -1,0 +1,267 @@
+name: Release
+
+# Runs when a version tag (v0.3.0) is pushed. Builds the drust and renderer
+# images and pushes them to GHCR, makes CycloneDX SBOMs (the Rust crates, the
+# npm packages, and each image), attests where each image was built and what
+# is in it, and makes a GitHub release for the tag with the SBOMs attached.
+# docs/src/releases.md says how to make a release and verify an image.
+on:
+  push:
+    tags: ["v*"]
+
+# A release runs to the end, and only one at a time for the same tag.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  # Fails before anything is pushed if the tag and Cargo.toml disagree.
+  version:
+    name: Version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: The tag is the version in Cargo.toml
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=${TAG#v}
+          cargo_version=$(awk '/^\[/ { s = ($0 == "[workspace.package]") }
+            s && /^version *=/ { gsub(/^version *= *"|".*$/, ""); print; exit }' Cargo.toml)
+          if [ "$version" != "$cargo_version" ]; then
+            echo "::error::The tag is $TAG, but [workspace.package] in Cargo.toml has version $cargo_version."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  images:
+    name: Image ${{ matrix.target }}
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write # to push the images to GHCR
+      id-token: write # to sign the attestations as this workflow
+      attestations: write # to keep the attestations on GitHub
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: drust
+            image: ghcr.io/cruno91/drust
+            file: drust
+            description: The drust CMS.
+          - target: renderer
+            image: ghcr.io/cruno91/drust-renderer
+            file: drust-renderer
+            description: Renders drust pages on the server.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Tags
+        id: tags
+        env:
+          IMAGE: ${{ matrix.image }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          commit=$(git rev-parse --short=12 HEAD)
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "tags=$IMAGE:$VERSION,$IMAGE:$commit" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # No layer cache: a release builds from scratch, so nothing a pull
+      # request left in the cache can end up in it. BuildKit's own provenance
+      # and SBOM are off; the attestations below take their place.
+      # The source label links the package to the repository on GitHub.
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: ${{ matrix.target }}
+          build-args: DRUST_COMMIT=${{ steps.tags.outputs.commit }}
+          tags: ${{ steps.tags.outputs.tags }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ needs.version.outputs.version }}
+            org.opencontainers.image.licenses=MIT
+            org.opencontainers.image.description=${{ matrix.description }}
+          push: true
+          provenance: false
+          sbom: false
+
+      - name: SBOM
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ${{ matrix.image }}@${{ steps.build.outputs.digest }}
+          registry-username: ${{ github.actor }}
+          registry-password: ${{ secrets.GITHUB_TOKEN }}
+          syft-version: v1.58.0
+          format: cyclonedx-json@1.6
+          output-file: ${{ matrix.file }}-${{ needs.version.outputs.version }}-image.cdx.json
+          upload-artifact: false
+          upload-release-assets: false
+
+      # Storage records need a repository owned by an organisation.
+      - name: Attest the build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ matrix.image }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+
+      - name: Attest the SBOM
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ matrix.image }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          sbom-path: ${{ matrix.file }}-${{ needs.version.outputs.version }}-image.cdx.json
+          push-to-registry: true
+          create-storage-record: false
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-${{ matrix.target }}
+          path: ${{ matrix.file }}-${{ needs.version.outputs.version }}-image.cdx.json
+          if-no-files-found: error
+
+  # The SBOMs of the source: the Rust crates from Cargo.lock and the npm
+  # packages from frontend/package-lock.json.
+  sboms:
+    name: Source SBOMs
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      CYCLONEDX_VERSION: 0.5.10
+      CYCLONEDX_SHA256: 2e4ef64a53c0a38d4b7d805c593b5f47ecd29821e98d81e484d03abaa0edb95f
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The release's own binary, checked against its published checksum,
+      # instead of compiling it on every release.
+      - name: Install cargo-cyclonedx
+        run: |
+          name=cargo-cyclonedx-x86_64-unknown-linux-gnu
+          curl -sSfL -o "$RUNNER_TEMP/$name.tar.xz" \
+            "https://github.com/CycloneDX/cyclonedx-rust-cargo/releases/download/cargo-cyclonedx-$CYCLONEDX_VERSION/$name.tar.xz"
+          echo "$CYCLONEDX_SHA256  $RUNNER_TEMP/$name.tar.xz" | sha256sum -c -
+          tar -xJf "$RUNNER_TEMP/$name.tar.xz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
+
+      # It reads the crates with `cargo metadata`, so the runner's own Rust
+      # will do: nothing is compiled.
+      # It writes one SBOM per workspace crate. The drust crate depends on all
+      # the others, so its SBOM holds every crate the program is built from.
+      # --target all: sites build drust on other platforms too.
+      - name: Rust SBOM
+        run: |
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) \
+            cargo cyclonedx --format json --spec-version 1.6 --target all
+          mv crates/drust/drust.cdx.json "drust-$VERSION-cargo.cdx.json"
+
+      # The frontend's packages are devDependencies that are bundled into the
+      # JavaScript the site serves, so they all count.
+      - name: npm SBOM
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        env:
+          SYFT_JAVASCRIPT_INCLUDE_DEV_DEPENDENCIES: "true"
+          SYFT_SOURCE_NAME: drust-frontend
+          SYFT_SOURCE_VERSION: ${{ needs.version.outputs.version }}
+        with:
+          path: frontend
+          syft-version: v1.58.0
+          format: cyclonedx-json@1.6
+          output-file: drust-${{ needs.version.outputs.version }}-npm.cdx.json
+          upload-artifact: false
+          upload-release-assets: false
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-source
+          path: |
+            drust-${{ needs.version.outputs.version }}-cargo.cdx.json
+            drust-${{ needs.version.outputs.version }}-npm.cdx.json
+          if-no-files-found: error
+
+  release:
+    name: GitHub release
+    needs: [version, images, sboms]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # to make the release and attach the SBOMs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: sbom-*
+          merge-multiple: true
+          path: sbom
+
+      # The notes are the version's section of CHANGELOG.md: from the heading
+      # "## 0.3.0 - 2027-01-15" to the next "## ". Without one, a link to it.
+      - name: Release notes
+        env:
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.version.outputs.version }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          awk -v head="## $VERSION - " '
+            found && /^## / { exit }
+            found { print; next }
+            index($0, head) == 1 && substr($0, length(head) + 1) ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ { found = 1 }
+          ' CHANGELOG.md | sed '/./,$!d' > notes.md
+          if ! grep -q . notes.md; then
+            echo "::warning::CHANGELOG.md has no section \"## $VERSION - <date>\"."
+            echo "See [CHANGELOG.md](https://github.com/$REPOSITORY/blob/$TAG/CHANGELOG.md)." > notes.md
+          fi
+          {
+            echo
+            echo "### Images"
+            echo
+            echo "- \`ghcr.io/cruno91/drust:$VERSION\`"
+            echo "- \`ghcr.io/cruno91/drust-renderer:$VERSION\`"
+            echo
+            echo "[Releases](https://github.com/$REPOSITORY/blob/$TAG/docs/src/releases.md) says how to verify them."
+          } >> notes.md
+
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          # A version with a hyphen (0.3.0-rc.1) is a pre-release.
+          flags=()
+          case "$VERSION" in *-*) flags+=(--prerelease) ;; esac
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag "${flags[@]}" \
+            --title "drust $VERSION" --notes-file notes.md sbom/*.cdx.json
