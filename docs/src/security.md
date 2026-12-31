@@ -124,11 +124,25 @@ workflows, without building them, and runs the `security-and-quality` queries
 (`.github/codeql/codeql-config.yml`, which also leaves out generated files). New alerts show up on
 the pull request.
 
+The Rust integration tests (`crates/*/tests`) are left out too: they are never built into the
+program, and each made-up password in them would be an alert. Unit tests inside the crates are
+still read.
+
 CodeQL doesn't read `.svelte` files, so it covers the frontend's TypeScript modules but not the
-Svelte components. The three places where a component shows HTML as it is (`{@html ...}` in
-`frontend/src/lib/FieldValues.svelte`, `frontend/src/lib/Blocks.svelte` and
-`frontend/src/pages/Search.svelte`) get HTML that the server has already cleaned or escaped; keep
-it that way when you add one.
+Svelte components. What covers those instead:
+
+- Svelte escapes every value it puts into a page, as text or as an attribute, unless the
+  component uses `{@html ...}`.
+- `svelte-check` (`npm run check`, which `scripts/check.sh` runs) type-checks the components and
+  fails on any warning, Svelte's accessibility warnings included.
+- `{@html ...}` is used in three places only, and each gets HTML that the server has made safe:
+  - `frontend/src/lib/FieldValues.svelte`: rich text fields, cleaned with ammonia
+    (`crates/core/src/html.rs`);
+  - `frontend/src/lib/Blocks.svelte`: text blocks, cleaned the same way;
+  - `frontend/src/pages/Search.svelte`: search snippets, escaped first and only then marked with
+    `<mark>` (`highlight` in `crates/entity/src/search.rs`).
+
+  Keep it that way when you add one, and say in a comment where the HTML was made safe.
 
 To run it yourself, download the [CodeQL bundle](https://github.com/github/codeql-action/releases)
 into `target/tools` (the CodeQL CLI is free for open-source code), then for each language:
