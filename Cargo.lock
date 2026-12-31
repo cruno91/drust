@@ -746,7 +746,7 @@ checksum = "1aaf95b3e5c8f23aa320147307562d361db0ae0d51242340f558153b4eb2439b"
 
 [[package]]
 name = "drust"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -778,7 +778,7 @@ dependencies = [
 
 [[package]]
 name = "drust-api"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "drust-auth",
@@ -806,7 +806,7 @@ dependencies = [
 
 [[package]]
 name = "drust-auth"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "argon2",
  "axum",
@@ -828,7 +828,7 @@ dependencies = [
 
 [[package]]
 name = "drust-cache"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "drust-core",
  "drust-db",
@@ -838,7 +838,7 @@ dependencies = [
 
 [[package]]
 name = "drust-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aes-gcm",
  "ammonia",
@@ -855,7 +855,7 @@ dependencies = [
 
 [[package]]
 name = "drust-db"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde_json",
  "sqlx",
@@ -864,7 +864,7 @@ dependencies = [
 
 [[package]]
 name = "drust-entity"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "deunicode",
@@ -885,7 +885,7 @@ dependencies = [
 
 [[package]]
 name = "drust-extend"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "drust-auth",
@@ -908,7 +908,7 @@ dependencies = [
 
 [[package]]
 name = "drust-layout"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "drust-auth",
@@ -927,7 +927,7 @@ dependencies = [
 
 [[package]]
 name = "drust-mail"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "lettre",
  "reqwest 0.13.5",
@@ -940,7 +940,7 @@ dependencies = [
 
 [[package]]
 name = "drust-media"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "drust-auth",
  "drust-cache",
@@ -961,7 +961,7 @@ dependencies = [
 
 [[package]]
 name = "drust-system"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "drust-auth",
@@ -979,7 +979,7 @@ dependencies = [
 
 [[package]]
 name = "drust-transfer"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "drust-auth",
  "drust-cache",
@@ -1001,7 +1001,7 @@ dependencies = [
 
 [[package]]
 name = "drust-upgrade"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "drust-cache",
@@ -1020,7 +1020,7 @@ dependencies = [
 
 [[package]]
 name = "drust-views"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "drust-auth",
  "drust-cache",
@@ -1038,7 +1038,7 @@ dependencies = [
 
 [[package]]
 name = "drust-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -1075,7 +1075,7 @@ dependencies = [
 
 [[package]]
 name = "drust-webhooks"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
