@@ -1,0 +1,13 @@
+# Settings for gitleaks (.github/workflows/secrets.yml). Every default rule
+# stays on; this only names files that are allowed to look like secrets.
+[extend]
+useDefault = true
+
+# The RSA key that the tests' pretend OpenID Connect provider signs its tokens
+# with (crates/auth/tests/common/mock_oidc.rs). It was made for the tests,
+# nothing trusts it, and it never signs anything outside them.
+# Look again if this file moves, or if another key is added next to it.
+# Allowed since 2026-12-30.
+[[allowlists]]
+description = "Test fixture: the mock OpenID Connect provider's signing key"
+paths = ['''^crates/auth/tests/common/test_rsa\.pem$''']

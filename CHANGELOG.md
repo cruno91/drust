@@ -14,6 +14,10 @@ chosen. Sites read the **Upgrading** part of every release since theirs before t
   with signed build provenance and SBOM attestations, and a GitHub release with CycloneDX SBOMs of
   the images, the Rust crates and the npm packages. The images are scanned for known
   vulnerabilities on changes and every week. See [Releases](docs/src/releases.md#the-release-workflow).
+- Security scanning in CI: CodeQL for the Rust code, the frontend and the workflows, gitleaks for
+  secrets in git, and zizmor for the workflows, with the results in the repository's Security tab.
+  `SECURITY.md` says how to report a vulnerability, and [Security](docs/src/security.md) describes
+  how drust is built and checked.
 
 ### Changed
 

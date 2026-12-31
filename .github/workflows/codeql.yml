@@ -1,0 +1,55 @@
+name: CodeQL
+
+# Looks for security bugs with CodeQL in the Rust code, the frontend and
+# browser test (JavaScript and TypeScript), and the workflows. Runs on pull
+# requests, on pushes to main and every Monday, as new queries come out. The
+# results are in the Security tab, under Code scanning.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "23 5 * * 1"
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read # To check out the code.
+      security-events: write # To upload the results.
+    env:
+      # sqlx's macros read the saved query data in .sqlx instead of a database.
+      SQLX_OFFLINE: "true"
+    strategy:
+      fail-fast: false
+      matrix:
+        # Each one reads the source without building it.
+        language: [rust, javascript-typescript, actions]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # CodeQL reads Rust through rust-analyzer, which still runs the build
+      # scripts and macros, so it gets the version that check.yml uses.
+      - if: matrix.language == 'rust'
+        uses: dtolnay/rust-toolchain@4c1076c8ca0c844a9e464ff36e47574445b0b40a # 1.101
+
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          config-file: ./.github/codeql/codeql-config.yml
+
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /language:${{ matrix.language }}

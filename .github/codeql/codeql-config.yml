@@ -1,0 +1,21 @@
+# Settings for .github/workflows/codeql.yml.
+name: drust
+
+# The security queries and the code quality ones. Quality findings only show
+# up in the Security tab; they do not fail anything by themselves.
+queries:
+  - uses: security-and-quality
+
+# Built, downloaded or generated, so not code to review: build output,
+# packages, the built frontend, sqlx's saved query data and the built docs.
+paths-ignore:
+  - target
+  - "**/node_modules"
+  - frontend/dist
+  - .sqlx
+  - docs/book
+  # Integration tests. They are never built into the program, and their
+  # made-up passwords and keys would each be a "hard-coded credential" alert.
+  # Unit tests (#[cfg(test)]) are still read. Look again if code under these
+  # folders is ever used by the program itself. Since 2026-12-30.
+  - "crates/*/tests"
