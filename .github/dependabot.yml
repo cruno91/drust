@@ -1,0 +1,94 @@
+# Dependabot opens pull requests that update drust's dependencies, once a week.
+# Minor and patch updates come together in one pull request per kind of
+# dependency; a major update gets one of its own, since it may need code
+# changes. A new version is only offered once it is 7 days old, so a broken or
+# malicious release has time to be withdrawn first.
+#
+# Security updates are separate: once they are turned on (Settings > Advanced
+# Security > Dependabot security updates), Dependabot opens one as soon as an
+# advisory is published, without waiting for Monday or the 7 days.
+version: 2
+
+updates:
+  - package-ecosystem: cargo
+    directories: ["/", "/template"]
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      cargo-minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      # The template's drust tag moves with drust's releases, by hand, together
+      # with the "Upgrading" notes in CHANGELOG.md.
+      - dependency-name: drust
+
+  - package-ecosystem: npm
+    directories: ["/frontend", "/e2e"]
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      npm-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      github-actions:
+        patterns: ["*"]
+    ignore:
+      # check.yml and dependencies.yml use the action's branch for the Rust
+      # version the Dockerfile builds with (1.101). Move them to a newer branch
+      # by hand, in the same pull request that updates the rust image.
+      - dependency-name: dtolnay/rust-toolchain
+
+  # The Dockerfiles' base images, and the images the production compose files
+  # run. The root compose.yaml is for development and pins no versions.
+  - package-ecosystem: docker
+    directories: ["/", "/template"]
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      # Majors are ignored below, so this is every digest, minor and patch update.
+      docker-images:
+        patterns: ["*"]
+    ignore:
+      # New digests, minor and patch versions still come. A major version of
+      # Node or Rust is chosen by hand.
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: docker-compose
+    directories: ["/deploy", "/template/deploy"]
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      compose-images:
+        patterns: ["*"]
+    ignore:
+      # A major version of Postgres needs its data upgraded (pg_upgrade or a
+      # dump and restore), and Caddy's may change its configuration, so those
+      # are done by hand.
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]

@@ -1,0 +1,67 @@
+# cargo-deny's rules for drust's Rust dependencies: known vulnerabilities,
+# licences, banned versions and where crates may come from.
+#
+#   cargo deny check
+#
+# .github/workflows/dependencies.yml runs it on every pull request, every push
+# to main and every day. "Dependencies" in docs/src/development.md says what to
+# do when it fails.
+#
+# template/ is not checked here. It is a workspace of its own with no
+# Cargo.lock (each site makes its own when it starts), and it gets drust by git
+# tag, so its crates are drust's, checked here, plus anyhow.
+
+[graph]
+# Optional features add dependencies too.
+all-features = true
+
+[advisories]
+# The RustSec advisory database. Vulnerabilities and unsound crates always fail.
+# A yanked version is reported: its author withdrew it, so update it.
+yanked = "warn"
+# Only a crate drust depends on directly fails when it becomes unmaintained:
+# drust chose it and can replace it. One further down can only be replaced by
+# the crate that uses it, so failing every pull request on it would block work
+# that nobody here can do. The daily run in dependencies.yml reports those as
+# warnings in the Security tab.
+unmaintained = "workspace"
+
+[licenses]
+# Every licence here lets drust stay MIT. Only those that the crates actually
+# use are listed. GPL, AGPL and LGPL are not, so a crate that is only under one
+# of them fails.
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Zlib",
+]
+confidence-threshold = 0.93
+# cssparser and dtoa-short come in through ammonia, which cleans HTML in
+# drust-core, and are used unmodified. MPL-2.0 is copyleft for the files of
+# those crates only, so using them is compatible with an MIT project. Look at
+# this again if they are ever vendored or modified, or before allowing any
+# other MPL-2.0 crate.
+exceptions = [
+    { crate = "cssparser", allow = ["MPL-2.0"] },
+    { crate = "dtoa-short", allow = ["MPL-2.0"] },
+]
+
+[bans]
+# Two versions of a crate make the build bigger but are not a risk, so they
+# are only reported.
+multiple-versions = "warn"
+# A dependency must say which versions it accepts. drust's own crates depend on
+# each other by path with no version, which is fine: none is published.
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+# Crates come from crates.io only, never from another registry or a git
+# repository.
+unknown-registry = "deny"
+unknown-git = "deny"
