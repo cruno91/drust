@@ -64,6 +64,9 @@ chosen. Sites read the **Upgrading** part of every release since theirs before t
 - A QR code to scan when setting up two-factor login, drawn in the browser with
   [uqr](https://github.com/unjs/uqr) (MIT). The setup key and link stay next to it as its text
   alternative.
+- A scan of a running site with [OWASP ZAP](https://www.zaproxy.org) in CI
+  (`.github/workflows/zap.yml`), on pull requests, pushes to main and weekly: `scripts/zap.sh`
+  and the plan in `.zap/scan.yaml`. See [Testing](docs/src/testing.md).
 
 ### Changed
 

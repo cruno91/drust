@@ -70,3 +70,55 @@ scripts/test-s3.sh
 This starts a MinIO server on port 59000 (set `MINIO_PORT` to change it), runs the tests against
 it, and removes it again. It uses Chainguard's MinIO image, because MinIO no longer publishes images
 of its own.
+
+## Scanning with ZAP
+
+```sh
+scripts/zap.sh
+```
+
+This scans a throwaway site with [OWASP ZAP](https://www.zaproxy.org), which looks for problems
+that only show over HTTP: missing or weak headers, cookie flags, information in error pages, and
+(in the active scan) injection. It starts its own database (port 55449) and page renderer (port
+13716), runs the site on port 3101, and removes them afterwards, so it can run beside
+`scripts/e2e.sh`. Build the frontend first, as for the browser tests. It takes about half a minute
+once the program is built.
+
+Before ZAP starts, the script signs in as the admin and adds a term, an article and a page. ZAP
+then follows the [plan](https://www.zaproxy.org/docs/automate/automation-framework/) in
+`.zap/scan.yaml`:
+
+- It asks for the pages that exist (the front page, the article, the sign-in page, search, the
+  sitemap, the API and others), follows their links, and imports the API's OpenAPI description.
+- It does the same for the admin pages, signed in. It only reads them: it sends no forms, and the
+  addresses that change something are left out.
+- With `ZAP_ACTIVE=1` it also attacks the public pages and the API, which takes about five more
+  minutes. CI does that only in the weekly run and when the workflow is started by hand. The admin
+  pages are never attacked.
+
+ZAP reads every response with its passive rules. The scan fails on a high-risk alert, and when an
+admin page did not answer signed in (the sign-in did not work, so half the scan would be missing).
+Medium and low risks only report.
+
+The reports end up in `zap-report/`:
+
+- `report.html`: open it in a browser. Alerts are grouped by risk, with each address, the evidence
+  ZAP saw, and a link to the rule's description on zaproxy.org.
+- `report.json`: the same, for scripts.
+- `zap.sarif.json`: what CI sends to the Security tab on GitHub (Security, Code scanning, the
+  `zap` category).
+
+In CI the reports are kept as the `zap-report` artifact of the run.
+
+To see a single rule's alerts, search for its ID in the HTML report. An alert that is a false
+positive, or that is accepted, goes into the plan with a comment saying why, and only after
+review.
+
+The ZAP image is pinned by its digest in `scripts/zap.sh`. To update it:
+
+```sh
+docker buildx imagetools inspect ghcr.io/zaproxy/zaproxy:stable
+docker run --rm ghcr.io/zaproxy/zaproxy:stable zap.sh -cmd -version
+```
+
+and put the new digest and version in the script.
