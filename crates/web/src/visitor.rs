@@ -82,7 +82,9 @@ impl Visitor {
 
     /// Shows a page with something that must not be kept: the browser does not
     /// store the answer, and keeps the page in its history encrypted, with a
-    /// key that the page throws away (`router.clearHistory()`).
+    /// key that the page throws away (`router.clearHistory()`). Where the
+    /// browser cannot encrypt (plain HTTP), the frontend keeps the page out of
+    /// the history instead (`frontend/src/lib/sensitiveHistory.ts`).
     pub fn sensitive(&self, component: &str, props: Value) -> Response {
         self.respond_with(StatusCode::OK, component, props, &BTreeMap::new(), true)
     }

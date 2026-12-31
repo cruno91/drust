@@ -63,6 +63,16 @@ function watch(page: Page): string[] {
   return problems;
 }
 
+/** What the browser keeps of the open page in its history, as text. */
+function historyText(page: Page): Promise<string> {
+  return page.evaluate(() => JSON.stringify(window.history.state ?? null));
+}
+
+/** Whether the history entry of the open page holds a copy of the page. */
+function historyHoldsPage(page: Page): Promise<boolean> {
+  return page.evaluate(() => window.history.state?.page !== undefined);
+}
+
 async function logIn(page: Page) {
   await page.goto('/user/login');
   await page.getByLabel('Name or email address').fill('admin');
@@ -520,6 +530,20 @@ for (const theme of themes) {
     await page.getByRole('button', { name: 'Turn on two-factor login' }).click();
     await expect(page.getByText('Your recovery codes')).toBeVisible();
     await page.screenshot({ path: `${dir}/two-factor-recovery.png`, fullPage: true });
+    // The site is plain HTTP, where the history cannot be encrypted: the codes stay out of it.
+    expect(await page.evaluate(() => window.isSecureContext)).toBe(false);
+    const code = (await page.locator('ul.font-mono li').first().textContent()) ?? '';
+    expect(code).not.toBe('');
+    await expect.poll(() => historyHoldsPage(page)).toBe(false);
+    expect(await historyText(page)).not.toContain(code);
+    // Going back to them, after leaving, shows the two-factor page without them.
+    await page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('link', { name: 'Your account' }).click();
+    await expect(page).toHaveURL(/\/user\/account$/);
+    await page.goBack();
+    await expect(page).toHaveURL(/\/user\/account\/two-factor$/);
+    await expect(page.getByRole('heading', { name: 'Two-factor login' })).toBeVisible();
+    await expect(page.getByText('Your recovery codes')).toHaveCount(0);
+    await expect(page.getByText(code)).toHaveCount(0);
     await visit(page, own, '/user/account/two-factor', theme, `${dir}/two-factor-on.png`);
 
     await page.request.post('/user/logout');
@@ -973,25 +997,11 @@ test('a page whose component has no file says that it cannot be shown', async ({
 });
 
 for (const theme of themes) {
-  test(`people, redirects and webhooks look right with the ${theme} theme`, async ({ playwright }, info) => {
+  test(`people, redirects and webhooks look right with the ${theme} theme`, async ({ browser }, info) => {
     expect(password, 'set ADMIN_PASSWORD').not.toBe('');
     const dir = `screenshots/${info.project.name}/${theme}`;
     const tag = `${theme}-${info.project.name}`;
-    // The secret of a webhook is kept out of the history with encryption, which browsers only
-    // allow on secure origins. The site is reached over plain HTTP here, so treat it as secure.
-    const { viewport, colorScheme } = info.project.use;
-    const baseURL = info.project.use.baseURL ?? process.env.BASE_URL ?? 'http://host.docker.internal:3100';
-    // The headless shell ignores the switch; the full Chromium in headless mode follows it.
-    const browser = await playwright.chromium.launch({
-      channel: 'chromium',
-      args: [`--unsafely-treat-insecure-origin-as-secure=${new URL(baseURL).origin}`],
-    });
-    const context = await browser.newContext({
-      baseURL,
-      viewport,
-      colorScheme,
-      permissions: ['clipboard-read', 'clipboard-write'],
-    });
+    const context = await browser.newContext();
     const admin = await context.newPage();
     await logIn(admin);
     await chooseTheme(admin, theme);
@@ -1030,15 +1040,162 @@ for (const theme of themes) {
     await admin.getByLabel('Address', { exact: true }).fill('https://1.1.1.1/hooks/drust');
     await admin.getByRole('switch', { name: 'Send requests' }).click();
     await admin.getByRole('button', { name: 'Add webhook' }).click();
-    await expect(admin.getByRole('heading', { name: `Secret of “Hook ${tag}”` })).toBeVisible();
-    await expect(admin.getByLabel('Secret', { exact: true })).not.toHaveValue('');
+    const secretHeading = admin.getByRole('heading', { name: `Secret of “Hook ${tag}”` });
+    await expect(secretHeading).toBeVisible();
+    const secret = await admin.getByLabel('Secret', { exact: true }).inputValue();
+    expect(secret).toMatch(/^whsec_/);
+    // The site is plain HTTP, where the history cannot be encrypted: the secret stays out of it.
+    expect(await admin.evaluate(() => window.isSecureContext)).toBe(false);
+    await expect.poll(() => historyHoldsPage(admin)).toBe(false);
+    expect(await historyText(admin)).not.toContain(secret);
     await admin.getByRole('button', { name: 'Copy secret' }).click();
     await expect(admin.getByRole('status').filter({ hasText: 'Copied' })).toBeVisible();
     await admin.screenshot({ path: `${dir}/admin-webhook-secret.png`, fullPage: true });
     await checkAccessibility(admin, `${theme} webhook secret`, test.info());
     await admin.getByRole('link', { name: 'Go to the webhook' }).click();
     await expect(admin).toHaveURL(/\/admin\/config\/webhooks\/\d+$/);
-    await visit(admin, problems, new URL(admin.url()).pathname, theme, `${dir}/admin-webhook.png`);
-    await browser.close();
+    const hookPath = new URL(admin.url()).pathname;
+    // Going back to the secret shows the empty form it came from, and the secret is gone.
+    await admin.goBack();
+    await expect(admin).toHaveURL(/\/admin\/config\/add-webhook$/);
+    await expect(admin.getByRole('heading', { name: 'Add a webhook' })).toBeVisible();
+    await expect(secretHeading).toHaveCount(0);
+    await admin.goForward();
+    await expect(admin).toHaveURL(new RegExp(`${hookPath}$`));
+    await visit(admin, problems, hookPath, theme, `${dir}/admin-webhook.png`);
+
+    // A new secret: going back to it, or opening it again, shows the webhook's page.
+    const hookHeading = admin.getByRole('heading', { name: `Hook ${tag}`, exact: true });
+    const newSecret = async () => {
+      await admin.getByRole('button', { name: 'Make a new secret' }).click();
+      await admin.getByRole('alertdialog').getByRole('button', { name: 'Make a new secret' }).click();
+      await expect(secretHeading).toBeVisible();
+      await expect(admin).toHaveURL(new RegExp(`${hookPath}/secret$`));
+      const value = await admin.getByLabel('Secret', { exact: true }).inputValue();
+      expect(value).toMatch(/^whsec_/);
+      expect(value).not.toBe(secret);
+      await expect.poll(() => historyHoldsPage(admin)).toBe(false);
+      expect(await historyText(admin)).not.toContain(value);
+    };
+    await newSecret();
+    await admin.getByRole('link', { name: 'Go to the webhook' }).click();
+    await expect(admin).toHaveURL(new RegExp(`${hookPath}$`));
+    await admin.goBack();
+    await expect(admin).toHaveURL(new RegExp(`${hookPath}$`));
+    await expect(hookHeading).toBeVisible();
+    await expect(secretHeading).toHaveCount(0);
+    await newSecret();
+    await admin.reload();
+    await expect(admin).toHaveURL(new RegExp(`${hookPath}$`));
+    await expect(hookHeading).toBeVisible();
+    await expect(secretHeading).toHaveCount(0);
+    expect(problems).toEqual([]);
+    await context.close();
   });
 }
+
+test('a new access token shows on a plain-HTTP site and stays out of the history', async ({ page }) => {
+  const problems = watch(page);
+  await logIn(page);
+  await page.goto('/user/account');
+  expect(await page.evaluate(() => window.isSecureContext)).toBe(false);
+  await page.getByLabel('What it is for').fill(`Token ${test.info().project.name}`);
+  await page.getByRole('button', { name: 'Create token' }).click();
+  const field = page.getByLabel('New token');
+  await expect(field).not.toHaveValue('');
+  const token = await field.inputValue();
+  // The page reloads its list of tokens after making one; that may write the history again.
+  await page.waitForLoadState('networkidle');
+  expect(await historyText(page)).not.toContain(token);
+  expect(problems).toEqual([]);
+});
+
+test('a page that keeps a secret shows on its first load over plain HTTP', async ({ page }) => {
+  const problems = watch(page);
+  // No page that shows a secret answers a GET, so the server-rendered home page is made to
+  // ask for an encrypted history, in the document, before the app reads it.
+  await page.addInitScript(() => {
+    if (window.location.pathname !== '/') return;
+    const observer = new MutationObserver(() => {
+      // The element of the app comes after the page data, so the data is complete.
+      if (!document.getElementById('app')) return;
+      observer.disconnect();
+      const data = document.querySelector('script[data-page="app"]');
+      const text = data?.textContent ?? '';
+      if (data) data.textContent = text.replace('"encryptHistory":false', '"encryptHistory":true');
+      (window as { changed?: boolean }).changed = text.includes('"encryptHistory":false');
+    });
+    observer.observe(document, { childList: true, subtree: true });
+  });
+  await page.goto('/');
+  expect(await page.evaluate(() => (window as { changed?: boolean }).changed)).toBe(true);
+  expect(await page.evaluate(() => window.isSecureContext)).toBe(false);
+  await expect(page.locator('#app')).toHaveAttribute('data-server-rendered');
+  await expect(page.getByRole('link', { name: 'Log in', exact: true })).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  // Shown and hydrated, without a copy in the history.
+  expect(await historyHoldsPage(page)).toBe(false);
+  // Other pages are kept in the history as before.
+  await page.getByRole('link', { name: 'Log in', exact: true }).click();
+  await expect(page).toHaveURL(/\/user\/login$/);
+  await expect.poll(() => historyHoldsPage(page)).toBe(true);
+  // Going back fetches the home page again.
+  await page.goBack();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByLabel('Name or email address')).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Log in', exact: true })).toBeVisible();
+  expect(problems).toEqual([]);
+});
+
+test('in a secure context the history of a secret page is encrypted', async ({ playwright }, info) => {
+  expect(password, 'set ADMIN_PASSWORD').not.toBe('');
+  const { viewport, colorScheme } = info.project.use;
+  const baseURL = info.project.use.baseURL ?? process.env.BASE_URL ?? 'http://host.docker.internal:3100';
+  // The site is only reached over plain HTTP here. This flag makes the browser treat its origin
+  // as secure, as it would over HTTPS, which is the case this test is about. The headless shell
+  // ignores the flag; the full Chromium in headless mode follows it.
+  const browser = await playwright.chromium.launch({
+    channel: 'chromium',
+    args: [`--unsafely-treat-insecure-origin-as-secure=${new URL(baseURL).origin}`],
+  });
+  const page = await (await browser.newContext({ baseURL, viewport, colorScheme })).newPage();
+  await logIn(page);
+  // From here: this browser asks once for a /favicon.ico, which the site does not have.
+  const problems = watch(page);
+  expect(await page.evaluate(() => window.isSecureContext)).toBe(true);
+  const label = `Hook secure-${info.project.name}`;
+  await page.goto('/admin/config/add-webhook');
+  await page.getByLabel('Name', { exact: true }).fill(label);
+  await page.getByLabel('Address', { exact: true }).fill('https://1.1.1.1/hooks/drust');
+  await page.getByRole('switch', { name: 'Send requests' }).click();
+  await page.getByRole('button', { name: 'Add webhook' }).click();
+  await expect(page.getByRole('heading', { name: `Secret of “${label}”` })).toBeVisible();
+  const secret = await page.getByLabel('Secret', { exact: true }).inputValue();
+  expect(secret).toMatch(/^whsec_/);
+  // Inertia keeps the page in the history, encrypted.
+  await expect
+    .poll(() => page.evaluate(() => window.history.state?.page instanceof ArrayBuffer))
+    .toBe(true);
+  expect(await historyText(page)).not.toContain(secret);
+  // The page throws the key away, so going back fetches the address again, which leads to the
+  // empty form.
+  await page.getByRole('link', { name: 'Go to the webhook' }).click();
+  await expect(page).toHaveURL(/\/admin\/config\/webhooks\/\d+$/);
+  const hookPath = new URL(page.url()).pathname;
+  await page.goBack();
+  await expect(page).toHaveURL(/\/admin\/config\/add-webhook$/);
+  await expect(page.getByRole('heading', { name: 'Add a webhook' })).toBeVisible();
+  // A new secret: going back to it shows the webhook's page, at its own address.
+  await page.goForward();
+  await expect(page).toHaveURL(new RegExp(`${hookPath}$`));
+  await page.getByRole('button', { name: 'Make a new secret' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Make a new secret' }).click();
+  await expect(page).toHaveURL(new RegExp(`${hookPath}/secret$`));
+  await expect.poll(() => page.evaluate(() => window.history.state?.page instanceof ArrayBuffer)).toBe(true);
+  await page.getByRole('link', { name: 'Go to the webhook' }).click();
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(`${hookPath}$`));
+  await expect(page.getByRole('heading', { name: label, exact: true })).toBeVisible();
+  expect(problems).toEqual([]);
+  await browser.close();
+});
