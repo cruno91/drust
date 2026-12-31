@@ -30,6 +30,11 @@ site_insecure_cookies=
 . scripts/site.sh
 start_site
 
+# ZAP prints the plan, with the admin's password and session in it. They only
+# work on this site, which is gone at the end, but GitHub hides them anyway.
+mask() { if [ -n "${GITHUB_ACTIONS:-}" ]; then echo "::add-mask::$1"; fi; }
+mask "$site_password"
+
 site=http://127.0.0.1:$site_port
 jar=$site_work/cookies
 
@@ -48,6 +53,7 @@ if [ -z "$session" ]; then
   tail -20 "$site_work/server.log" >&2
   exit 1
 fi
+mask "$session"
 send /admin/taxonomy/tags '{"name":"Fjords"}' >/dev/null
 body='{"type":"html","value":"<p>How fjords are made, and where to see them.</p>"}'
 article=$(send /node/add/article "{\"title\":\"How fjords are made\",\"state\":\"published\",\"alias\":\"\",\"auto_alias\":false,\"fields\":{\"body\":[$body],\"tags\":[{\"type\":\"ref\",\"value\":1}]}}")

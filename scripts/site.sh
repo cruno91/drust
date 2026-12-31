@@ -38,6 +38,8 @@ start_site() {
   fi
 
   docker rm -f "$site_db" "$site_ssr" >/dev/null 2>&1 || true
+  # postgres:18 and node:24 are not pinned by digest on purpose: Dependabot
+  # cannot update digests inside shell scripts, so they would go stale.
   docker run -d --name "$site_db" -e POSTGRES_USER=drust -e POSTGRES_PASSWORD=drust \
     -e POSTGRES_DB=drust -p "127.0.0.1:$site_db_port:5432" postgres:18 >/dev/null
   docker run -d --name "$site_ssr" -p "127.0.0.1:$site_ssr_port:13714" \
