@@ -10,5 +10,6 @@
     "types": ["svelte", "vite/client"],
     "paths": { "$lib": ["./src/lib"], "$lib/*": ["./src/lib/*"] }
   },
-  "include": ["src"]
+  "include": ["src"],
+  "contentMappers": [{ "package": "@sveltejs/ts-content-mapper" }]
 }
