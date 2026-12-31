@@ -5,6 +5,18 @@ chosen. Sites read the **Upgrading** part of every release since theirs before t
 
 ## Unreleased
 
+### Added
+
+- Dependency checks: cargo-deny (`deny.toml`) and npm audit run on every pull request, push to
+  `main` and every day, and Dependabot proposes updates every week. See
+  [Working on drust](docs/src/development.md#dependencies).
+
+### Fixed
+
+- Security advisories in dependencies: serde_json is now 1.0.158 (RUSTSEC-2026-0649, -0650 and
+  -0659) and ammonia 4.2.8 (RUSTSEC-2026-0716; drust's HTML cleaning allows neither `math` nor
+  `set`, so it was not exposed).
+
 ## 0.2.0 - 2026-12-30
 
 ### Added

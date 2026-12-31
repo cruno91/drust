@@ -1,0 +1,141 @@
+name: Dependencies
+
+# Checks the Rust crates with cargo-deny (known vulnerabilities, licences,
+# versions, sources) and the npm packages with npm audit, on pull requests, on
+# pushes to main, and every day, since new advisories appear for code that has
+# not changed. "Dependencies" in docs/src/development.md says what to do when a
+# check fails.
+on:
+  # A branch with a pull request would run twice, so pushes only count on main.
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: dependencies-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  # The release is checked against its checksum before it runs. To update,
+  # take both from https://github.com/EmbarkStudios/cargo-deny/releases.
+  CARGO_DENY_VERSION: "0.22.3"
+  CARGO_DENY_SHA256: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
+
+jobs:
+  # Fails on a vulnerable or unsound crate, a direct dependency that is no
+  # longer maintained, a licence deny.toml does not allow, a wildcard version or
+  # a crate from anywhere but crates.io.
+  cargo-deny:
+    name: cargo-deny
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # cargo-deny reads the crates through cargo, so use the Rust that check.yml
+      # and the Dockerfile build with.
+      - uses: dtolnay/rust-toolchain@4c1076c8ca0c844a9e464ff36e47574445b0b40a # 1.101
+
+      - name: Install cargo-deny
+        run: |
+          name="cargo-deny-${CARGO_DENY_VERSION}-x86_64-unknown-linux-musl"
+          curl -sSLf -o "$RUNNER_TEMP/$name.tar.gz" \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/${CARGO_DENY_VERSION}/$name.tar.gz"
+          echo "${CARGO_DENY_SHA256}  $RUNNER_TEMP/$name.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/$name.tar.gz" -C "$RUNNER_TEMP/bin" --strip-components=1 "$name/cargo-deny"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - run: cargo deny --locked check
+
+  # Puts the advisories in the Security tab, including crates further down the
+  # tree that are no longer maintained, which the job above leaves out. It only
+  # reports. Pull requests are left out because a pull request from a fork
+  # cannot write to the Security tab.
+  cargo-deny-report:
+    name: cargo-deny report
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read # to check out the code
+      security-events: write # to upload the SARIF file
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@4c1076c8ca0c844a9e464ff36e47574445b0b40a # 1.101
+
+      - name: Install cargo-deny
+        run: |
+          name="cargo-deny-${CARGO_DENY_VERSION}-x86_64-unknown-linux-musl"
+          curl -sSLf -o "$RUNNER_TEMP/$name.tar.gz" \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/${CARGO_DENY_VERSION}/$name.tar.gz"
+          echo "${CARGO_DENY_SHA256}  $RUNNER_TEMP/$name.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/$name.tar.gz" -C "$RUNNER_TEMP/bin" --strip-components=1 "$name/cargo-deny"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      # deny.toml with every unmaintained crate in scope, shown as a warning.
+      # The job above fails the build, so this one keeps going whatever it finds.
+      # cargo-deny writes absolute paths, and the Security tab wants them
+      # relative to the repository.
+      - name: Advisories as SARIF
+        run: |
+          sed 's/^unmaintained = "workspace"$/unmaintained = "all"/' deny.toml > "$RUNNER_TEMP/deny-report.toml"
+          # Stop if deny.toml no longer has the line this changes.
+          grep -q '^unmaintained = "all"$' "$RUNNER_TEMP/deny-report.toml"
+          status=0
+          cargo deny --locked --config "$RUNNER_TEMP/deny-report.toml" --format sarif \
+            check -W unmaintained advisories > "$RUNNER_TEMP/deny.sarif" || status=$?
+          echo "cargo-deny exited with $status"
+          jq --arg root "$GITHUB_WORKSPACE/" \
+            'walk(if type == "object" and (.uri | type) == "string" then .uri |= ltrimstr($root) else . end)' \
+            "$RUNNER_TEMP/deny.sarif" > cargo-deny.sarif
+
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: cargo-deny.sarif
+          category: cargo-deny
+
+  # npm audit only needs package-lock.json, so nothing is installed.
+  npm-audit:
+    name: npm audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The Node of the node:24-slim image the Dockerfile builds the frontend with.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.24.0
+          package-manager-cache: false
+
+      # Fails on high and critical advisories; lower ones are listed only. Not
+      # --omit=dev: the frontend's packages are almost all devDependencies, yet
+      # Svelte, Inertia, Tiptap and the rest are bundled into the JavaScript the
+      # site serves.
+      - name: npm audit (frontend)
+        working-directory: frontend
+        run: npm audit --audit-level=high
+
+      # The browser test's packages never reach a site, so they are reported
+      # and never fail the build.
+      - name: npm audit (e2e)
+        working-directory: e2e
+        run: |
+          if ! npm audit --audit-level=high; then
+            echo "::warning title=npm audit (e2e)::High or critical advisories in the browser test's packages; see the log of this step."
+          fi
