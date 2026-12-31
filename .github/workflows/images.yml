@@ -1,0 +1,102 @@
+name: Images
+
+# Builds the two images the Dockerfile makes (the drust program and the page
+# renderer) and scans them for known vulnerabilities with Grype. Runs on pull
+# requests and pushes to main that change what goes into the images, and every
+# week, because new advisories appear for images that have not changed.
+# Results go to the Security tab. The build fails on critical and high
+# vulnerabilities that have a fix; the rest are only reported.
+on:
+  # Grype sees the packages of the base images and what npm installs in them.
+  # It cannot see the Rust crates in the binary or the npm packages bundled
+  # into the JavaScript, so other changes would not change the result.
+  pull_request:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - Cargo.lock
+      - frontend/package-lock.json
+      - .github/workflows/images.yml
+  push:
+    branches: [main]
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - Cargo.lock
+      - frontend/package-lock.json
+      - .github/workflows/images.yml
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    name: Scan ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      security-events: write # to send the results to the Security tab
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [drust, renderer]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # The layer cache keeps the npm install and the Rust build when only the
+      # base image of another stage changed.
+      - name: Build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: ${{ matrix.target }}
+          tags: drust-scan/${{ matrix.target }}:${{ github.sha }}
+          build-args: DRUST_COMMIT=${{ github.sha }}
+          load: true
+          cache-from: type=gha,scope=images-${{ matrix.target }}
+          cache-to: type=gha,mode=max,scope=images-${{ matrix.target }}
+
+      # Every finding, for the Security tab. Critical and high show as errors.
+      - name: Scan
+        id: scan
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: drust-scan/${{ matrix.target }}:${{ github.sha }}
+          grype-version: v0.124.0
+          cache-db: true
+          fail-build: false
+          severity-cutoff: high
+          output-format: sarif
+          output-file: grype-${{ matrix.target }}.sarif
+
+      # A pull request from a fork gets no security-events: write.
+      - name: Send the results to the Security tab
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: ${{ steps.scan.outputs.sarif }}
+          category: grype-${{ matrix.target }}
+
+      # Fails only on what can be fixed now: a newer base image or package.
+      - name: No critical or high vulnerabilities with a fix
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: drust-scan/${{ matrix.target }}:${{ github.sha }}
+          grype-version: v0.124.0
+          cache-db: true
+          fail-build: true
+          only-fixed: true
+          severity-cutoff: high
+          output-format: table
