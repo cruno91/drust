@@ -27,6 +27,9 @@ chosen. Sites read the **Upgrading** part of every release since theirs before t
 - A QR code to scan when setting up two-factor login, drawn in the browser with
   [uqr](https://github.com/unjs/uqr) (MIT). The setup key and link stay next to it as its text
   alternative.
+- Dependency checks: cargo-deny (`deny.toml`) and npm audit run on every pull request, push to
+  `main` and every day, and Dependabot proposes updates every week. See
+  [Working on drust](docs/src/development.md#dependencies).
 
 ### Changed
 
