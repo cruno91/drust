@@ -510,6 +510,12 @@ for (const theme of themes) {
     const secret = (await page.locator('code').first().textContent()) ?? '';
     await page.waitForLoadState('networkidle');
     await page.screenshot({ path: `${dir}/two-factor-pending.png`, fullPage: true });
+    // The QR code is an image with a name; the key and the link are its text alternative.
+    const qr = page.getByRole('img', { name: 'QR code for adding this site to your authenticator app' });
+    await expect(qr).toBeVisible();
+    await expect(qr.locator('path')).toHaveAttribute('d', /^M/);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    await checkAccessibility(page, 'two-factor setup with its QR code', info);
     await page.getByLabel('Code from your app').fill(totp(secret));
     await page.getByRole('button', { name: 'Turn on two-factor login' }).click();
     await expect(page.getByText('Your recovery codes')).toBeVisible();

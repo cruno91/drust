@@ -24,6 +24,9 @@ chosen. Sites read the **Upgrading** part of every release since theirs before t
   with an error, tested contrast in every theme, and axe in the browser test. See
   [Accessibility](docs/src/accessibility.md).
 - `AdminLink::group` and `LinkGroup`, for where a module's links go in the sidebar.
+- A QR code to scan when setting up two-factor login, drawn in the browser with
+  [uqr](https://github.com/unjs/uqr) (MIT). The setup key and link stay next to it as its text
+  alternative.
 
 ### Changed
 
