@@ -37,7 +37,7 @@
         }}
       >
         {#each ['light', 'dark', 'system'] as const as choice (choice)}
-          {@const ChoiceIcon = icons[choice]}
+          {const ChoiceIcon = $derived(icons[choice])}
           <DropdownMenu.RadioItem value={choice}>
             <ChoiceIcon aria-hidden="true" />{names[choice]}
           </DropdownMenu.RadioItem>

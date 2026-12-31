@@ -60,9 +60,10 @@
   action="/search"
   onsubmit={search}
   role="search"
-  class="bg-card text-card-foreground mb-6 grid max-w-none items-end gap-4 rounded-xl border p-4 shadow-xs sm:p-5"
-  class:sm:grid-cols-[minmax(0,1fr)_12rem_auto]={types.length > 1}
-  class:sm:grid-cols-[minmax(0,1fr)_auto]={types.length <= 1}
+  class={[
+    'bg-card text-card-foreground mb-6 grid max-w-none items-end gap-4 rounded-xl border p-4 shadow-xs sm:p-5',
+    types.length > 1 ? 'sm:grid-cols-[minmax(0,1fr)_12rem_auto]' : 'sm:grid-cols-[minmax(0,1fr)_auto]'
+  ]}
 >
   <Field label="Words to look for">
     {#snippet children(props)}
@@ -85,7 +86,7 @@
 </form>
 
 <!-- Always there, so that screen readers notice when its words change. -->
-<p role="status" class="text-muted-foreground mt-0 mb-4 text-sm" class:sr-only={!summary || total === 0}>{summary}</p>
+<p role="status" class={['text-muted-foreground mt-0 mb-4 text-sm', (!summary || total === 0) && 'sr-only']}>{summary}</p>
 
 {#if searched}
   {#if nothing_to_search}

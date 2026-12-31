@@ -36,7 +36,7 @@
 >
   {#each controls as control (control.key)}
     {#if control.input === 'range'}
-      {@const type = control.options[0]?.value === 'date' ? 'date' : 'number'}
+      {const type = $derived(control.options[0]?.value === 'date' ? 'date' : 'number')}
       <Fieldset legend={control.label} class="min-w-full flex-[2] sm:min-w-80">
         <div class="grid grid-cols-2 gap-3">
           <Field label="From">

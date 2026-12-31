@@ -96,7 +96,7 @@
     </thead>
     <tbody>
       {#each entries as entry (entry.id)}
-        {@const kind = kindOf(entry)}
+        {const kind = $derived(kindOf(entry))}
         <tr>
           <!-- On a phone the kind and the time share a line, and need no labels. -->
           <td class="max-[32rem]:inline-block max-[32rem]:pt-2"><Badge class={kind.class}>{kind.label}</Badge></td>

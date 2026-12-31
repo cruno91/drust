@@ -281,8 +281,9 @@
     {@render heading('Filters', 'Only content that matches every filter is shown.')}
     <Card.Content class="grid gap-4">
       {#each rows as row, index (row)}
-        {@const error =
-          errors[`filters.${index}`] ?? (checked && !isComplete(row) ? 'Enter a value.' : undefined)}
+        {const error = $derived(
+          errors[`filters.${index}`] ?? (checked && !isComplete(row) ? 'Enter a value.' : undefined)
+        )}
         <Fieldset legend={`Filter ${index + 1}`} class="rounded-lg border p-4 pt-3">
           <div class="grid items-start gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
             <Field label="Filter by">
@@ -348,11 +349,11 @@
     )}
     <Card.Content class="grid gap-4">
       {#each exposed as filter, index (filter)}
-        {@const error = errors[`exposed.${index}`]}
+        {const error = $derived(errors[`exposed.${index}`])}
         <Fieldset legend={`${exposedName(filter.kind)}, filter ${index + 1}`} class="rounded-lg border p-4 pt-3">
           <div class="grid items-start gap-3 sm:grid-cols-2 lg:grid-cols-[repeat(3,minmax(0,1fr))_auto]">
             {#if filter.kind.type === 'term'}
-              {@const kind = filter.kind}
+              {const kind = $derived(filter.kind)}
               <Field label="Vocabulary">
                 {#snippet children(props)}
                   <NativeSelect {...props} class="w-full" bind:value={kind.vocabulary}>
@@ -363,7 +364,7 @@
                 {/snippet}
               </Field>
             {:else if filter.kind.type === 'equals' || filter.kind.type === 'range'}
-              {@const kind = filter.kind}
+              {const kind = $derived(filter.kind)}
               <Field label="Field">
                 {#snippet children(props)}
                   <NativeSelect {...props} class="w-full" bind:value={kind.field}>
@@ -473,8 +474,8 @@
           <h3 id="columns-heading" class="m-0 text-base font-semibold">Columns</h3>
           <ol class="m-0 grid list-none gap-2 p-0" data-slot="columns">
             {#each columns as column, index (column)}
-              {@const error = errors[`columns.${index}`]}
-              {@const name = columnName(column)}
+              {const error = $derived(errors[`columns.${index}`])}
+              {const name = $derived(columnName(column))}
               <li class="grid items-start gap-3 rounded-lg border p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
                 <Field label={`Column ${index + 1}`} {error}>
                   {#snippet children(props)}
