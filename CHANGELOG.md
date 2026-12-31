@@ -7,26 +7,9 @@ chosen. Sites read the **Upgrading** part of every release since theirs before t
 
 ### Added
 
-- `drust upgrade`, which brings the database up to date after an update: drust's migrations, the
-  SQL and updates of modules, installing new modules, the setup import with `--config`, and
-  emptying every cache. Also `drust updates`, `drust cache-clear`, and a "Database updates" line
-  on the status page.
-- Modules can have tables (`Module::schema`), updates that run once (`Module::updates`), code that
-  runs when they are installed (`Module::install`), and their own Svelte pages
-  (`Module::pages_dir`).
-- Sites of their own: the `drust` crate, `drust::Site`, the `template/` folder, and
-  `drust frontend`. A site's pages can replace drust's.
-- `drust --version`.
-- A new look for administration and the default theme, built on shadcn-svelte and Tailwind CSS:
-  a sidebar of administration links in groups, a Light / Dark / System choice kept in a `mode`
-  cookie, and components for module and site pages in `$lib/components/ui` and `$lib/ui`.
-- Accessibility to WCAG 2.2 AA: a skip link, announced page changes, focus on the first field
-  with an error, tested contrast in every theme, and axe in the browser test. See
-  [Accessibility](docs/src/accessibility.md).
-- `AdminLink::group` and `LinkGroup`, for where a module's links go in the sidebar.
-- A QR code to scan when setting up two-factor login, drawn in the browser with
-  [uqr](https://github.com/unjs/uqr) (MIT). The setup key and link stay next to it as its text
-  alternative.
+- Dependency checks: cargo-deny (`deny.toml`) and npm audit run on every pull request, push to
+  `main` and every day, and Dependabot proposes updates every week. See
+  [Working on drust](docs/src/development.md#dependencies).
 - Images on GHCR for each release (`ghcr.io/cruno91/drust` and `ghcr.io/cruno91/drust-renderer`),
   with signed build provenance and SBOM attestations, and a GitHub release with CycloneDX SBOMs of
   the images, the Rust crates and the npm packages. The images are scanned for known
@@ -37,11 +20,30 @@ chosen. Sites read the **Upgrading** part of every release since theirs before t
 - The page renderer's image (the `renderer` stage of the `Dockerfile`) is now distroless Node.js,
   like the program's: it has no shell, npm, Yarn or package manager. It still runs as a user that
   is not root, on port 13714.
-- The program is now built from the `drust` crate: `cargo build -p drust`, not `-p drust-web`.
-- Only `serve`, `setup` and `upgrade` change the database schema. `export`, `import` and
-  `reset-two-factor` refuse to run while an upgrade is pending.
-- `import` and `upgrade --config` refuse a folder with no exported setup in it, instead of deleting
-  the whole setup.
+
+### Fixed
+
+- Security advisories in dependencies: serde_json is now 1.0.158 (RUSTSEC-2026-0649, -0650 and
+  -0659) and ammonia 4.2.8 (RUSTSEC-2026-0716; drust's HTML cleaning allows neither `math` nor
+  `set`, so it was not exposed).
+
+## 0.2.0 - 2026-12-30
+
+### Added
+
+- A new look for administration and the default theme, built on shadcn-svelte and Tailwind CSS:
+  a sidebar of administration links in groups, a Light / Dark / System choice kept in a `mode`
+  cookie, and components for module and site pages in `$lib/components/ui` and `$lib/ui`.
+- Accessibility to WCAG 2.2 AA: a skip link, announced page changes, focus on the first field
+  with an error, tested contrast in every theme, and axe in the browser test. See
+  [Accessibility](docs/src/accessibility.md).
+- `AdminLink::group` and `LinkGroup`, for where a module's links go in the sidebar.
+- A QR code to scan when setting up two-factor login, drawn in the browser with
+  [uqr](https://github.com/unjs/uqr) (MIT). The setup key and link stay next to it as its text
+  alternative.
+
+### Changed
+
 - `ShownLink`, and the `adminLinks` of the page data, have a `group`.
 - Every administration page, the login and account pages and the media library are rebuilt on the
   new components. Deleting asks in a dialog, lists can be reordered with Move up and Move down
@@ -50,11 +52,6 @@ chosen. Sites read the **Upgrading** part of every release since theirs before t
 
 ### Upgrading
 
-- Migration `0031` adds the tables that keep track of upgrades. The first start records every
-  module as installed.
-- Scripts that ran `cargo build -p drust-web` or `cargo test -p drust-web --bin drust` now use
-  `-p drust`.
-- Set `AUTO_UPGRADE=off` if the server should refuse to start instead of upgrading the database.
 - Themes use new variable names (see [Themes](docs/src/themes.md#the-variables)). In a theme of
   your own, rename `--text` to `--foreground`, `--surface` to `--background`, `--raised` to
   `--muted`, `--line` to `--border`, `--accent` to `--primary`, `--on-accent` to
@@ -67,3 +64,36 @@ chosen. Sites read the **Upgrading** part of every release since theirs before t
 - Module links without a group now appear under "Other". Give them one with `.group(...)`.
 - The global classes such as `.card`, `.row` and `.muted` still work, but are deprecated: use the
   components instead. They will be removed in the next release.
+- Sites made from `template/` depend on drust by tag. Change `tag = "v0.1.0"` to `tag = "v0.2.0"`
+  in the site's `Cargo.toml`, then run `cargo update -p drust`.
+
+## 0.1.0 - 2026-12-29
+
+### Added
+
+- `drust upgrade`, which brings the database up to date after an update: drust's migrations, the
+  SQL and updates of modules, installing new modules, the setup import with `--config`, and
+  emptying every cache. Also `drust updates`, `drust cache-clear`, and a "Database updates" line
+  on the status page.
+- Modules can have tables (`Module::schema`), updates that run once (`Module::updates`), code that
+  runs when they are installed (`Module::install`), and their own Svelte pages
+  (`Module::pages_dir`).
+- Sites of their own: the `drust` crate, `drust::Site`, the `template/` folder, and
+  `drust frontend`. A site's pages can replace drust's.
+- `drust --version`.
+
+### Changed
+
+- The program is now built from the `drust` crate: `cargo build -p drust`, not `-p drust-web`.
+- Only `serve`, `setup` and `upgrade` change the database schema. `export`, `import` and
+  `reset-two-factor` refuse to run while an upgrade is pending.
+- `import` and `upgrade --config` refuse a folder with no exported setup in it, instead of deleting
+  the whole setup.
+
+### Upgrading
+
+- Migration `0031` adds the tables that keep track of upgrades. The first start records every
+  module as installed.
+- Scripts that ran `cargo build -p drust-web` or `cargo test -p drust-web --bin drust` now use
+  `-p drust`.
+- Set `AUTO_UPGRADE=off` if the server should refuse to start instead of upgrading the database.
