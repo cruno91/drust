@@ -5,6 +5,8 @@ chosen. Sites read the **Upgrading** part of every release since theirs before t
 
 ## Unreleased
 
+## 0.2.1 - 2027-01-01
+
 ### Added
 
 - Dependency checks: cargo-deny (`deny.toml`) and npm audit run on every pull request, push to
@@ -31,8 +33,8 @@ chosen. Sites read the **Upgrading** part of every release since theirs before t
 ### Fixed
 
 - Security advisories in dependencies: serde_json is now 1.0.158 (RUSTSEC-2026-0649, -0650 and
-  -0659) and ammonia 4.2.8 (RUSTSEC-2026-0716; drust's HTML cleaning allows neither `math` nor
-  `set`, so it was not exposed).
+  -0659) and ammonia 4.2.9 (RUSTSEC-2026-0716 and RUSTSEC-2026-0756; drust's HTML cleaning
+  allows no `math` or `set` elements and no `style` attributes, so it was not exposed).
 - A site that was just set up no longer shows "Some updates have not run" on the status page. The
   server had an email module that `setup`, the server's start and `drust upgrade` did not know
   about, so the page waited for it to be installed and `drust upgrade` never did it.

@@ -21,4 +21,4 @@ members = [".", "modules/*"]
 [workspace.dependencies]
 # To update drust: change the tag, then `cargo update -p drust`. Read the
 # "Upgrading" part of drust's CHANGELOG.md for each release in between.
-drust = { git = "https://github.com/cruno91/drust", tag = "v0.2.0" }
+drust = { git = "https://github.com/cruno91/drust", tag = "v0.2.1" }
